@@ -8,7 +8,10 @@
             <span>{{ $tp('新建模型') }}</span>
           </el-button>
 
-          <el-button :loading="syncingCameras" @click="syncCameras">{{ $tp('一键同步 WVP 摄像机') }}</el-button>
+          <el-button class="pro-btn-soft" :loading="syncingCameras" @click="syncCameras">
+            <el-icon><VideoCamera /></el-icon>
+            <span>{{ $tp('一键同步 WVP 摄像机') }}</span>
+          </el-button>
           <div class="pro-pill-group">
             <button type="button" class="pro-pill-item" @click="openTemplateDialog">
               <el-icon><Grid /></el-icon>
@@ -40,6 +43,18 @@
         </div>
 
         <div class="pro-toolbar-right">
+          <el-tooltip
+            v-if="telemetryStore"
+            placement="bottom"
+            :content="`${$tp('存储模式')}: ${telemetryStore.activeMode || 'mysql'} · ${$tp('数据库')}: ${telemetryStore.database || 'MySQL'}${telemetryStore.lastError ? ' · ' + telemetryStore.lastError : ''}`"
+          >
+            <span class="pro-status-pill" :class="telemetryStore.tdengineHealthy ? 'is-green' : 'is-blue'">
+              <span class="engine-dot" :class="{ 'is-live': telemetryStore.tdengineHealthy }" />
+              {{ telemetryStore.tdengineHealthy
+                ? `${$tp('TDengine 双写')} ${telemetryStore.tdengineVersion ? 'v' + telemetryStore.tdengineVersion : ''}`.trim()
+                : $tp('MySQL 轻量时序') }}
+            </span>
+          </el-tooltip>
           <el-input
             v-model="keyword"
             class="pro-search-pill"
@@ -386,6 +401,7 @@ import {
   deleteIotDevice,
   deleteIotProduct,
   generateIotModelDescriptionWithOortCloud,
+  getTelemetryStoreStatus,
   listIotDevices,
   listIotProducts,
   listIotTemplates,
@@ -415,6 +431,7 @@ const currentPage = ref(1)
 const pageSize = ref(10)
 const traitOptions = ref([])
 const gatewayOptions = ref([])
+const telemetryStore = ref(null)
 
 const pagedProducts = computed(() => {
   const start = (currentPage.value - 1) * pageSize.value
@@ -718,8 +735,9 @@ async function handleDeleteDevice(deviceId) {
 onMounted(async () => {
   void loadProducts()
   try {
-    const res = await listIotTraits()
-    traitOptions.value = Array.isArray(res?.data) ? res.data : []
+    const [traitsRes, storeRes] = await Promise.allSettled([listIotTraits(), getTelemetryStoreStatus()])
+    traitOptions.value = traitsRes.status === 'fulfilled' && Array.isArray(traitsRes.value?.data) ? traitsRes.value.data : []
+    telemetryStore.value = storeRes.status === 'fulfilled' ? (storeRes.value?.data || null) : null
   } catch {
     traitOptions.value = []
   }
@@ -742,6 +760,20 @@ onMounted(async () => {
 .count-link-btn {
   font-weight: 600;
   font-size: 14px;
+}
+
+.engine-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #2468f2;
+  margin-right: 5px;
+}
+
+.engine-dot.is-live {
+  background: #16a34a;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.18);
 }
 
 .pro-phrase-bar {

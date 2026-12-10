@@ -18,7 +18,7 @@ import java.util.Map;
 /**
  * V1 MySQL implementation of {@link IotTelemetryStore}.
  */
-@Service
+@Service("mysqlIotTelemetryStore")
 @RequiredArgsConstructor
 public class MysqlIotTelemetryStoreImpl implements IotTelemetryStore {
 

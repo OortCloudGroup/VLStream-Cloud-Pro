@@ -99,9 +99,22 @@
     <div class="pro-surface">
       <div class="card-header">
         <div class="pro-section-title">{{ $tp('历史数据趋势') }}</div>
-        <el-select v-model="selectedMetric" size="small" style="width: 220px" @change="loadTelemetry">
-          <el-option v-for="p in numericProperties" :key="p.identifier" :label="p.name" :value="p.identifier" />
-        </el-select>
+        <div class="header-right">
+          <el-tooltip
+            v-if="telemetryStore"
+            placement="top"
+            :content="`${$tp('存储模式')}: ${telemetryStore.activeMode || 'mysql'} · ${$tp('数据库')}: ${telemetryStore.database || 'MySQL'}`"
+          >
+            <span class="pro-status-pill" :class="telemetryStore.tdengineHealthy ? 'is-green' : 'is-blue'">
+              {{ telemetryStore.tdengineHealthy
+                ? `${$tp('TDengine 时序库')} ${telemetryStore.tdengineVersion ? 'v' + telemetryStore.tdengineVersion : ''}`.trim()
+                : $tp('MySQL 轻量时序') }}
+            </span>
+          </el-tooltip>
+          <el-select v-model="selectedMetric" size="small" style="width: 220px" @change="loadTelemetry">
+            <el-option v-for="p in numericProperties" :key="p.identifier" :label="p.name" :value="p.identifier" />
+          </el-select>
+        </div>
       </div>
       <div v-if="!telemetryPoints.length" class="empty-chart">{{ $tp('暂无该指标历史采样数据') }}</div>
       <div v-else class="chart-wrap">
@@ -200,6 +213,7 @@ import {
   getIotDeviceTelemetry,
   getIotProductTsl,
   getIotSubDevices,
+  getTelemetryStoreStatus,
   listIotProducts,
   registerIotDevice,
   invokeIotDeviceService,
@@ -252,6 +266,7 @@ const telemetryPoints = ref([])
 const selectedMetric = ref('')
 const commands = ref([])
 const subDevices = ref([])
+const telemetryStore = ref(null)
 
 const hasVideoTrait = computed(() => traitCodes.value.includes('video_stream'))
 const hasPtzTrait = computed(() => traitCodes.value.includes('ptz_control'))
@@ -310,10 +325,11 @@ async function loadAll() {
     const devRes = await getIotDevice(deviceId.value)
     device.value = devRes?.data || {}
 
-    const [tslRes, shadowRes, cmdRes] = await Promise.allSettled([
+    const [tslRes, shadowRes, cmdRes, storeRes] = await Promise.allSettled([
       device.value.productId ? getIotProductTsl(device.value.productId) : Promise.resolve(null),
       getIotDeviceShadow(deviceId.value),
-      getIotDeviceCommands(deviceId.value)
+      getIotDeviceCommands(deviceId.value),
+      getTelemetryStoreStatus()
     ])
 
     if (tslRes.status === 'fulfilled' && tslRes.value?.data) {
@@ -331,6 +347,9 @@ async function loadAll() {
     }
     if (cmdRes.status === 'fulfilled') {
       commands.value = Array.isArray(cmdRes.value?.data) ? cmdRes.value.data : []
+    }
+    if (storeRes.status === 'fulfilled') {
+      telemetryStore.value = storeRes.value?.data || null
     }
     if (device.value.nodeType === 'GATEWAY') {
       const subRes = await getIotSubDevices(deviceId.value)

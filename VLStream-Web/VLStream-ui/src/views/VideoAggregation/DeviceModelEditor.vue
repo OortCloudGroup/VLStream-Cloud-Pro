@@ -561,7 +561,7 @@
                 :key="item.key"
                 class="pro-proto-item"
                 :class="{ 'is-active': selectedProtocol === item.key }"
-                @click="selectedProtocol = item.key"
+                @click="onSelectProtocolItem(item.key)"
               >
                 <el-icon><Document /></el-icon>
                 <span>{{ $tp(item.label) }}</span>
@@ -592,6 +592,14 @@
                   >
                     {{ $tp('协议标签') }}
                   </button>
+                  <button
+                    type="button"
+                    class="pro-underline-tab"
+                    :class="{ 'is-active': recordFromSubTab === 'gateway' }"
+                    @click="recordFromSubTab = 'gateway'"
+                  >
+                    {{ $tp('网关接入') }}
+                  </button>
                 </div>
 
                 <!-- 解释器 List -->
@@ -616,6 +624,9 @@
                       <span class="pro-sub-text">{{ $tp(formatCodecDirection(codec.direction)) }} · {{ codec.scriptContent }}</span>
                     </div>
                     <div class="codec-actions">
+                      <el-button link type="primary" size="small" @click="loadCodecIntoDryRun(codec)">
+                        {{ $tp('试跑') }}
+                      </el-button>
                       <el-button
                         link
                         type="primary"
@@ -640,7 +651,7 @@
                 </div>
 
                 <!-- 协议标签 Builder (MasterGo Full Tag Token Editor) -->
-                <div v-else>
+                <div v-else-if="recordFromSubTab === 'tags'">
                   <div class="pro-toolbar">
                     <div class="pro-section-title">{{ $tp('编辑协议标签') }}</div>
                     <el-button class="pro-btn-soft" size="small" @click="tagSpecDialogVisible = true">
@@ -733,6 +744,210 @@
                       <button type="button" class="pro-tag-chip is-tail" @click="addProtoToken('tail', 'CRC16', '', '', false)">[CRC16]</button>
                       <button type="button" class="pro-tag-chip is-tail" @click="addProtoToken('tail', 'CRC8', '', '', false)">[CRC8]</button>
                       <button type="button" class="pro-tag-chip is-tail" @click="addProtoToken('tail', 'TE:0D0A', '', '', false)">[回车换行]</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 网关接入 Panel (TCP / Modbus / CoAP) -->
+                <div v-else class="gateway-panel">
+                  <div class="pro-toolbar">
+                    <div class="pro-toolbar-left">
+                      <el-button class="pro-btn-primary" @click="openGatewayDialog()">
+                        <el-icon><Plus /></el-icon>
+                        <span>{{ $tp('新增接入网关') }}</span>
+                      </el-button>
+                      <div class="pro-pill-group">
+                        <button
+                          v-for="opt in gatewayFilterOptions"
+                          :key="opt.key"
+                          type="button"
+                          class="pro-pill-item"
+                          :class="{ 'is-active-filter': gatewayProtocolFilter === opt.key }"
+                          @click="gatewayProtocolFilter = opt.key"
+                        >
+                          {{ $tp(opt.label) }}
+                        </button>
+                      </div>
+                    </div>
+                    <div class="pro-toolbar-right">
+                      <el-button class="pro-icon-btn" :title="$tp('刷新')" @click="refreshGateways">
+                        <el-icon><RefreshRight /></el-icon>
+                      </el-button>
+                    </div>
+                  </div>
+
+                  <el-table :data="filteredGateways" class="pro-table">
+                    <el-table-column :label="$tp('网关通道名称')" min-width="180">
+                      <template #default="{ row }">
+                        <div class="pro-two-line">
+                          <span class="pro-primary-text">{{ row.name }}</span>
+                          <span class="pro-sub-text">{{ $tp('绑定设备') }}: {{ row.deviceId || $tp('报文动态识别') }}</span>
+                        </div>
+                      </template>
+                    </el-table-column>
+                    <el-table-column :label="$tp('接入协议')" width="145">
+                      <template #default="{ row }">
+                        <span class="pro-status-pill is-blue">{{ $tp(formatGatewayProtocol(row.protocolType)) }}</span>
+                      </template>
+                    </el-table-column>
+                    <el-table-column :label="$tp('监听 / 目标端点')" min-width="170">
+                      <template #default="{ row }">
+                        <div class="pro-two-line">
+                          <span class="pro-primary-text">
+                            {{ row.host || '0.0.0.0' }}:{{ row.activePort || row.port || 0 }}
+                          </span>
+                          <span class="pro-sub-text">
+                            {{ row.protocolType?.startsWith('MODBUS')
+                              ? `Unit ${row.slaveId || 1} · ${row.pollIntervalSeconds || 30}s`
+                              : `${$tp('已接收')} ${row.receivedCount || 0} ${$tp('帧')}` }}
+                          </span>
+                        </div>
+                      </template>
+                    </el-table-column>
+                    <el-table-column :label="$tp('运行状态')" width="110">
+                      <template #default="{ row }">
+                        <el-tooltip :disabled="!row.lastError" :content="row.lastError || ''" placement="top">
+                          <span
+                            class="pro-status-pill"
+                            :class="row.status === 'RUNNING' ? 'is-green' : (row.status === 'ERROR' ? 'is-red' : 'is-gray')"
+                          >
+                            {{ $tp(formatGatewayStatus(row.status)) }}
+                          </span>
+                        </el-tooltip>
+                      </template>
+                    </el-table-column>
+                    <el-table-column :label="$tp('操作')" width="250" fixed="right">
+                      <template #default="{ row }">
+                        <el-button
+                          v-if="row.status !== 'RUNNING'"
+                          link
+                          type="success"
+                          :loading="gatewayBusyId === row.id"
+                          @click="handleStartGateway(row)"
+                        >
+                          {{ $tp('启动') }}
+                        </el-button>
+                        <el-button
+                          v-else
+                          link
+                          type="warning"
+                          :loading="gatewayBusyId === row.id"
+                          @click="handleStopGateway(row)"
+                        >
+                          {{ $tp('停止') }}
+                        </el-button>
+                        <el-button
+                          v-if="row.protocolType === 'MODBUS_TCP' || row.protocolType === 'MODBUS_RTU'"
+                          link
+                          type="primary"
+                          :loading="gatewayBusyId === row.id"
+                          @click="handlePollGatewayNow(row)"
+                        >
+                          {{ $tp('轮询') }}
+                        </el-button>
+                        <el-button link type="primary" @click="openSimulateGatewayDialog(row)">
+                          {{ $tp('模拟上报') }}
+                        </el-button>
+                        <el-button link type="primary" @click="openGatewayDialog(row)">
+                          {{ $tp('编辑') }}
+                        </el-button>
+                        <el-button link type="danger" @click="handleDeleteGateway(row.id)">
+                          {{ $tp('删除') }}
+                        </el-button>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </div>
+
+                <!-- Online Codec Dry-Run Card (Visible on 解释器 & 协议标签) -->
+                <div v-if="recordFromSubTab === 'codec' || recordFromSubTab === 'tags'" class="dryrun-panel">
+                  <div class="dryrun-header">
+                    <div class="pro-section-title">{{ $tp('在线报文试跑') }}</div>
+                    <div class="pro-toolbar-right">
+                      <el-select v-model="dryRun.codecId" size="small" style="width: 210px" @change="onDryRunCodecChange">
+                        <el-option :label="$tp('当前协议标签规则 ([H/DE/CRC16])')" value="__TAG_BUILDER__" />
+                        <el-option
+                          v-for="c in codecs"
+                          :key="c.id"
+                          :label="`${c.name} (${formatCodecType(c.codecType)})`"
+                          :value="c.id"
+                        />
+                      </el-select>
+                      <div class="pro-pill-group">
+                        <button
+                          v-for="fmt in ['HEX', 'ASCII', 'JSON']"
+                          :key="fmt"
+                          type="button"
+                          class="pro-pill-item"
+                          :class="{ 'is-active-filter': dryRun.payloadFormat === fmt }"
+                          @click="dryRun.payloadFormat = fmt"
+                        >
+                          {{ fmt }}
+                        </button>
+                      </div>
+                      <el-button class="pro-btn-soft" size="small" @click="fillDryRunSample">
+                        {{ $tp('填入示例报文') }}
+                      </el-button>
+                    </div>
+                  </div>
+
+                  <div class="dryrun-grid">
+                    <div class="dryrun-col">
+                      <div class="dryrun-sub-label">
+                        <span>{{ $tp('原始上报报文') }} ({{ dryRun.payloadFormat }})</span>
+                        <el-button
+                          type="primary"
+                          link
+                          size="small"
+                          @click="dryRun.showMapping = !dryRun.showMapping"
+                        >
+                          {{ dryRun.showMapping ? $tp('收起字段映射') : $tp('配置字段别名映射') }}
+                        </el-button>
+                      </div>
+                      <div class="pro-dark-terminal">
+                        <el-input
+                          v-model="dryRun.payload"
+                          type="textarea"
+                          :rows="4"
+                          :placeholder="$tp('请输入十六进制报文（如 55 00 01 09 02 58 ...）或文本 / JSON')"
+                        />
+                      </div>
+                      <div v-if="dryRun.showMapping" class="dryrun-mapping-wrap">
+                        <div class="dryrun-sub-label">{{ $tp('字段映射与缩放 JSON (可选)') }}</div>
+                        <el-input
+                          v-model="dryRun.mappingJson"
+                          type="textarea"
+                          :rows="2"
+                          placeholder='{"field0":{"identifier":"temperature","scale":0.1},"field1":{"identifier":"humidity","scale":0.1}}'
+                        />
+                      </div>
+                      <div class="dryrun-run-bar">
+                        <el-button class="pro-btn-primary" size="small" :loading="dryRun.running" @click="executeCodecDryRun">
+                          {{ $tp('执行试跑解析') }}
+                        </el-button>
+                        <span v-if="dryRun.result" class="pro-status-pill" :class="dryRun.result.success ? 'is-green' : 'is-red'">
+                          {{ dryRun.result.success ? `${$tp('解析成功')} · ${dryRun.result.elapsedMs ?? 0}ms` : $tp('校验失败') }}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div class="dryrun-col">
+                      <div class="dryrun-sub-label">
+                        <span>{{ $tp('结构化解码输出') }}</span>
+                        <span v-if="dryRun.result?.matchedTokens?.length" class="hint-caption">
+                          {{ dryRun.result.matchedTokens.slice(0, 4).join(' · ') }}
+                        </span>
+                      </div>
+                      <div v-if="dryRun.result?.parsedProperties && Object.keys(dryRun.result.parsedProperties).length" class="dryrun-kv-chips">
+                        <span
+                          v-for="(val, key) in dryRun.result.parsedProperties"
+                          :key="key"
+                          class="pro-status-pill is-blue"
+                        >
+                          {{ key }} = {{ val }}
+                        </span>
+                      </div>
+                      <pre class="pro-dark-terminal dryrun-output-box">{{ dryRunOutputText }}</pre>
                     </div>
                   </div>
                 </div>
@@ -1982,6 +2197,121 @@
       </template>
     </el-dialog>
 
+    <!-- Gateway Endpoint Dialog -->
+    <el-dialog
+      v-model="gatewayDialog.visible"
+      :title="gatewayDialog.form.id ? $tp('编辑接入网关') : $tp('新增接入网关')"
+      width="640px"
+      class="pro-dialog"
+      append-to-body
+    >
+      <el-form label-width="110px">
+        <div class="pro-form-grid-2">
+          <el-form-item :label="$tp('通道名称')" required>
+            <el-input v-model="gatewayDialog.form.name" :placeholder="$tp('例如：车间 Modbus 电表')" />
+          </el-form-item>
+          <el-form-item :label="$tp('接入协议')" required>
+            <el-select v-model="gatewayDialog.form.protocolType" style="width: 100%" @change="onGatewayProtoTypeChange">
+              <el-option label="TCP 透传 / 协议标签" value="TCP" />
+              <el-option label="TCP JSON" value="TCP_JSON" />
+              <el-option label="Modbus TCP" value="MODBUS_TCP" />
+              <el-option label="Modbus RTU (TCP)" value="MODBUS_RTU" />
+              <el-option label="CoAP (UDP)" value="COAP" />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="gatewayDialog.form.transportMode === 'CLIENT_POLL' ? $tp('目标主机 IP') : $tp('监听绑定 IP')">
+            <el-input v-model="gatewayDialog.form.host" placeholder="127.0.0.1" />
+          </el-form-item>
+          <el-form-item :label="gatewayDialog.form.transportMode === 'CLIENT_POLL' ? $tp('目标端口') : $tp('监听端口 (0自动)')">
+            <el-input-number v-model="gatewayDialog.form.port" :min="0" :max="65535" style="width: 100%" />
+          </el-form-item>
+          <el-form-item :label="$tp('默认绑定设备')">
+            <el-select v-model="gatewayDialog.form.deviceId" clearable filterable style="width: 100%" :placeholder="$tp('可选：帧内无设备ID时使用')">
+              <el-option v-for="d in productDevices" :key="d.deviceId" :label="`${d.deviceName} (${d.deviceId})`" :value="d.deviceId" />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="$tp('关联解析器')">
+            <el-select v-model="gatewayDialog.form.codecId" clearable style="width: 100%" :placeholder="$tp('自动匹配启用解析器')">
+              <el-option v-for="c in codecs" :key="c.id" :label="`${c.name} (${formatCodecType(c.codecType)})`" :value="c.id" />
+            </el-select>
+          </el-form-item>
+          <template v-if="gatewayDialog.form.protocolType === 'MODBUS_TCP' || gatewayDialog.form.protocolType === 'MODBUS_RTU'">
+            <el-form-item :label="$tp('从站地址 (Slave ID)')">
+              <el-input-number v-model="gatewayDialog.form.slaveId" :min="1" :max="247" style="width: 100%" />
+            </el-form-item>
+            <el-form-item :label="$tp('轮询周期 (秒)')">
+              <el-input-number v-model="gatewayDialog.form.pollIntervalSeconds" :min="5" :max="3600" style="width: 100%" />
+            </el-form-item>
+          </template>
+          <el-form-item v-else :label="$tp('帧分隔符 / 结束符')">
+            <el-input v-model="gatewayDialog.form.frameDelimiter" placeholder="\r\n 或留空按二进制分帧" />
+          </el-form-item>
+        </div>
+
+        <el-form-item v-if="gatewayDialog.form.protocolType === 'MODBUS_TCP' || gatewayDialog.form.protocolType === 'MODBUS_RTU'" :label="$tp('寄存器点表 JSON')">
+          <div style="width: 100%">
+            <div style="margin-bottom: 6px">
+              <el-button class="pro-btn-soft" size="small" @click="applyModbusRegisterPreset">
+                {{ $tp('填入温湿度电表点表示例') }}
+              </el-button>
+            </div>
+            <el-input
+              v-model="gatewayDialog.form.registerMappingJson"
+              type="textarea"
+              :rows="4"
+              placeholder='[{"identifier":"temperature","address":0,"functionCode":3,"dataType":"INT16","scale":0.1}]'
+            />
+          </div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button class="pro-btn-cancel" @click="gatewayDialog.visible = false">{{ $tp('取消') }}</el-button>
+        <el-button class="pro-btn-confirm" :loading="gatewayDialog.saving" @click="submitGateway">{{ $tp('确定') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- Gateway Frame Simulate Dialog -->
+    <el-dialog
+      v-model="gatewaySimDialog.visible"
+      :title="$tp('模拟网关帧上报')"
+      width="580px"
+      class="pro-dialog"
+      append-to-body
+    >
+      <el-form label-width="96px">
+        <el-form-item :label="$tp('目标设备')">
+          <el-select v-model="gatewaySimDialog.deviceId" clearable filterable style="width: 100%" :placeholder="$tp('默认使用网关注册绑定设备')">
+            <el-option v-for="d in productDevices" :key="d.deviceId" :label="`${d.deviceName} (${d.deviceId})`" :value="d.deviceId" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="$tp('报文格式')">
+          <div class="pro-toolbar" style="width: 100%; margin-bottom: 0">
+            <el-radio-group v-model="gatewaySimDialog.payloadFormat">
+              <el-radio value="HEX">HEX</el-radio>
+              <el-radio value="ASCII">ASCII</el-radio>
+              <el-radio value="JSON">JSON</el-radio>
+              <el-radio value="MODBUS_HEX">Modbus PDU</el-radio>
+            </el-radio-group>
+            <el-button class="pro-btn-soft" size="small" @click="fillGatewaySimSample">
+              {{ $tp('填入测试帧') }}
+            </el-button>
+          </div>
+        </el-form-item>
+        <el-form-item :label="$tp('上报报文')">
+          <div class="pro-dark-terminal" style="width: 100%">
+            <el-input v-model="gatewaySimDialog.payload" type="textarea" :rows="4" />
+          </div>
+        </el-form-item>
+        <el-form-item v-if="gatewaySimDialog.result" :label="$tp('解析结果')">
+          <pre class="pro-dark-terminal" style="width: 100%; max-height: 180px">{{ JSON.stringify(gatewaySimDialog.result, null, 2) }}</pre>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button class="pro-btn-cancel" @click="gatewaySimDialog.visible = false">{{ $tp('关闭') }}</el-button>
+        <el-button class="pro-btn-confirm" :loading="gatewaySimDialog.running" @click="submitGatewaySimulate">{{ $tp('执行模拟上报') }}</el-button>
+      </template>
+    </el-dialog>
+
     <!-- Restream Dialog -->
     <el-dialog v-model="restreamDialog.visible" :title="$tp('新增多路转推目标')" width="480px" class="pro-dialog" append-to-body>
       <el-form label-width="100px">
@@ -2338,10 +2668,12 @@ import {
   stopIotRestream,
   syncIotRestream,
   deleteIotCodec,
+  deleteIotGateway,
   deleteIotRestream,
   deleteIotRoute,
   deleteIotSchedule,
   deleteIotTrigger,
+  dryRunIotCodec,
   generateIotModelDescriptionWithOortCloud,
   getIotIntegrationDoc,
   getIotProductTsl,
@@ -2349,19 +2681,25 @@ import {
   listIotAlarmLogs,
   listIotCodecs,
   listIotDevices,
+  listIotGateways,
   listIotRoutes,
   listIotScheduleLogs,
   listIotSchedules,
   listIotTraits,
   listIotTriggers,
+  pollIotGatewayNow,
   publishIotProductTsl,
   runIotScheduleNow,
   saveIotCodec,
+  saveIotGateway,
   saveIotProductTsl,
   saveIotRoute,
   saveIotSchedule,
   saveIotTrigger,
   simulateIotFeed,
+  simulateIotGateway,
+  startIotGateway,
+  stopIotGateway,
   testIotRouteConnection,
   updateIotProduct
 } from '@/api/proIot'
@@ -2379,6 +2717,8 @@ import {
   formatAccessMode,
   formatDispatchStatus,
   formatExternalDbType,
+  formatGatewayProtocol,
+  formatGatewayStatus,
   formatMqType,
   formatNotifyChannel,
   formatProtocol,
@@ -2469,6 +2809,35 @@ const selectedPropRows = ref([])
 
 const productDevices = ref([])
 const codecs = ref([])
+const gateways = ref([])
+const gatewayProtocolFilter = ref('ALL')
+const gatewayBusyId = ref('')
+const dryRun = reactive({
+  codecId: '__TAG_BUILDER__',
+  payloadFormat: 'HEX',
+  payload: '',
+  mappingJson: '{"field0":{"identifier":"temperature","scale":0.1},"field1":{"identifier":"humidity","scale":0.1}}',
+  showMapping: false,
+  running: false,
+  result: null
+})
+const gatewayFilterOptions = [
+  { key: 'ALL', label: '全部协议' },
+  { key: 'TCP', label: 'TCP' },
+  { key: 'MODBUS', label: 'Modbus' },
+  { key: 'COAP', label: 'CoAP' }
+]
+const filteredGateways = computed(() => {
+  const f = gatewayProtocolFilter.value
+  if (f === 'ALL') return gateways.value
+  if (f === 'TCP') return gateways.value.filter(g => g.protocolType === 'TCP' || g.protocolType === 'TCP_JSON')
+  if (f === 'MODBUS') return gateways.value.filter(g => String(g.protocolType || '').startsWith('MODBUS'))
+  return gateways.value.filter(g => g.protocolType === f)
+})
+const dryRunOutputText = computed(() => {
+  if (!dryRun.result) return tp('输入报文并点击“执行试跑解析”，即可验证标签切分、Modbus CRC16 与脚本沙箱解析结果')
+  return JSON.stringify(dryRun.result, null, 2)
+})
 const triggers = ref([])
 const triggerKeyword = ref('')
 const selectedTriggerRows = ref([])
@@ -2542,6 +2911,33 @@ const scheduleLogDrawer = reactive({ visible: false, loading: false, logs: [] })
 const webhookDialog = reactive({ visible: false, id: '', name: '', url: '' })
 const ossRouteDialog = reactive({ visible: false, id: '', name: '默认 OSS 文件归档', ossConfigKey: 'default', pathSuffix: 'records' })
 const codecDialog = reactive({ visible: false, mode: 'online', form: { id: '', name: '', codecType: 'JSONPATH', direction: 'BOTH', enabled: 1, scriptContent: '' } })
+const gatewayDialog = reactive({
+  visible: false,
+  saving: false,
+  form: {
+    id: '',
+    name: '',
+    protocolType: 'TCP',
+    transportMode: 'SERVER',
+    host: '127.0.0.1',
+    port: 0,
+    deviceId: '',
+    codecId: '',
+    slaveId: 1,
+    pollIntervalSeconds: 30,
+    frameDelimiter: '\\r\\n',
+    registerMappingJson: '[{"identifier":"temperature","address":0,"functionCode":3,"dataType":"INT16","scale":0.1},{"identifier":"humidity","address":1,"functionCode":3,"dataType":"UINT16","scale":0.1}]'
+  }
+})
+const gatewaySimDialog = reactive({
+  visible: false,
+  running: false,
+  gateway: null,
+  deviceId: '',
+  payloadFormat: 'HEX',
+  payload: '',
+  result: null
+})
 const restreamDialog = reactive({ visible: false, name: '', url: '', sourceStreamUrl: '' })
 const restreamBusy = reactive(new Set())
 async function controlRestream(row, action) {
@@ -3151,11 +3547,12 @@ async function copyText(txt) {
 async function loadAll() {
   loading.value = true
   try {
-    const [tslRes, traitsRes, devRes, codecRes, trigRes, schedRes, routeRes, docRes, avRes] = await Promise.allSettled([
+    const [tslRes, traitsRes, devRes, codecRes, gwRes, trigRes, schedRes, routeRes, docRes, avRes] = await Promise.allSettled([
       getIotProductTsl(productId.value),
       listIotTraits(),
       listIotDevices({ productId: productId.value }),
       listIotCodecs(productId.value),
+      listIotGateways(productId.value),
       listIotTriggers(productId.value),
       listIotSchedules(productId.value),
       listIotRoutes(productId.value),
@@ -3203,6 +3600,7 @@ async function loadAll() {
     if (traitsRes.status === 'fulfilled') allTraits.value = traitsRes.value?.data || []
     if (devRes.status === 'fulfilled') productDevices.value = devRes.value?.data || []
     if (codecRes.status === 'fulfilled') codecs.value = codecRes.value?.data || []
+    if (gwRes.status === 'fulfilled') gateways.value = gwRes.value?.data || []
     if (trigRes.status === 'fulfilled') triggers.value = trigRes.value?.data || []
     if (schedRes.status === 'fulfilled') schedules.value = schedRes.value?.data || []
     if (routeRes.status === 'fulfilled') routes.value = routeRes.value?.data || []
@@ -4193,6 +4591,241 @@ async function removeCodec(id) {
   codecs.value = codecs.value.filter(item => item.id !== id)
 }
 
+function onSelectProtocolItem(key) {
+  selectedProtocol.value = key
+  if (key === 'mb_tcp' || key === 'mb_rtu') {
+    gatewayProtocolFilter.value = 'MODBUS'
+  } else if (key === 'coap') {
+    gatewayProtocolFilter.value = 'COAP'
+  } else if (key === 'tcp' || key === 'tcp_json') {
+    gatewayProtocolFilter.value = 'TCP'
+  } else {
+    gatewayProtocolFilter.value = 'ALL'
+  }
+}
+
+function loadCodecIntoDryRun(codec) {
+  dryRun.codecId = codec.id
+  if (codec.codecType === 'JSONPATH') {
+    dryRun.payloadFormat = 'JSON'
+  } else if (codec.codecType === 'TAG_RULE') {
+    dryRun.payloadFormat = String(codec.scriptContent || '').includes('[HE:') ? 'HEX' : 'ASCII'
+  } else {
+    dryRun.payloadFormat = 'HEX'
+  }
+  fillDryRunSample()
+}
+
+function onDryRunCodecChange() {
+  dryRun.result = null
+}
+
+function fillDryRunSample() {
+  const selectedCodec = dryRun.codecId === '__TAG_BUILDER__'
+    ? { codecType: 'TAG_RULE', scriptContent: compiledProtoTagString.value || '[HE:55 00] [DE[2]|AB] [DE[2]|AB] [CRC16]' }
+    : codecs.value.find(c => c.id === dryRun.codecId)
+  if (selectedCodec?.codecType === 'JSONPATH' || dryRun.payloadFormat === 'JSON') {
+    dryRun.payloadFormat = 'JSON'
+    dryRun.payload = JSON.stringify({ payload: { temp: 26.5, hum: 60 } }, null, 2)
+    return
+  }
+  if (dryRun.payloadFormat === 'ASCII') {
+    dryRun.payload = '#AA,26.5,60\r\n'
+    return
+  }
+  dryRun.payloadFormat = 'HEX'
+  dryRun.payload = '55 00 01 09 02 58 DD 7A'
+}
+
+async function executeCodecDryRun() {
+  let codecType = 'TAG_RULE'
+  let scriptContent = compiledProtoTagString.value || '[HE:55 00] [DE[2]|AB] [DE[2]|AB] [CRC16]'
+  if (dryRun.codecId !== '__TAG_BUILDER__') {
+    const picked = codecs.value.find(c => c.id === dryRun.codecId)
+    if (!picked) {
+      ElMessage.warning(tp('请先选择要试跑的解释器'))
+      return
+    }
+    codecType = picked.codecType
+    scriptContent = picked.scriptContent
+  }
+  dryRun.running = true
+  try {
+    const res = await dryRunIotCodec(productId.value, {
+      codecType,
+      scriptContent,
+      payloadFormat: dryRun.payloadFormat,
+      payload: dryRun.payload,
+      mappingJson: dryRun.mappingJson || undefined
+    })
+    dryRun.result = res?.data || null
+  } catch (err) {
+    dryRun.result = { success: false, error: err?.message || String(err) }
+  } finally {
+    dryRun.running = false
+  }
+}
+
+async function refreshGateways() {
+  const res = await listIotGateways(productId.value)
+  gateways.value = Array.isArray(res?.data) ? res.data : []
+}
+
+function onGatewayProtoTypeChange(proto) {
+  const isModbus = proto === 'MODBUS_TCP' || proto === 'MODBUS_RTU'
+  gatewayDialog.form.transportMode = isModbus ? 'CLIENT_POLL' : 'SERVER'
+  if (isModbus && (!gatewayDialog.form.port || gatewayDialog.form.port === 5683)) {
+    gatewayDialog.form.port = 502
+  } else if (proto === 'COAP' && gatewayDialog.form.port === 502) {
+    gatewayDialog.form.port = 5683
+  }
+}
+
+function applyModbusRegisterPreset() {
+  gatewayDialog.form.registerMappingJson = JSON.stringify([
+    { identifier: 'temperature', address: 0, functionCode: 3, dataType: 'INT16', scale: 0.1, offset: 0 },
+    { identifier: 'humidity', address: 1, functionCode: 3, dataType: 'UINT16', scale: 0.1, offset: 0 }
+  ], null, 2)
+}
+
+function openGatewayDialog(row = null) {
+  if (row) {
+    Object.assign(gatewayDialog.form, {
+      id: row.id,
+      name: row.name,
+      protocolType: row.protocolType || 'TCP',
+      transportMode: row.transportMode || 'SERVER',
+      host: row.host || '127.0.0.1',
+      port: Number(row.port ?? 0),
+      deviceId: row.deviceId || '',
+      codecId: row.codecId || '',
+      slaveId: Number(row.slaveId ?? 1),
+      pollIntervalSeconds: Number(row.pollIntervalSeconds ?? 30),
+      frameDelimiter: row.frameDelimiter ?? '\\r\\n',
+      registerMappingJson: row.registerMappingJson || ''
+    })
+  } else {
+    const defaultProto = selectedProtocol.value === 'mb_tcp'
+      ? 'MODBUS_TCP'
+      : (selectedProtocol.value === 'mb_rtu' ? 'MODBUS_RTU' : (selectedProtocol.value === 'coap' ? 'COAP' : (selectedProtocol.value === 'tcp_json' ? 'TCP_JSON' : 'TCP')))
+    const isModbus = defaultProto.startsWith('MODBUS')
+    Object.assign(gatewayDialog.form, {
+      id: '',
+      name: '',
+      protocolType: defaultProto,
+      transportMode: isModbus ? 'CLIENT_POLL' : 'SERVER',
+      host: '127.0.0.1',
+      port: isModbus ? 502 : 0,
+      deviceId: productDevices.value[0]?.deviceId || '',
+      codecId: codecs.value[0]?.id || '',
+      slaveId: 1,
+      pollIntervalSeconds: 30,
+      frameDelimiter: defaultProto === 'TCP' ? '\\r\\n' : '',
+      registerMappingJson: '[{"identifier":"temperature","address":0,"functionCode":3,"dataType":"INT16","scale":0.1},{"identifier":"humidity","address":1,"functionCode":3,"dataType":"UINT16","scale":0.1}]'
+    })
+  }
+  gatewayDialog.visible = true
+}
+
+async function submitGateway() {
+  if (!String(gatewayDialog.form.name || '').trim()) {
+    ElMessage.warning(tp('请输入通道名称'))
+    return
+  }
+  gatewayDialog.saving = true
+  try {
+    await saveIotGateway({
+      ...gatewayDialog.form,
+      id: gatewayDialog.form.id || undefined,
+      productId: productId.value
+    })
+    ElMessage.success(tp('接入网关已保存'))
+    gatewayDialog.visible = false
+    await refreshGateways()
+  } finally {
+    gatewayDialog.saving = false
+  }
+}
+
+async function handleStartGateway(row) {
+  gatewayBusyId.value = row.id
+  try {
+    await startIotGateway(row.id)
+    ElMessage.success(tp('网关监听已启动'))
+    await refreshGateways()
+  } finally {
+    gatewayBusyId.value = ''
+  }
+}
+
+async function handleStopGateway(row) {
+  gatewayBusyId.value = row.id
+  try {
+    await stopIotGateway(row.id)
+    ElMessage.success(tp('网关已停止'))
+    await refreshGateways()
+  } finally {
+    gatewayBusyId.value = ''
+  }
+}
+
+async function handlePollGatewayNow(row) {
+  gatewayBusyId.value = row.id
+  try {
+    const res = await pollIotGatewayNow(row.id)
+    ElMessage.success(`${tp('Modbus 轮询完成')}：${JSON.stringify(res?.data?.decodedProperties || res?.data || {})}`)
+    await refreshGateways()
+  } finally {
+    gatewayBusyId.value = ''
+  }
+}
+
+async function handleDeleteGateway(id) {
+  await deleteIotGateway(id)
+  gateways.value = gateways.value.filter(g => g.id !== id)
+  ElMessage.success(tp('接入网关已删除'))
+}
+
+function openSimulateGatewayDialog(row) {
+  gatewaySimDialog.gateway = row
+  gatewaySimDialog.deviceId = row.deviceId || productDevices.value[0]?.deviceId || ''
+  gatewaySimDialog.payloadFormat = String(row.protocolType || '').startsWith('MODBUS') ? 'MODBUS_HEX' : (row.protocolType === 'TCP_JSON' || row.protocolType === 'COAP' ? 'JSON' : 'HEX')
+  gatewaySimDialog.result = null
+  fillGatewaySimSample()
+  gatewaySimDialog.visible = true
+}
+
+function fillGatewaySimSample() {
+  if (gatewaySimDialog.payloadFormat === 'MODBUS_HEX') {
+    gatewaySimDialog.payload = '01 03 04 01 09 02 58'
+  } else if (gatewaySimDialog.payloadFormat === 'JSON') {
+    gatewaySimDialog.payload = JSON.stringify({ temperature: 26.5, humidity: 60 }, null, 2)
+  } else if (gatewaySimDialog.payloadFormat === 'ASCII') {
+    gatewaySimDialog.payload = '#AA,26.5,60\r\n'
+  } else {
+    gatewaySimDialog.payload = '55 00 01 09 02 58 DD 7A'
+  }
+}
+
+async function submitGatewaySimulate() {
+  if (!gatewaySimDialog.gateway?.id) return
+  gatewaySimDialog.running = true
+  try {
+    const res = await simulateIotGateway(gatewaySimDialog.gateway.id, {
+      deviceId: gatewaySimDialog.deviceId || undefined,
+      payloadFormat: gatewaySimDialog.payloadFormat,
+      payload: gatewaySimDialog.payload
+    })
+    gatewaySimDialog.result = res?.data || null
+    ElMessage.success(tp('网关帧模拟上报完成'))
+    await refreshGateways()
+  } catch (err) {
+    gatewaySimDialog.result = { error: err?.message || String(err) }
+  } finally {
+    gatewaySimDialog.running = false
+  }
+}
+
 function clearFeedTimer() {
   if (feedTimerId) {
     clearInterval(feedTimerId)
@@ -4842,5 +5475,88 @@ onBeforeUnmount(() => {
 
 .route-test-banner {
   margin-top: 8px;
+}
+
+.dryrun-panel {
+  margin-top: 16px;
+  padding: 16px 18px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.dryrun-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.dryrun-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 980px) {
+  .dryrun-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.dryrun-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dryrun-sub-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.dryrun-run-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.dryrun-kv-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dryrun-output-box {
+  min-height: 112px;
+  max-height: 200px;
+  overflow: auto;
+  margin: 0;
+}
+
+.dryrun-mapping-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pro-pill-item.is-active-filter {
+  background: #2468f2;
+  color: #ffffff;
+  border-radius: 16px;
+  padding: 4px 12px;
+}
+
+.gateway-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 </style>

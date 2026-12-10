@@ -26,8 +26,8 @@ export function formatProtocol(code) {
 
 export function formatNodeType(code) {
   return {
-    DIRECT: '直连设备',
-    GATEWAY: '网关设备',
+    DIRECT: '联网主设备',
+    GATEWAY: '网关主设备',
     SUB_DEVICE: '子设备'
   }[code] || (code || '-')
 }
@@ -219,4 +219,22 @@ export function extractRouteTarget(configJson) {
   } catch {
     return String(configJson)
   }
+}
+
+export function formatGatewayProtocol(type) {
+  return {
+    TCP: 'TCP 透传 / 分帧',
+    TCP_JSON: 'TCP JSON',
+    MODBUS_TCP: 'Modbus TCP',
+    MODBUS_RTU: 'Modbus RTU (TCP)',
+    COAP: 'CoAP (UDP)'
+  }[String(type || '').toUpperCase()] || (type || '-')
+}
+
+export function formatGatewayStatus(status) {
+  return {
+    RUNNING: '监听中',
+    STOPPED: '已停止',
+    ERROR: '异常'
+  }[String(status || '').toUpperCase()] || (status || '-')
 }

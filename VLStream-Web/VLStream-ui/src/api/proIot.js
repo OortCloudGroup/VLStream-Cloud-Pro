@@ -110,6 +110,34 @@ export const listIotDevices = (params = {}) => request({
   params
 })
 
+export const listIotDeviceTree = (params = {}) => request({
+  url: '/vls/iot/devices/tree',
+  method: 'get',
+  params
+})
+
+export const getIotDeviceGraph = (params = {}) => request({
+  url: '/vls/iot/devices/graph',
+  method: 'get',
+  params
+})
+
+export const ensureIotCameraDevice = (data) => request({
+  url: '/vls/iot/devices/ensure-camera',
+  method: 'post',
+  data
+})
+
+export const attachIotSubDevice = (parentDeviceId, subDeviceId) => request({
+  url: `/vls/iot/devices/${p(parentDeviceId)}/sub-devices/${p(subDeviceId)}/attach`,
+  method: 'post'
+})
+
+export const detachIotSubDevice = (subDeviceId) => request({
+  url: `/vls/iot/devices/${p(subDeviceId)}/detach`,
+  method: 'post'
+})
+
 export const getIotDevice = (deviceId) => request({
   url: `/vls/iot/devices/${p(deviceId)}`,
   method: 'get'
@@ -161,6 +189,11 @@ export const getIotDeviceTelemetry = (deviceId, params = {}) => request({
 
 export const listIotTriggers = (productId) => request({
   url: `/vls/iot/products/${p(productId)}/triggers`,
+  method: 'get'
+})
+
+export const listIotReferencedTriggers = (productId) => request({
+  url: `/vls/iot/products/${p(productId)}/referenced-triggers`,
   method: 'get'
 })
 
@@ -244,6 +277,55 @@ export const deleteIotCodec = (productId, codecId) => request({
   method: 'delete'
 })
 
+export const dryRunIotCodec = (productId, data) => request({
+  url: `/vls/iot/products/${p(productId)}/codecs/dry-run`,
+  method: 'post',
+  data
+})
+
+export const getTelemetryStoreStatus = () => request({
+  url: '/vls/iot/system/telemetry-store',
+  method: 'get'
+})
+
+export const listIotGateways = (productId) => request({
+  url: '/vls/iot/gateways',
+  method: 'get',
+  params: { productId }
+})
+
+export const saveIotGateway = (data) => request({
+  url: '/vls/iot/gateways',
+  method: 'post',
+  data
+})
+
+export const deleteIotGateway = (id) => request({
+  url: `/vls/iot/gateways/${p(id)}`,
+  method: 'delete'
+})
+
+export const startIotGateway = (id) => request({
+  url: `/vls/iot/gateways/${p(id)}/start`,
+  method: 'post'
+})
+
+export const stopIotGateway = (id) => request({
+  url: `/vls/iot/gateways/${p(id)}/stop`,
+  method: 'post'
+})
+
+export const pollIotGatewayNow = (id) => request({
+  url: `/vls/iot/gateways/${p(id)}/poll-now`,
+  method: 'post'
+})
+
+export const simulateIotGateway = (id, data) => request({
+  url: `/vls/iot/gateways/${p(id)}/simulate`,
+  method: 'post',
+  data
+})
+
 export const simulateIotFeed = (productId, data) => request({
   url: `/vls/iot/products/${p(productId)}/feed-test`,
   method: 'post',
@@ -277,3 +359,37 @@ export async function generateIotModelDescriptionWithOortCloud(data) {
     throw err
   }
 }
+
+export const listNorthboundApps = (params = {}) => request({
+  url: '/vls/iot/northbound-apps',
+  method: 'get',
+  params
+})
+
+export const createNorthboundApp = (data) => request({
+  url: '/vls/iot/northbound-apps',
+  method: 'post',
+  data
+})
+
+export const updateNorthboundApp = (id, data) => request({
+  url: `/vls/iot/northbound-apps/${p(id)}`,
+  method: 'put',
+  data
+})
+
+export const toggleNorthboundAppSubscription = (id, productId, subscribed = true) => request({
+  url: `/vls/iot/northbound-apps/${p(id)}/subscriptions`,
+  method: 'post',
+  data: { productId, subscribed }
+})
+
+export const rotateNorthboundAppSecret = (id) => request({
+  url: `/vls/iot/northbound-apps/${p(id)}/rotate-secret`,
+  method: 'post'
+})
+
+export const deleteNorthboundApp = (id) => request({
+  url: `/vls/iot/northbound-apps/${p(id)}`,
+  method: 'delete'
+})

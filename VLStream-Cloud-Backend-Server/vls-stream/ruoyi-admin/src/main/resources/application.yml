@@ -143,6 +143,16 @@ vlstream:
     default-vhost: ${VLSTREAM_ZLM_VHOST:__defaultVhost__}
     default-app: ${VLSTREAM_ZLM_APP:live}
   iot:
+    telemetry:
+      store: mysql
+    tdengine:
+      url:
+      username: root
+      password: taosdata
+      database: vlstream_pro_iot
+      retention-days: 90
+      connect-timeout-ms: 3000
+      read-timeout-ms: 5000
     route:
       allow-private-network: ${VLSTREAM_IOT_ROUTE_ALLOW_PRIVATE_NETWORK:true}
   # Optional CPU sidecar. Enable only with the shared work volume and matching SVP toolkit.

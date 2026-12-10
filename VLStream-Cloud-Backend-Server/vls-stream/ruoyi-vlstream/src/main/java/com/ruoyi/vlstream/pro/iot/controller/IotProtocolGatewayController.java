@@ -1,0 +1,57 @@
+package com.ruoyi.vlstream.pro.iot.controller;
+
+import cn.dev33.satoken.annotation.SaCheckLogin;
+import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.ruoyi.vlstream.pro.iot.entity.IotGatewayEndpoint;
+import com.ruoyi.vlstream.pro.iot.gateway.IotProtocolGatewayService;
+import lombok.Data;
+import lombok.RequiredArgsConstructor;
+import org.springblade.core.tool.api.R;
+import org.springframework.web.bind.annotation.*;
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@SaCheckLogin
+@RequiredArgsConstructor
+@RequestMapping("/vls/iot/gateways")
+public class IotProtocolGatewayController {
+    private final IotProtocolGatewayService gateways;
+
+    @GetMapping
+    @SaCheckPermission("vls:iot:product:list")
+    public R<List<IotGatewayEndpoint>> list(@RequestParam String productId) { return R.data(gateways.list(productId)); }
+
+    @PostMapping
+    @SaCheckPermission("vls:iot:product:edit")
+    public R<IotGatewayEndpoint> save(@RequestBody IotGatewayEndpoint input) { return R.data(gateways.save(input)); }
+
+    @DeleteMapping("/{id}")
+    @SaCheckPermission("vls:iot:product:edit")
+    public R<Boolean> delete(@PathVariable String id) { gateways.delete(id); return R.data(true); }
+
+    @PostMapping("/{id}/start")
+    @SaCheckPermission("vls:iot:product:edit")
+    public R<IotGatewayEndpoint> start(@PathVariable String id) { return R.data(gateways.start(id)); }
+
+    @PostMapping("/{id}/stop")
+    @SaCheckPermission("vls:iot:product:edit")
+    public R<IotGatewayEndpoint> stop(@PathVariable String id) { return R.data(gateways.stop(id)); }
+
+    @PostMapping("/{id}/poll-now")
+    @SaCheckPermission("vls:iot:product:edit")
+    public R<Map<String, Object>> poll(@PathVariable String id) { return R.data(gateways.pollNow(id)); }
+
+    @PostMapping("/{id}/simulate")
+    @SaCheckPermission("vls:iot:product:edit")
+    public R<Map<String, Object>> simulate(@PathVariable String id, @RequestBody Simulation input) {
+        return R.data(gateways.simulate(id, input.getDeviceId(), input.getPayload(), input.getPayloadFormat()));
+    }
+
+    @Data
+    public static class Simulation {
+        private String deviceId;
+        private Object payload;
+        private String payloadFormat;
+    }
+}
