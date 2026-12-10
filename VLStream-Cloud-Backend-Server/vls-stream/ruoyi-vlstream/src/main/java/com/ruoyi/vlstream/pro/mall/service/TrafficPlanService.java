@@ -224,6 +224,23 @@ public class TrafficPlanService {
         return toCardView(card);
     }
 
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> renewCard(String cardId, int extraDays) {
+        String tenantId = ProAuthContext.requireTenantId();
+        VlsSimCard card = requireOwnedCard(cardId, tenantId);
+        int safeDays = extraDays <= 0 ? 30 : Math.min(extraDays, 3650);
+        Instant nowInstant = Instant.now();
+        Instant currentExpiry = card.getExpiresAt() == null ? nowInstant : card.getExpiresAt().toInstant();
+        Instant base = currentExpiry.isAfter(nowInstant) ? currentExpiry : nowInstant;
+        card.setExpiresAt(Date.from(base.plus(safeDays, ChronoUnit.DAYS)));
+        if (!"SUSPENDED".equalsIgnoreCase(card.getStatus())) {
+            card.setStatus(resolveQuotaStatus(card.getUsedMb(), card.getMonthlyQuotaMb()));
+        }
+        card.setUpdateTime(new Date());
+        simCardMapper.updateById(card);
+        return toCardView(card);
+    }
+
     public static int calculateUsagePercent(Long usedMb, Long monthlyQuotaMb) {
         if (monthlyQuotaMb == null || monthlyQuotaMb <= 0L || usedMb == null || usedMb <= 0L) {
             return 0;

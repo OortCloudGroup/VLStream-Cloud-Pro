@@ -158,6 +158,7 @@
       width="560px"
       class="pro-dialog"
       append-to-body
+      destroy-on-close
     >
       <el-form label-width="110px">
         <el-form-item :label="$tp('模型名称')" required>
@@ -186,6 +187,9 @@
               <oort-svg-icon v-else width="14" height="14" name="ai" />
               <span>{{ createDialog.aiGenerating ? $tp('生成中') : 'AI' }}</span>
             </button>
+          </div>
+          <div class="pro-phrase-bar">
+            <CommonExpressions :content="createDialog.form.description" @selectContent="onSelectCreatePhrase" />
           </div>
         </el-form-item>
 
@@ -386,6 +390,7 @@ import {
   formatOnlineStatus,
   formatProtocol
 } from '@/utils/proLabels'
+import CommonExpressions from '@/components/commonExpressions.vue'
 import { translatePhrase as tp } from '@/i18n'
 
 defineOptions({ name: 'DeviceModelsCatalog' })
@@ -653,6 +658,12 @@ async function submitRegisterDevice() {
   }
 }
 
+function onSelectCreatePhrase(phrase) {
+  const text = String(phrase || '').trim()
+  if (!text) return
+  createDialog.form.description = text.slice(0, 200)
+}
+
 async function handleDeleteDevice(deviceId) {
   await ElMessageBox.confirm(tp('确认删除该设备吗？'), tp('删除确认'), { type: 'warning' })
   await deleteIotDevice(deviceId)
@@ -688,5 +699,31 @@ onMounted(async () => {
 .count-link-btn {
   font-weight: 600;
   font-size: 14px;
+}
+
+.pro-phrase-bar {
+  margin-top: 8px;
+  width: 100%;
+}
+
+.pro-phrase-bar :deep(.add_common_btn) {
+  margin-top: 4px;
+  background: #eef4ff;
+  border-color: #dbeafe;
+  color: #2468f2;
+  font-weight: 500;
+}
+
+.pro-phrase-bar :deep(.add_common_btn.disabled) {
+  background: #eef4ff;
+  border-color: #dbeafe;
+  color: #6096f6;
+  opacity: 0.78;
+}
+
+.pro-phrase-bar :deep(.common_content) {
+  background: #eef4ff;
+  color: #2468f2;
+  padding: 2px 10px;
 }
 </style>

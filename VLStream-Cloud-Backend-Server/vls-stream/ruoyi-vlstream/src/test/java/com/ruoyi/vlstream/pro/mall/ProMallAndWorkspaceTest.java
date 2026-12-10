@@ -288,4 +288,26 @@ class ProMallAndWorkspaceTest {
         assertEquals(2L, pending.get("total"));
         assertEquals(1, ((List<?>) pending.get("records")).size());
     }
+
+    @Test
+    void renewCardExtendsExpiryAndMaintainsActiveStatus() {
+        Date future = Date.from(LocalDateTime.now().plusDays(10).atZone(ZoneId.systemDefault()).toInstant());
+        VlsSimCard card = new VlsSimCard();
+        card.setId("sim-1");
+        card.setTenantId("tenant-server");
+        card.setIccid("8986040100001");
+        card.setMonthlyQuotaMb(51200L);
+        card.setUsedMb(10240L);
+        card.setStatus("ACTIVE");
+        card.setExpiresAt(future);
+        card.setDelFlag("0");
+        when(simCardMapper.selectOne(any())).thenReturn(card);
+        when(simCardMapper.updateById(any())).thenReturn(1);
+
+        Map<String, Object> result = trafficPlanService.renewCard("sim-1", 60);
+        VlsSimCard updated = (VlsSimCard) result.get("card");
+        assertTrue(updated.getExpiresAt().after(Date.from(LocalDateTime.now().plusDays(65).atZone(ZoneId.systemDefault()).toInstant())));
+        assertEquals("ACTIVE", updated.getStatus());
+        verify(simCardMapper).updateById(any(VlsSimCard.class));
+    }
 }

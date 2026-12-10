@@ -23,10 +23,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -38,6 +42,9 @@ import java.util.UUID;
 public class IotRuleEngineService {
 
     public static final int MAX_LINKAGE_DEPTH = 3;
+    private static final Set<String> SUPPORTED_ROUTE_TYPES = new HashSet<String>(
+            Arrays.asList("API_WEBHOOK", "OSS_FILE", IotMqDispatcher.ROUTE_TYPE, IotExternalDbDispatcher.ROUTE_TYPE, "M2M")
+    );
 
     private final IotRuleTriggerMapper triggerMapper;
     private final IotRuleAlarmLogMapper alarmLogMapper;
@@ -52,8 +59,29 @@ public class IotRuleEngineService {
     @Autowired(required = false)
     private IotWebhookDispatcher webhookDispatcher;
 
+    @Autowired(required = false)
+    private IotRouteSecretCipher routeSecretCipher;
+
+    @Autowired(required = false)
+    private IotMqDispatcher mqDispatcher;
+
+    @Autowired(required = false)
+    private IotExternalDbDispatcher externalDbDispatcher;
+
     void setWebhookDispatcher(IotWebhookDispatcher webhookDispatcher) {
         this.webhookDispatcher = webhookDispatcher;
+    }
+
+    void setRouteSecretCipher(IotRouteSecretCipher routeSecretCipher) {
+        this.routeSecretCipher = routeSecretCipher;
+    }
+
+    void setMqDispatcher(IotMqDispatcher mqDispatcher) {
+        this.mqDispatcher = mqDispatcher;
+    }
+
+    void setExternalDbDispatcher(IotExternalDbDispatcher externalDbDispatcher) {
+        this.externalDbDispatcher = externalDbDispatcher;
     }
 
     // --- Triggers ---
@@ -211,8 +239,16 @@ public class IotRuleEngineService {
                 }
             }
         }
+        String productKey = (webhookDispatcher != null || mqDispatcher != null || externalDbDispatcher != null)
+                ? productService.resolveProductKeyBestEffort(productId, tenantId) : "";
         if (webhookDispatcher != null) {
             webhookDispatcher.dispatchTelemetryAsync(tenantId, productId, deviceId, values, fired);
+        }
+        if (mqDispatcher != null) {
+            mqDispatcher.dispatchTelemetryAsync(tenantId, productId, productKey, deviceId, values, fired);
+        }
+        if (externalDbDispatcher != null) {
+            externalDbDispatcher.dispatchTelemetryAsync(tenantId, productId, productKey, deviceId, values, fired);
         }
         return fired;
     }
@@ -300,11 +336,19 @@ public class IotRuleEngineService {
     public List<IotRouteRule> listRoutes(String productId) {
         String tenantId = ProAuthContext.requireTenantId();
         productService.requireOwnedProduct(productId, tenantId);
-        return routeRuleMapper.selectList(new LambdaQueryWrapper<IotRouteRule>()
+        List<IotRouteRule> rows = routeRuleMapper.selectList(new LambdaQueryWrapper<IotRouteRule>()
                 .eq(IotRouteRule::getTenantId, tenantId)
                 .eq(IotRouteRule::getProductId, productId)
                 .eq(IotRouteRule::getDelFlag, "0")
                 .orderByDesc(IotRouteRule::getCreateTime));
+        if (rows == null || rows.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<IotRouteRule> masked = new ArrayList<IotRouteRule>(rows.size());
+        for (IotRouteRule row : rows) {
+            masked.add(toMaskedCopy(row));
+        }
+        return masked;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -314,22 +358,28 @@ public class IotRuleEngineService {
         if (input == null || StringUtils.isBlank(input.getName()) || StringUtils.isBlank(input.getRouteType())) {
             throw new ServiceException("转发规则名称与类型不能为空", 400);
         }
-        JSONObject cfg = StringUtils.isBlank(input.getConfigJson()) ? new JSONObject() : JSONUtil.parseObj(input.getConfigJson());
-        String routeType = input.getRouteType().trim().toUpperCase();
-        if ("API_WEBHOOK".equals(routeType)) {
-            securityGuard.validateWebhookUrl(cfg.getStr("url"));
-        } else if ("OSS_FILE".equals(routeType)) {
-            String safePrefix = securityGuard.validateOssFileRoute(cfg.getStr("ossConfigKey"), tenantId, cfg.getStr("pathSuffix"));
-            cfg.set("resolvedPrefix", safePrefix);
+        String routeType = input.getRouteType().trim().toUpperCase(Locale.ROOT);
+        if (!SUPPORTED_ROUTE_TYPES.contains(routeType)) {
+            throw new ServiceException("不支持的转发规则类型: " + routeType, 400);
         }
 
-        Date now = new Date();
-        IotRouteRule rule = StringUtils.isNotBlank(input.getId())
+        IotRouteRule existingRule = StringUtils.isNotBlank(input.getId())
                 ? routeRuleMapper.selectOne(new LambdaQueryWrapper<IotRouteRule>()
                         .eq(IotRouteRule::getId, input.getId())
                         .eq(IotRouteRule::getTenantId, tenantId)
                         .eq(IotRouteRule::getProductId, productId))
                 : null;
+        JSONObject incomingCfg = parseConfigSafe(input.getConfigJson(), "转发配置 JSON 格式不合法");
+        JSONObject existingCfg = existingRule == null || StringUtils.isBlank(existingRule.getConfigJson())
+                ? null
+                : parseConfigSafe(existingRule.getConfigJson(), "历史转发配置格式异常");
+        IotRouteSecretCipher cipher = resolveCipher();
+        JSONObject cfg = cipher.prepareConfigForSave(incomingCfg, existingCfg);
+
+        validateRouteConfig(routeType, tenantId, cfg);
+
+        Date now = new Date();
+        IotRouteRule rule = existingRule;
         boolean isNew = rule == null;
         if (isNew) {
             rule = new IotRouteRule();
@@ -352,7 +402,89 @@ public class IotRuleEngineService {
         } else {
             routeRuleMapper.updateById(rule);
         }
-        return rule;
+        return toMaskedCopy(rule);
+    }
+
+    public Map<String, Object> testRouteConnection(String productId, IotRouteRule input) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        if (input == null || StringUtils.isBlank(input.getRouteType())) {
+            throw new ServiceException("请指定要测试的转发规则类型", 400);
+        }
+        String routeType = input.getRouteType().trim().toUpperCase(Locale.ROOT);
+        IotRouteRule existingRule = StringUtils.isNotBlank(input.getId())
+                ? routeRuleMapper.selectOne(new LambdaQueryWrapper<IotRouteRule>()
+                        .eq(IotRouteRule::getId, input.getId())
+                        .eq(IotRouteRule::getTenantId, tenantId)
+                        .eq(IotRouteRule::getProductId, productId))
+                : null;
+        JSONObject incomingCfg = parseConfigSafe(input.getConfigJson(), "转发配置 JSON 格式不合法");
+        JSONObject existingCfg = existingRule == null || StringUtils.isBlank(existingRule.getConfigJson())
+                ? null
+                : parseConfigSafe(existingRule.getConfigJson(), "历史转发配置格式异常");
+        IotRouteSecretCipher cipher = resolveCipher();
+        JSONObject cfg = cipher.prepareConfigForSave(incomingCfg, existingCfg);
+
+        if (IotMqDispatcher.ROUTE_TYPE.equals(routeType)) {
+            return resolveMqDispatcher(cipher).testConnection(cfg);
+        }
+        if (IotExternalDbDispatcher.ROUTE_TYPE.equals(routeType)) {
+            return resolveExternalDbDispatcher(cipher).testConnection(cfg);
+        }
+        throw new ServiceException("仅 MQ 与外部数据库路由支持连通性测试", 400);
+    }
+
+    private void validateRouteConfig(String routeType, String tenantId, JSONObject cfg) {
+        if ("API_WEBHOOK".equals(routeType)) {
+            securityGuard.validateWebhookUrl(cfg.getStr("url"));
+        } else if ("OSS_FILE".equals(routeType)) {
+            String safePrefix = securityGuard.validateOssFileRoute(cfg.getStr("ossConfigKey"), tenantId, cfg.getStr("pathSuffix"));
+            cfg.set("resolvedPrefix", safePrefix);
+        } else if (IotMqDispatcher.ROUTE_TYPE.equals(routeType)) {
+            resolveMqDispatcher(resolveCipher()).validateConfig(cfg);
+        } else if (IotExternalDbDispatcher.ROUTE_TYPE.equals(routeType)) {
+            resolveExternalDbDispatcher(resolveCipher()).validateConfig(cfg);
+        }
+    }
+
+    private IotRouteSecretCipher resolveCipher() {
+        return routeSecretCipher != null ? routeSecretCipher : new IotRouteSecretCipher();
+    }
+
+    private IotMqDispatcher resolveMqDispatcher(IotRouteSecretCipher cipher) {
+        return mqDispatcher != null ? mqDispatcher : new IotMqDispatcher(routeRuleMapper, securityGuard, cipher);
+    }
+
+    private IotExternalDbDispatcher resolveExternalDbDispatcher(IotRouteSecretCipher cipher) {
+        return externalDbDispatcher != null ? externalDbDispatcher : new IotExternalDbDispatcher(routeRuleMapper, securityGuard, cipher);
+    }
+
+    private IotRouteRule toMaskedCopy(IotRouteRule source) {
+        IotRouteRule copy = new IotRouteRule();
+        copy.setId(source.getId());
+        copy.setTenantId(source.getTenantId());
+        copy.setProductId(source.getProductId());
+        copy.setName(source.getName());
+        copy.setRouteType(source.getRouteType());
+        copy.setConfigJson(resolveCipher().maskConfigForView(source.getConfigJson()));
+        copy.setEnabled(source.getEnabled());
+        copy.setRevision(source.getRevision());
+        copy.setDelFlag(source.getDelFlag());
+        copy.setCreateBy(source.getCreateBy());
+        copy.setCreateTime(source.getCreateTime());
+        copy.setUpdateTime(source.getUpdateTime());
+        return copy;
+    }
+
+    private static JSONObject parseConfigSafe(String rawJson, String errMsg) {
+        if (StringUtils.isBlank(rawJson)) {
+            return new JSONObject();
+        }
+        try {
+            return JSONUtil.parseObj(rawJson);
+        } catch (Exception ex) {
+            throw new ServiceException(errMsg, 400);
+        }
     }
 
     @Transactional(rollbackFor = Exception.class)

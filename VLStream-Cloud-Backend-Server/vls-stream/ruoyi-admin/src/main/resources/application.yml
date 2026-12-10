@@ -137,6 +137,9 @@ sa-token:
   jwt-secret-key: abcdefghijklmnopqrstuvwxyz
 
 vlstream:
+  iot:
+    route:
+      allow-private-network: ${VLSTREAM_IOT_ROUTE_ALLOW_PRIVATE_NETWORK:true}
   # Optional CPU sidecar. Enable only with the shared work volume and matching SVP toolkit.
   om-conversion:
     enabled: ${VLSTREAM_OM_CONVERSION_ENABLED:true}

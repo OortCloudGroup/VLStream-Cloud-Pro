@@ -96,4 +96,31 @@ class IotAiCopywritingServiceTest {
         assertFalse(prompt.contains("video_stream"));
         assertTrue(prompt.contains("高清监控"));
     }
+
+    @Test
+    void generatesScheduleDescriptionUsingScheduleScenePrompt() {
+        LlmProvider provider = new LlmProvider();
+        provider.setId(2L);
+        provider.setName(LlmSystemProviderService.SYSTEM_PROVIDER_NAME);
+        provider.setModelName("qwen3.6-flash");
+        provider.setEnabled(true);
+        when(llmSystemProviderService.requireAuthorized()).thenReturn(provider);
+
+        ArgumentCaptor<String> sysPromptCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> userPromptCaptor = ArgumentCaptor.forClass(String.class);
+        when(openAiVisionClient.generateText(eq(provider), sysPromptCaptor.capture(), userPromptCaptor.capture(), eq(1024), anyString()))
+                .thenReturn("每天早晨八点自动巡检温湿度传感器状态并采集数据。");
+
+        GenerateDescriptionRequest req = new GenerateDescriptionRequest();
+        req.setName("每日早晨定时采集");
+        req.setNodeType("DIRECT");
+        req.setExistingText("8点自动巡检");
+        req.setMaxLength(150);
+        req.setScene("SCHEDULE_DESC");
+
+        Map<String, Object> out = copywritingService.generateModelDescription(req);
+        assertEquals("每天早晨八点自动巡检温湿度传感器状态并采集数据。", out.get("text"));
+        assertTrue(sysPromptCaptor.getValue().contains("定时任务说明"));
+        assertTrue(userPromptCaptor.getValue().contains("设备模型定时任务描述"));
+    }
 }

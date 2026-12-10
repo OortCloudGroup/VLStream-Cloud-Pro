@@ -150,7 +150,7 @@ flowchart TB
 | `解释器.png` / `新建.png` / `在线编辑.png` | 云端沙箱编解码脚本（`iot_protocol_codec`） | **红线纠偏**：弹窗写了支持 `.lua .so .dll`，**永久禁止 `.so/.dll`**；Phase 3 仅支持受限沙箱 Lua/JS，图内 LuCI 样例替换为标准 TSL 编解码示例 |
 | `记录-触发器.png` / `添加.png` / `报警记录.png` | 规则引擎触发器 & 告警日志 | **纠偏**：`添加.png` 三个分组全写 `基本信息`、错字 `超过M分组`(应为`分钟`)、**漏选「监控字段」**、用了手机端词(`应用号/熄屏/顶部通知栏`)、联动缺目标指令；`报警记录.png` 抽屉标题错写 `添加触发器`。开发时全部补全并增加防环路/防抖 `cooldownSeconds` |
 | `记录-定时任务.png` / `添加任务.png` | 定时下发 TSL Service 任务 | **纠偏**：弹窗**漏了「发送数据/下发指令」输入框及「生效设备范围」**，表格示例错抄了触发器条件；补全后固定 `Asia/Shanghai` 时区 |
-| `API.png` / `MQ.png` / `数据库.png` / `文件.png` | 北向/外部数据转发规则 (`To`) | **纠偏**：图内多为 DataGrip/脑图/极简框占位；`API` 补齐 Method/Headers/HMAC/SSRF 检查/重试；`文件` 改为受控 `sys_oss_config`；`MQ/外部DB` 放 Phase 4 独立异步池 |
+| `API.png` / `MQ.png` / `数据库.png` / `文件.png` | 北向/外部数据转发规则 (`To`) | **纠偏**：图内多为 DataGrip/脑图/极简框占位；`API` 补齐 Method/Headers/HMAC/SSRF 检查/重试；`文件` 改为受控 `sys_oss_config`；`MQ (RabbitMQ/Kafka/MQTT)` 与 `外部数据库 (MySQL/PostgreSQL/SQL Server/Oracle)` 已于 Sprint 1 收口提前落地（异步分发+密文口令+多方言 DDL 预览+连通性测试） |
 | `静态数据(JSON).png` / `-2.png` / `To.png` / `To-2.png` | Feed 模拟调试器 & 文件通道 | **纠偏**：`静态数据(JSON)` 黑框误贴了 `oortcloud-sync-helper` 日志，改为真实 JSON 仿真器+回执；`-2.png` 中 `总文件数 954 < 今日 1052` 逻辑矛盾，从 OSS 上传表真实统计 |
 | `To-对接上级平台.png` / `NVR.png` / `推流.png` / `-2.png` | 音视频 Trait 编排（级联 / 录像 / 多路转推） | **纠偏**：`对接上级平台` 放成了下级接入本平台的 SIP 参数（方向放反），改为封装复用 WVP `/gbmanger/platform` 并另提供接入参数只读抽屉；`NVR` 桥接云存储套餐；`推流` 基于 ZLM 转推代理实现多路输出；**解耦业务 Tab 左侧树**（切到音视频不再显示 Modbus/TCP） |
 

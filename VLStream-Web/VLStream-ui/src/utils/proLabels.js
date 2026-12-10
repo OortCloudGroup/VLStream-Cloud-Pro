@@ -64,24 +64,42 @@ export function formatCallType(code) {
 export function formatCycleType(code) {
   return {
     DAILY: '每天',
+    EVERY_N_DAYS: '隔天',
     WEEKLY: '每周',
     MONTHLY: '每月'
   }[code] || (code || '-')
 }
 
+export function formatExecMode(code) {
+  return code === 'IMMEDIATE' ? '即时任务' : '循环任务'
+}
+
 export function formatCondition(op) {
   return {
-    GT: '高于',
-    LT: '低于',
-    EQ: '等于',
+    GT: '数值高于',
+    GTE: '数值高于或等于',
+    LT: '数值低于',
+    LTE: '数值低于或等于',
+    EQ: '数值等于',
     OUT_OF_RANGE: '超出区间'
   }[op] || (op || '-')
+}
+
+export function formatNotifyChannel(code) {
+  return {
+    WEB_INBOX: '站内信',
+    PHONE: '电话提醒',
+    SMS: '短信提醒',
+    APP_MSG: '应用号消息提醒',
+    TOP_BAR: '顶部通知栏消息提醒'
+  }[code] || code
 }
 
 export function formatCodecType(code) {
   return {
     JSONPATH: '字段映射',
-    SANDBOX_SCRIPT: '脚本解析'
+    SANDBOX_SCRIPT: '脚本解析',
+    TAG_RULE: '协议标签规则'
   }[code] || (code || '-')
 }
 
@@ -133,12 +151,54 @@ export function formatTraitLabel(code) {
   }[code] || code
 }
 
+export function formatMqType(type) {
+  return {
+    RABBITMQ: 'RabbitMQ',
+    KAFKA: 'Kafka',
+    MQTT: 'MQTT 桥接'
+  }[String(type || '').toUpperCase()] || (type || '-')
+}
+
+export function formatExternalDbType(type) {
+  return {
+    MYSQL: 'MySQL',
+    POSTGRESQL: 'PostgreSQL',
+    SQLSERVER: 'SQL Server',
+    ORACLE: 'Oracle'
+  }[String(type || '').toUpperCase()] || (type || '-')
+}
+
+export function formatDbWriteMode(mode) {
+  return {
+    STANDARD_JSON: '标准 JSON 宽表',
+    FIELD_MAPPING: '物模型字段映射'
+  }[String(mode || '').toUpperCase()] || (mode || '-')
+}
+
 export function extractRouteTarget(configJson) {
   if (!configJson) return '-'
   try {
     const obj = typeof configJson === 'string' ? JSON.parse(configJson) : configJson
     if (obj?.url) return obj.url
     if (obj?.pathSuffix) return `平台存储 / ${obj.pathSuffix}`
+    if (obj?.mqType) {
+      const mqType = String(obj.mqType).toUpperCase()
+      if (mqType === 'KAFKA') {
+        return `Kafka · ${obj.bootstrapServers || '-'} / ${obj.topic || '-'}`
+      }
+      if (mqType === 'MQTT') {
+        const scheme = obj.useTls ? 'ssl' : 'tcp'
+        const port = obj.port || (obj.useTls ? 8883 : 1883)
+        return `MQTT · ${scheme}://${obj.host || '-'}:${port} / ${obj.topic || '-'}`
+      }
+      const vhost = obj.virtualHost && obj.virtualHost !== '/' ? ` (${obj.virtualHost})` : ''
+      const dest = [obj.exchange, obj.routingKey].filter(Boolean).join(' -> ') || '-'
+      return `RabbitMQ · ${obj.host || '-'}:${obj.port || (obj.useTls ? 5671 : 5672)}${vhost} / ${dest}`
+    }
+    if (obj?.dbType) {
+      const port = obj.port ? `:${obj.port}` : ''
+      return `${formatExternalDbType(obj.dbType)} · ${obj.host || '-'}${port}/${obj.database || '-'} -> ${obj.tableName || '-'}`
+    }
     return '-'
   } catch {
     return String(configJson)

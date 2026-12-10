@@ -12,15 +12,20 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Security guard enforcing Pro redlines:
- * - SSRF prevention for outbound Webhook URLs;
+ * - SSRF prevention for outbound Webhook URLs and infrastructure endpoints (MQ / External DB);
+ * - Self-database write protection for External DB routes;
+ * - SQL identifier allowlist validation;
  * - Permanent prohibition of native .so/.dll/.dylib/.exe protocol interpreters;
  * - Safe tenant-prefixed OSS path validation for file routes.
  */
 @Component
 public class IotSecurityGuard {
+
+    private static final Pattern SQL_IDENT_PATTERN = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]{0,63}$");
 
     private static final Set<String> FORBIDDEN_NATIVE_EXTS = new HashSet<String>(
             Arrays.asList(".so", ".dll", ".dylib", ".exe", ".bat", ".sh")
@@ -28,6 +33,12 @@ public class IotSecurityGuard {
 
     @Value("${vlstream.iot.webhook-whitelist:}")
     private String configuredWhitelist;
+
+    @Value("${vlstream.iot.route.allow-private-network:true}")
+    private boolean allowPrivateNetworkForInfra = true;
+
+    @Value("${spring.datasource.dynamic.datasource.master.url:}")
+    private String masterDatasourceUrl;
 
     public void validateWebhookUrl(String rawUrl) {
         validateWebhookUrl(rawUrl, parseConfiguredWhitelist());
@@ -98,6 +109,135 @@ public class IotSecurityGuard {
         }
     }
 
+    public void validateInfraEndpoint(String rawHost, int port, String label) {
+        validateInfraEndpoint(rawHost, port, label, allowPrivateNetworkForInfra, parseConfiguredWhitelist());
+    }
+
+    public void validateInfraEndpoint(String rawHost, int port, String label, boolean allowPrivate) {
+        validateInfraEndpoint(rawHost, port, label, allowPrivate, parseConfiguredWhitelist());
+    }
+
+    public void validateInfraEndpoint(String rawHost, int port, String label,
+                                      boolean allowPrivate, Set<String> adminWhitelist) {
+        String targetLabel = StringUtils.defaultIfBlank(label, "目标服务");
+        if (StringUtils.isBlank(rawHost)) {
+            throw new ServiceException(targetLabel + " 主机地址不能为空", 400);
+        }
+        if (port < 1 || port > 65535) {
+            throw new ServiceException(targetLabel + " 端口号必须在 1~65535 之间", 400);
+        }
+        String host = normalizeHost(rawHost);
+        if (StringUtils.isBlank(host) || host.contains("/") || host.contains("?") || host.contains("#")
+                || host.contains("@") || host.contains(" ")) {
+            throw new ServiceException(targetLabel + " 主机地址格式不合法", 400);
+        }
+        if (adminWhitelist != null && adminWhitelist.contains(host)) {
+            return;
+        }
+        if ("localhost".equals(host) || host.endsWith(".local") || host.endsWith(".internal")) {
+            throw new ServiceException("安全策略禁止 " + targetLabel + " 访问本机或保留域名 (" + host + ")", 400);
+        }
+        if (isAlwaysBlockedIpLiteral(host)) {
+            throw new ServiceException("安全策略禁止 " + targetLabel + " 访问本机回环、未指定或云元数据地址 (" + host + ")", 400);
+        }
+        if (!allowPrivate && isPrivateIpLiteral(host)) {
+            throw new ServiceException("安全策略禁止 " + targetLabel + " 访问私网内网地址 (" + host + ")", 400);
+        }
+        try {
+            InetAddress[] addresses = InetAddress.getAllByName(host);
+            for (InetAddress addr : addresses) {
+                if (isAlwaysBlockedAddress(addr)) {
+                    throw new ServiceException("安全策略禁止 " + targetLabel + " 解析到回环、链路本地或多播地址 (" + addr.getHostAddress() + ")", 400);
+                }
+                if (!allowPrivate && addr.isSiteLocalAddress()) {
+                    throw new ServiceException("安全策略禁止 " + targetLabel + " 解析到私网内网地址 (" + addr.getHostAddress() + ")", 400);
+                }
+            }
+        } catch (ServiceException se) {
+            throw se;
+        } catch (Exception ignored) {
+            // Unresolvable hostnames during offline validation are checked at connect time.
+        }
+    }
+
+    public void validateExternalDbNotSelf(String host, int port, String databaseName) {
+        validateExternalDbNotSelf(host, port, databaseName, null, masterDatasourceUrl);
+    }
+
+    public void validateExternalDbNotSelf(String host, int port, String databaseName, String tableName, String masterUrl) {
+        if (StringUtils.isAnyBlank(host, databaseName, masterUrl)) {
+            return;
+        }
+        String trimmedUrl = masterUrl.trim();
+        int schemeIdx = trimmedUrl.indexOf("://");
+        if (schemeIdx < 0) {
+            return;
+        }
+        String afterScheme = trimmedUrl.substring(schemeIdx + 3);
+        int qIdx = afterScheme.indexOf('?');
+        String cleanPart = qIdx >= 0 ? afterScheme.substring(0, qIdx) : afterScheme;
+        int slashIdx = cleanPart.indexOf('/');
+        if (slashIdx < 0) {
+            return;
+        }
+        String authorityPart = cleanPart.substring(0, slashIdx);
+        String masterDb = cleanPart.substring(slashIdx + 1).trim();
+        String firstAuthority = authorityPart.split(",")[0].trim();
+        String masterHost;
+        int masterPort = 3306;
+        int colonIdx = firstAuthority.lastIndexOf(':');
+        if (colonIdx > 0 && !firstAuthority.endsWith("]")) {
+            masterHost = normalizeHost(firstAuthority.substring(0, colonIdx));
+            try {
+                masterPort = Integer.parseInt(firstAuthority.substring(colonIdx + 1).trim());
+            } catch (NumberFormatException ignored) {
+                masterPort = 3306;
+            }
+        } else {
+            masterHost = normalizeHost(firstAuthority);
+        }
+
+        String candidateHost = normalizeHost(host);
+        String candidateDb = databaseName.trim();
+        String schemaPrefix = "";
+        if (StringUtils.isNotBlank(tableName) && tableName.contains(".")) {
+            schemaPrefix = tableName.substring(0, tableName.indexOf('.')).trim();
+        }
+        boolean dbMatches = StringUtils.equalsIgnoreCase(masterDb, candidateDb)
+                || (StringUtils.isNotBlank(schemaPrefix) && StringUtils.equalsIgnoreCase(masterDb, schemaPrefix));
+        if (port == masterPort
+                && dbMatches
+                && hostsMatch(masterHost, candidateHost)) {
+            throw new ServiceException("安全策略禁止外部数据库路由回写 VLStream 自身业务库 (" + candidateHost + ":" + port + "/" + masterDb + ")", 400);
+        }
+    }
+
+    public String validateSqlIdentifier(String identifier, String label) {
+        String fieldLabel = StringUtils.defaultIfBlank(label, "标识符");
+        String trimmed = StringUtils.trimToEmpty(identifier);
+        if (!SQL_IDENT_PATTERN.matcher(trimmed).matches()) {
+            throw new ServiceException(fieldLabel + " 仅允许字母、数字和下划线且不能以数字开头: " + trimmed, 400);
+        }
+        return trimmed;
+    }
+
+    public String validateTableIdentifier(String tableName) {
+        String trimmed = StringUtils.trimToEmpty(tableName);
+        if (StringUtils.isBlank(trimmed)) {
+            throw new ServiceException("目标数据表名不能为空", 400);
+        }
+        String[] parts = trimmed.split("\\.", -1);
+        if (parts.length > 2) {
+            throw new ServiceException("目标表名格式不合法: " + trimmed, 400);
+        }
+        for (String part : parts) {
+            if (!SQL_IDENT_PATTERN.matcher(part).matches()) {
+                throw new ServiceException("目标表名仅允许字母、数字、下划线或 schema.table 格式: " + trimmed, 400);
+            }
+        }
+        return trimmed;
+    }
+
     public String validateOssFileRoute(String ossConfigKey, String tenantId, String pathSuffix) {
         if (StringUtils.isBlank(ossConfigKey)) {
             throw new ServiceException("请选择受控对象存储配置 (sys_oss_config)", 400);
@@ -124,9 +264,31 @@ public class IotSecurityGuard {
         return set;
     }
 
-    private static boolean isLiteralInternalIp(String host) {
-        String h = host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
-        if ("::1".equals(h) || "0:0:0:0:0:0:0:1".equals(h) || h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd")) {
+    private static String normalizeHost(String rawHost) {
+        String trimmed = StringUtils.lowerCase(StringUtils.trimToEmpty(rawHost), Locale.ROOT);
+        if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length() > 2) {
+            return trimmed.substring(1, trimmed.length() - 1);
+        }
+        return trimmed;
+    }
+
+    private static boolean hostsMatch(String leftHost, String rightHost) {
+        if (StringUtils.equalsIgnoreCase(leftHost, rightHost)) {
+            return true;
+        }
+        try {
+            String leftAddr = InetAddress.getByName(leftHost).getHostAddress();
+            String rightAddr = InetAddress.getByName(rightHost).getHostAddress();
+            return StringUtils.equalsIgnoreCase(leftAddr, rightAddr);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isAlwaysBlockedIpLiteral(String host) {
+        String h = normalizeHost(host);
+        if ("::1".equals(h) || "0:0:0:0:0:0:0:1".equals(h) || "::".equals(h) || "0:0:0:0:0:0:0:0".equals(h)
+                || h.startsWith("fe80:") || h.startsWith("ff")) {
             return true;
         }
         String[] parts = h.split("\\.");
@@ -134,10 +296,33 @@ public class IotSecurityGuard {
             try {
                 int a = Integer.parseInt(parts[0]);
                 int b = Integer.parseInt(parts[1]);
-                if (a == 127 || a == 10 || a == 0) {
+                if (a == 127 || a == 0) {
                     return true;
                 }
                 if (a == 169 && b == 254) {
+                    return true;
+                }
+                if (a >= 224 && a <= 239) {
+                    return true;
+                }
+            } catch (NumberFormatException ignored) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isPrivateIpLiteral(String host) {
+        String h = normalizeHost(host);
+        if (h.startsWith("fc") || h.startsWith("fd")) {
+            return true;
+        }
+        String[] parts = h.split("\\.");
+        if (parts.length == 4) {
+            try {
+                int a = Integer.parseInt(parts[0]);
+                int b = Integer.parseInt(parts[1]);
+                if (a == 10) {
                     return true;
                 }
                 if (a == 172 && b >= 16 && b <= 31) {
@@ -156,11 +341,18 @@ public class IotSecurityGuard {
         return false;
     }
 
-    private static boolean isUnsafeAddress(InetAddress addr) {
+    private static boolean isLiteralInternalIp(String host) {
+        return isAlwaysBlockedIpLiteral(host) || isPrivateIpLiteral(host);
+    }
+
+    private static boolean isAlwaysBlockedAddress(InetAddress addr) {
         return addr.isAnyLocalAddress()
                 || addr.isLoopbackAddress()
                 || addr.isLinkLocalAddress()
-                || addr.isSiteLocalAddress()
                 || addr.isMulticastAddress();
+    }
+
+    private static boolean isUnsafeAddress(InetAddress addr) {
+        return isAlwaysBlockedAddress(addr) || addr.isSiteLocalAddress();
     }
 }

@@ -32,7 +32,13 @@ public class IotAiCopywritingService {
 
         LlmProvider provider = llmSystemProviderService.requireAuthorized();
 
-        String systemPrompt = "你是工业物联网与智能视频接入平台的 AIoT 设备建模专家。"
+        String systemPrompt = "SCHEDULE_DESC".equalsIgnoreCase(request.getScene())
+                ? "你是工业物联网与智能视频接入平台的 AIoT 运维策略专家。"
+                + "请根据用户提供的设备模型名称、定时任务名称、循环频率、下发指令以及现有草稿，"
+                + "生成一段精炼、可读性强的中文定时任务说明。"
+                + "要求：只输出纯文本正文，不要包含 Markdown 标记、项目符号或任何英文代码标识，"
+                + "长度严格控制在 " + maxLength + " 个中文字符以内。"
+                : "你是工业物联网与智能视频接入平台的 AIoT 设备建模专家。"
                 + "请根据用户提供的设备模型名称、节点类型、接入协议、能力特点以及草稿关键词，"
                 + "生成一段专业、精炼、可读性强的中文设备模型简介。"
                 + "要求：只输出纯文本正文，不要包含 Markdown 标记、项目符号、标题前缀或首尾引号，"
@@ -95,6 +101,9 @@ public class IotAiCopywritingService {
     }
 
     private static String resolveSceneLabel(String scene) {
+        if ("SCHEDULE_DESC".equalsIgnoreCase(scene)) {
+            return "设备模型定时任务描述";
+        }
         if ("DETAIL_SUMMARY".equalsIgnoreCase(scene)) {
             return "设备模型元件详情简介";
         }

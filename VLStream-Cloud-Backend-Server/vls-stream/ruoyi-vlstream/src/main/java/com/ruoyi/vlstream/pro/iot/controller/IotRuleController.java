@@ -91,6 +91,12 @@ public class IotRuleController {
     }
 
     @SaCheckPermission("vls:iot:product:edit")
+    @PostMapping("/routes/test-connection")
+    public R<?> testRouteConnection(@PathVariable String productId, @RequestBody IotRouteRule body) {
+        return R.data(ruleEngineService.testRouteConnection(productId, body));
+    }
+
+    @SaCheckPermission("vls:iot:product:edit")
     @DeleteMapping("/routes/{routeId}")
     public R<?> deleteRoute(@PathVariable String productId, @PathVariable String routeId) {
         ruleEngineService.deleteRoute(productId, routeId);

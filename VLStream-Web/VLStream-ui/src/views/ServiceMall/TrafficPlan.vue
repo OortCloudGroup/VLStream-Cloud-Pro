@@ -152,9 +152,15 @@
             <template #default="{ row }">{{ formatDate(row.card.expiresAt) }}</template>
           </el-table-column>
 
-          <el-table-column :label="$tp('操作')" width="160" align="right" fixed="right">
+          <el-table-column :label="$tp('操作')" width="210" align="right" fixed="right">
             <template #default="{ row }">
               <div class="pro-row-actions">
+                <el-button link type="primary" size="small" @click="openDetailDialog(row)">
+                  {{ $tp('详情') }}
+                </el-button>
+                <el-button link type="primary" size="small" @click="handleRenew(row)">
+                  {{ $tp('续费') }}
+                </el-button>
                 <el-button link type="primary" size="small" @click="handleSync(row.card.id)">
                   {{ $tp('同步用量') }}
                 </el-button>
@@ -251,13 +257,50 @@
         <el-button class="pro-btn-confirm" :loading="importDialog.saving" @click="submitImport">{{ $tp('开始导入') }}</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="detailDialog.visible"
+      :title="$tp('SIM 卡套餐详情')"
+      width="520px"
+      class="pro-dialog"
+      append-to-body
+    >
+      <el-descriptions v-if="detailDialog.row" :column="1" border>
+        <el-descriptions-item label="ICCID">{{ detailDialog.row.card.iccid }}</el-descriptions-item>
+        <el-descriptions-item label="License">{{ detailDialog.row.card.licenseCode || '-' }}</el-descriptions-item>
+        <el-descriptions-item :label="$tp('绑定设备')">
+          {{ detailDialog.row.card.deviceName || $tp('未绑定设备') }} ({{ detailDialog.row.card.deviceId || '-' }})
+        </el-descriptions-item>
+        <el-descriptions-item :label="$tp('运营商')">{{ detailDialog.row.card.carrier }}</el-descriptions-item>
+        <el-descriptions-item :label="$tp('套餐类型')">{{ detailDialog.row.card.planLabel }}</el-descriptions-item>
+        <el-descriptions-item :label="$tp('本月已用 / 总配额')">
+          {{ formatMbToGb(detailDialog.row.card.usedMb) }} GB / {{ formatMbToGb(detailDialog.row.card.monthlyQuotaMb) }} GB ({{ detailDialog.row.usagePercent }}%)
+        </el-descriptions-item>
+        <el-descriptions-item :label="$tp('状态')">
+          <span class="pro-status-pill" :class="statusPillClass(detailDialog.row.card.status)">
+            {{ $tp(statusLabel(detailDialog.row.card.status)) }}
+          </span>
+        </el-descriptions-item>
+        <el-descriptions-item :label="$tp('到期时间')">{{ formatDate(detailDialog.row.card.expiresAt) }}</el-descriptions-item>
+      </el-descriptions>
+      <template #footer>
+        <el-button class="pro-btn-cancel" @click="detailDialog.visible = false">{{ $tp('关闭') }}</el-button>
+        <el-button
+          v-if="detailDialog.row"
+          class="pro-btn-primary"
+          @click="handleRenew(detailDialog.row)"
+        >
+          {{ $tp('续费 30 天') }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import '@/assets/style/pro-design.scss'
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Odometer, Plus, Postcard, RefreshRight, Search, VideoCamera, Warning } from '@element-plus/icons-vue'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
 import {
@@ -265,6 +308,7 @@ import {
   getTrafficCards,
   getTrafficSummary,
   importTrafficCardsCsv,
+  renewTrafficCard,
   syncTrafficCard,
   updateTrafficCardStatus
 } from '@/api/proMall'
@@ -303,6 +347,11 @@ const importDialog = reactive({
   visible: false,
   saving: false,
   csvContent: ''
+})
+
+const detailDialog = reactive({
+  visible: false,
+  row: null
 })
 
 const pagedCards = computed(() => {
@@ -411,6 +460,27 @@ async function handleSync(id) {
 async function handleToggle(id, status) {
   await updateTrafficCardStatus(id, status)
   ElMessage.success(tp('SIM 卡状态已更新'))
+  await loadAll()
+}
+
+function openDetailDialog(row) {
+  detailDialog.row = row
+  detailDialog.visible = true
+}
+
+async function handleRenew(row) {
+  const cardId = row?.card?.id
+  if (!cardId) return
+  await ElMessageBox.confirm(
+    `${tp('确认为物联网卡')} ${row.card.iccid} ${tp('续费 30 天吗？')}`,
+    tp('流量套餐续费'),
+    { type: 'info' }
+  )
+  const res = await renewTrafficCard(cardId, 30)
+  if (detailDialog.visible && detailDialog.row?.card?.id === cardId && res?.data) {
+    detailDialog.row = res.data
+  }
+  ElMessage.success(tp('流量套餐续费成功 (+30天)'))
   await loadAll()
 }
 

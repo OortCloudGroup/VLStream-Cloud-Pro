@@ -537,6 +537,26 @@ public class IotProductService {
         return counts;
     }
 
+    public String resolveProductKeyBestEffort(String productId, String tenantId) {
+        if (StringUtils.isAnyBlank(productId, tenantId)) {
+            return "";
+        }
+        try {
+            IotProduct product = productMapper.selectByIdScoped(productId, tenantId);
+            if (product != null && StringUtils.isNotBlank(product.getProductKey())) {
+                return product.getProductKey().trim();
+            }
+            IotProduct fallback = productMapper.selectOne(new LambdaQueryWrapper<IotProduct>()
+                    .eq(IotProduct::getId, productId)
+                    .eq(IotProduct::getTenantId, tenantId)
+                    .last("LIMIT 1"));
+            return fallback != null && StringUtils.isNotBlank(fallback.getProductKey())
+                    ? fallback.getProductKey().trim() : "";
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
     private static String generateUniqueProductKey(String hint) {
         String prefix = StringUtils.isBlank(hint) ? "VLS"
                 : hint.replaceAll("[^A-Za-z0-9_-]", "").toUpperCase();

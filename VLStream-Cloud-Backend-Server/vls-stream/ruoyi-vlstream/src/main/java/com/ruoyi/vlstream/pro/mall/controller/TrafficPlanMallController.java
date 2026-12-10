@@ -50,6 +50,12 @@ public class TrafficPlanMallController {
         return R.data(trafficPlanService.updateStatus(id, body == null ? null : body.getStatus()));
     }
 
+    @PostMapping("/cards/{id}/renew")
+    public R<?> renewCard(@PathVariable String id, @RequestBody(required = false) RenewRequest body) {
+        int extraDays = body == null || body.getExtraDays() == null ? 30 : body.getExtraDays();
+        return R.data(trafficPlanService.renewCard(id, extraDays));
+    }
+
     @Data
     public static class ImportCsvRequest {
         private String csvContent;
@@ -58,5 +64,10 @@ public class TrafficPlanMallController {
     @Data
     public static class StatusRequest {
         private String status;
+    }
+
+    @Data
+    public static class RenewRequest {
+        private Integer extraDays;
     }
 }

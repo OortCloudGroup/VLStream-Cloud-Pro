@@ -207,6 +207,12 @@ export const deleteIotRoute = (productId, routeId) => request({
   method: 'delete'
 })
 
+export const testIotRouteConnection = (productId, data) => request({
+  url: `/vls/iot/products/${p(productId)}/routes/test-connection`,
+  method: 'post',
+  data
+})
+
 export const listIotCodecs = (productId) => request({
   url: `/vls/iot/products/${p(productId)}/codecs`,
   method: 'get'

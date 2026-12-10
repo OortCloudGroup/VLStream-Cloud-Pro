@@ -106,6 +106,12 @@ export const updateTrafficCardStatus = (id, status) => request({
   data: { status }
 })
 
+export const renewTrafficCard = (id, extraDays = 30) => request({
+  url: `/vls/mall/traffic/cards/${encodeURIComponent(id)}/renew`,
+  method: 'post',
+  data: { extraDays }
+})
+
 export const getSmartServices = (keyword) => request({
   url: '/vls/mall/smart-services/list',
   method: 'get',
