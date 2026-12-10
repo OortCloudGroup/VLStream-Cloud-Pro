@@ -65,6 +65,18 @@ const routes = [
         meta: { title: '设备模型', parentMenu: 'video-aggregation' }
       },
       {
+        path: '/iot-scene-linkage',
+        name: 'IotSceneLinkage',
+        component: () => import('@/views/VideoAggregation/IotSceneLinkage.vue'),
+        meta: { title: '场景联动', parentMenu: 'video-aggregation' }
+      },
+      {
+        path: '/iot-open-platform',
+        name: 'IotOpenPlatform',
+        component: () => import('@/views/VideoAggregation/IotOpenPlatform.vue'),
+        meta: { title: '开放平台', parentMenu: 'video-aggregation' }
+      },
+      {
         path: '/device-models/:id/edit',
         name: 'DeviceModelEditor',
         component: () => import('@/views/VideoAggregation/DeviceModelEditor.vue'),

@@ -18,12 +18,14 @@ const existingPermissions = {
   '/service-mall/cloud-storage': 'vls:mall:cloud-storage',
   '/service-mall/traffic-plan': 'vls:mall:traffic',
   '/service-mall/smart-services': 'vls:mall:smart-service',
-  '/device-models': 'vls:iot:product:list'
+  '/device-models': 'vls:iot:product:list',
+  '/iot-scene-linkage': 'vls:iot:linkage:list',
+  '/iot-open-platform': 'vls:iot:openapi:list'
 }
 
 export const pagePaths = [
   '/service-mall/cloud-storage', '/service-mall/traffic-plan', '/service-mall/smart-services',
-  '/device-models',
+  '/device-models', '/iot-scene-linkage', '/iot-open-platform',
   '/cloud-algorithm-config',
   '/video-square', '/video-playback', '/device-management', '/vlstream/device',
   '/isup/isupDevice', '/ehome/device', '/rtsp/rtspDevice', '/onvif/cameraManage',

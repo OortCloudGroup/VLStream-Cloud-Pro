@@ -5,16 +5,23 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.pro.common.ProAuthContext;
+import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
+import com.ruoyi.vlstream.pro.iot.entity.IotProduct;
 import com.ruoyi.vlstream.pro.iot.entity.IotProtocolCodec;
 import com.ruoyi.vlstream.pro.iot.entity.IotRouteRule;
 import com.ruoyi.vlstream.pro.iot.entity.IotRuleAlarmLog;
 import com.ruoyi.vlstream.pro.iot.entity.IotRuleTrigger;
 import com.ruoyi.vlstream.pro.iot.entity.IotScheduleTask;
+import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotProductMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotProtocolCodecMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotRouteRuleMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotRuleAlarmLogMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotRuleTriggerMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotScheduleTaskMapper;
+import com.ruoyi.vlstream.pro.iot.linkage.IotSceneLinkageService;
+import com.ruoyi.vlstream.pro.iot.linkage.SceneIngressContext;
+import com.ruoyi.vlstream.pro.iot.notify.IotAlertNotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -26,7 +33,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -40,6 +49,11 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class IotRuleEngineService {
+
+    @Autowired(required = false)
+    private IotSceneLinkageService sceneLinkageService;
+    @Autowired(required = false)
+    private IotAlertNotificationService alertNotifications;
 
     public static final int MAX_LINKAGE_DEPTH = 3;
     private static final Set<String> SUPPORTED_ROUTE_TYPES = new HashSet<String>(
@@ -68,6 +82,12 @@ public class IotRuleEngineService {
     @Autowired(required = false)
     private IotExternalDbDispatcher externalDbDispatcher;
 
+    @Autowired(required = false)
+    private IotDeviceMapper deviceMapper;
+
+    @Autowired(required = false)
+    private IotProductMapper productMapper;
+
     void setWebhookDispatcher(IotWebhookDispatcher webhookDispatcher) {
         this.webhookDispatcher = webhookDispatcher;
     }
@@ -84,7 +104,87 @@ public class IotRuleEngineService {
         this.externalDbDispatcher = externalDbDispatcher;
     }
 
+    public void setDeviceMapper(IotDeviceMapper deviceMapper) {
+        this.deviceMapper = deviceMapper;
+    }
+
+    public void setProductMapper(IotProductMapper productMapper) {
+        this.productMapper = productMapper;
+    }
+
     // --- Triggers ---
+
+    public List<Map<String, Object>> listReferencedTriggers(String targetProductId) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(targetProductId, tenantId);
+        if (deviceMapper == null) {
+            return Collections.emptyList();
+        }
+        List<IotDevice> targetDevices = deviceMapper.selectList(new LambdaQueryWrapper<IotDevice>()
+                .eq(IotDevice::getTenantId, tenantId)
+                .eq(IotDevice::getProductId, targetProductId)
+                .eq(IotDevice::getDelFlag, "0"));
+        if (targetDevices == null || targetDevices.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Map<String, IotDevice> targetDeviceMap = new HashMap<String, IotDevice>();
+        for (IotDevice d : targetDevices) {
+            if (d != null && StringUtils.isNotBlank(d.getDeviceId())) {
+                targetDeviceMap.put(d.getDeviceId(), d);
+            }
+        }
+        if (targetDeviceMap.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<IotRuleTrigger> triggers = triggerMapper.selectList(new LambdaQueryWrapper<IotRuleTrigger>()
+                .eq(IotRuleTrigger::getTenantId, tenantId)
+                .eq(IotRuleTrigger::getDelFlag, "0")
+                .eq(IotRuleTrigger::getLinkageEnabled, 1)
+                .in(IotRuleTrigger::getLinkageTargetDeviceId, targetDeviceMap.keySet())
+                .orderByDesc(IotRuleTrigger::getCreateTime));
+        if (triggers == null || triggers.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<String> sourceProductIds = new HashSet<String>();
+        for (IotRuleTrigger t : triggers) {
+            if (StringUtils.isNotBlank(t.getProductId())) {
+                sourceProductIds.add(t.getProductId());
+            }
+        }
+        Map<String, String> sourceProductNames = new HashMap<String, String>();
+        if (productMapper != null && !sourceProductIds.isEmpty()) {
+            List<IotProduct> prods = productMapper.selectList(new LambdaQueryWrapper<IotProduct>()
+                    .eq(IotProduct::getTenantId, tenantId)
+                    .eq(IotProduct::getDelFlag, "0")
+                    .in(IotProduct::getId, sourceProductIds));
+            if (prods != null) {
+                for (IotProduct p : prods) {
+                    sourceProductNames.put(p.getId(), p.getName());
+                }
+            }
+        }
+        List<Map<String, Object>> result = new ArrayList<Map<String, Object>>(triggers.size());
+        for (IotRuleTrigger t : triggers) {
+            IotDevice targetDev = targetDeviceMap.get(t.getLinkageTargetDeviceId());
+            Map<String, Object> item = new LinkedHashMap<String, Object>();
+            item.put("id", t.getId());
+            item.put("name", t.getName());
+            item.put("sourceProductId", t.getProductId());
+            item.put("sourceProductName", sourceProductNames.getOrDefault(t.getProductId(), t.getProductId()));
+            item.put("identifier", t.getIdentifier());
+            item.put("conditionOp", t.getConditionOp());
+            item.put("thresholdX", t.getThresholdX());
+            item.put("thresholdY", t.getThresholdY());
+            item.put("linkageTargetDeviceId", t.getLinkageTargetDeviceId());
+            item.put("linkageTargetDeviceName", targetDev != null ? targetDev.getDeviceName() : t.getLinkageTargetDeviceId());
+            item.put("linkageServiceIdentifier", t.getLinkageServiceIdentifier());
+            item.put("linkageParamsJson", t.getLinkageParamsJson());
+            item.put("enabled", t.getEnabled());
+            item.put("crossModel", !targetProductId.equals(t.getProductId()));
+            result.add(item);
+        }
+        return result;
+    }
 
     public List<IotRuleTrigger> listTriggers(String productId) {
         String tenantId = ProAuthContext.requireTenantId();
@@ -184,6 +284,10 @@ public class IotRuleEngineService {
         if (values == null || values.isEmpty()) {
             return Collections.emptyList();
         }
+        if (sceneLinkageService != null) {
+            try { sceneLinkageService.evaluateTelemetry(tenantId, productId, deviceId, values, Math.max(depth, SceneIngressContext.depth())); }
+            catch (RuntimeException ex) { log.warn("Scene telemetry evaluation failed for device {}", deviceId, ex); }
+        }
         List<IotRuleTrigger> triggers = triggerMapper.selectList(new LambdaQueryWrapper<IotRuleTrigger>()
                 .eq(IotRuleTrigger::getTenantId, tenantId)
                 .eq(IotRuleTrigger::getProductId, productId)
@@ -214,6 +318,19 @@ public class IotRuleEngineService {
                 logEntry.setAlarmMessage(formatAlarmMessage(trigger, deviceId, rawVal));
                 logEntry.setSendStatus("SENT");
                 logEntry.setTriggeredAt(now);
+                if (alertNotifications != null && StringUtils.isNotBlank(trigger.getNotifyChannelsJson())) {
+                    try {
+                        List<String> channels = JSONUtil.toList(trigger.getNotifyChannelsJson(), String.class);
+                        channels.removeIf("WEB_INBOX"::equalsIgnoreCase);
+                        if (!channels.isEmpty()) {
+                            Map<String, Object> extra = new java.util.LinkedHashMap<>();
+                            extra.put("deviceId", deviceId); extra.put("sourceType", "PROPERTY"); extra.put("payload", values);
+                            boolean failed = alertNotifications.notifyChannels(tenantId, channels, "IoT alert", logEntry.getAlarmMessage(), extra)
+                                    .stream().anyMatch(result -> !Boolean.TRUE.equals(result.get("success")));
+                            if (failed) logEntry.setSendStatus("FAILED");
+                        }
+                    } catch (RuntimeException ex) { logEntry.setSendStatus("FAILED"); }
+                }
                 alarmLogMapper.insert(logEntry);
                 fired.add(logEntry);
 

@@ -8,6 +8,9 @@ import com.ruoyi.vlstream.pro.iot.service.IotDeviceService;
 import com.ruoyi.vlstream.pro.iot.service.IotShadowService;
 import com.ruoyi.vlstream.pro.iot.store.IotTelemetryStore;
 import com.ruoyi.vlstream.test.vlstream.service.VlsMqttProtocol;
+import com.ruoyi.vlstream.pro.iot.linkage.IotSceneLinkageService;
+import com.ruoyi.vlstream.pro.iot.linkage.SceneIngressContext;
+import org.springframework.beans.factory.annotation.Autowired;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -26,6 +29,9 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class VlsMqttV2CompatBridge {
+
+    @Autowired(required = false)
+    private IotSceneLinkageService sceneLinkageService;
 
     private final IotDeviceMapper deviceMapper;
     private final IotDeviceService deviceService;
@@ -66,6 +72,7 @@ public class VlsMqttV2CompatBridge {
                 }
                 shadowService.updateReported(device.getTenantId(), deviceId, props);
                 telemetryStore.writeTelemetry(device.getTenantId(), deviceId, device.getProductId(), props, Instant.now());
+                if (sceneLinkageService != null) sceneLinkageService.evaluateTelemetry(device.getTenantId(), device.getProductId(), deviceId, props, SceneIngressContext.from(v2Envelope));
             } else if (VlsMqttProtocol.AI_BIZ.equals(mainBiz)
                     && (VlsMqttProtocol.FACE_EVENT.equals(subBiz) || VlsMqttProtocol.STRUCT_EVENT.equals(subBiz))) {
                 String eventId = VlsMqttProtocol.FACE_EVENT.equals(subBiz)
@@ -78,6 +85,7 @@ public class VlsMqttV2CompatBridge {
                     }
                 }
                 telemetryStore.writeEvent(device.getTenantId(), deviceId, device.getProductId(), eventId, eventMap, Instant.now());
+                if (sceneLinkageService != null) sceneLinkageService.evaluateAiEvent(device.getTenantId(), device.getProductId(), deviceId, eventId, eventMap, SceneIngressContext.from(v2Envelope));
             } else if (VlsMqttProtocol.AI_BIZ.equals(mainBiz) && VlsMqttProtocol.MODEL_DEPLOY.equals(subBiz)) {
                 if (payload != null) {
                     Map<String, Object> deployState = new LinkedHashMap<String, Object>();

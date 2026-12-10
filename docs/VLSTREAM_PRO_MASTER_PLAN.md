@@ -321,9 +321,9 @@ erDiagram
 | 阶段 | 范围定位 | 目标 |
 | --- | --- | --- |
 | **Sprint 1（本轮立即开发）** | **Phase 0 初始化 + AIoT 第一阶段核心底座 + 工作台与服务商城全栈** | 在 `VLStream-Pro` 跑通「产品/TSL/Trait/设备/影子/MQTT v3.0+v2.2 兼容/3 样板产品 + 设备模型前端 + 工作台服务商城前端后端」完整可编译、可单测、可预览闭环 |
-| **Phase 2（后续迭代）** | 摄像头全量 Trait 融合与 WVP 下沉、音视频多路转推实机联调、平台录像权益门禁与 OSS 归档 | 存量 IPC/BOX/NVR 全部纳入 `iot_device` 统一目录，`VideoRestreamAdapter` 协同 WVP/ZLM |
-| **Phase 3（后续迭代）** | 多协议 0 代码接入（TCP 标签引擎/Modbus/CoAP 独立网关 + 沙箱 Lua）+ TDengine 时序切换 | 落地 `编辑-3.png` TCP 协议解析器与非视频工业传感器大规模接入 |
-| **Phase 4（后续迭代）** | 跨设备场景联动引擎（M2M + AI 视觉×物理控制）+ 真实 SIM 卡商/短信 SPI + 北向 Open API | 开放 `AppKey/AppSecret`、Webhook/MQ/外部 DB 异步转发 |
+| **Phase 2（已实现）** | WVP 摄像机自动入库与节点类型分级、`V2_0_0_004` ZLM 转推实时启停/同步、云存储录像门禁与 OSS 归档、智能服务多路下发回执 | 存量 IPC/BOX/NVR 纳入 `iot_device` 统一目录，`WvpVideoTraitAdapter` 协同 WVP/ZLM，`DefaultSmartServiceProvisioner` 对接云边命令与影子 |
+| **Phase 3（已实现）** | `V2_0_0_006` 多协议 0 代码接入（TCP 标签引擎/Modbus/CoAP 独立网关 + 沙箱 JS/Lua + CRC16 试跑）+ TDengine REST 双写/回退 | 落地 `编辑-3.png` TCP 协议解析器、`IotSandboxCodecRunner` 在线试跑与非视频工业传感器接入 |
+| **Phase 4（已实现）** | `V2_0_0_007` AI×IoT 跨设备场景联动、Webhook/钉钉/企微多通道告警、可配置 HTTP SIM 卡商 SPI、HMAC-SHA256 北向 Open API 与审计 | 开放 `AppKey/AppSecret`、防重放/Scope/QPS 鉴权、`IotSceneLinkage` 与 `IotOpenPlatform` 前端控制台 |
 
 ### Sprint 1 逐里程碑执行清单（S1-0 ~ S1-7）
 

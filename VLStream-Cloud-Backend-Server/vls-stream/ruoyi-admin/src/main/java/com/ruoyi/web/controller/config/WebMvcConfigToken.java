@@ -13,6 +13,7 @@ import cn.dev33.satoken.interceptor.SaInterceptor;
 import cn.dev33.satoken.stp.StpUtil;
 import com.ruoyi.common.interceptor.AuthorizationInterceptor;
 import com.ruoyi.framework.config.properties.SecurityProperties;
+import com.ruoyi.vlstream.pro.iot.openapi.IotOpenApiAuthInterceptor;
 import com.ruoyi.web.controller.system.PublicFileController;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -40,6 +41,7 @@ public class WebMvcConfigToken implements WebMvcConfigurer {
     private final LocalSessionLifetimeInterceptor localSessionLifetimeInterceptor;
     @Autowired
     private AuthorizationInterceptor authorizationInterceptor;
+    @Autowired(required = false) private IotOpenApiAuthInterceptor openApiAuthInterceptor;
 
     /**
      * Register one Sa-Token login check for every protected backend endpoint.
@@ -51,7 +53,9 @@ public class WebMvcConfigToken implements WebMvcConfigurer {
             .excludePathPatterns(securityProperties.getExcludes());
         registry.addInterceptor(localSessionLifetimeInterceptor).addPathPatterns("/**")
             .excludePathPatterns(securityProperties.getExcludes()).order(-10);
-        registry.addInterceptor(tenantContextInterceptor).addPathPatterns("/**");
+        registry.addInterceptor(tenantContextInterceptor).addPathPatterns("/**").excludePathPatterns("/open/v1/iot/**");
+        if (openApiAuthInterceptor == null) throw new IllegalStateException("Open API authentication interceptor missing");
+        registry.addInterceptor(openApiAuthInterceptor).addPathPatterns("/open/v1/iot/**");
         registry.addInterceptor(authorizationInterceptor).addPathPatterns("/**");
         registry.addInterceptor(assistantPlatformAccess).addPathPatterns("/vls/assistant/**");
     }

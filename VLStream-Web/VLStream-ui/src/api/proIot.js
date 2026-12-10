@@ -326,6 +326,93 @@ export const simulateIotGateway = (id, data) => request({
   data
 })
 
+export const listSceneLinkages = () => request({
+  url: '/vls/iot/scene-linkages',
+  method: 'get'
+})
+
+export const saveSceneLinkage = (data) => request({
+  url: '/vls/iot/scene-linkages',
+  method: 'post',
+  data
+})
+
+export const deleteSceneLinkage = (id) => request({
+  url: `/vls/iot/scene-linkages/${p(id)}`,
+  method: 'delete'
+})
+
+export const testSceneLinkage = (id, data = {}) => request({
+  url: `/vls/iot/scene-linkages/${p(id)}/test`,
+  method: 'post',
+  data
+})
+
+export const listSceneLinkageLogs = () => request({
+  url: '/vls/iot/scene-linkages/logs',
+  method: 'get'
+})
+
+export const listNotificationChannels = () => request({
+  url: '/vls/iot/notification-channels',
+  method: 'get'
+})
+
+export const saveNotificationChannel = (data) => request({
+  url: '/vls/iot/notification-channels',
+  method: 'post',
+  data
+})
+
+export const deleteNotificationChannel = (id) => request({
+  url: `/vls/iot/notification-channels/${p(id)}`,
+  method: 'delete'
+})
+
+export const testNotificationChannel = (id) => request({
+  url: `/vls/iot/notification-channels/${p(id)}/test`,
+  method: 'post'
+})
+
+export const listOpenApps = () => request({
+  url: '/vls/iot/open-apps',
+  method: 'get'
+})
+
+export const createOpenApp = (data) => request({
+  url: '/vls/iot/open-apps',
+  method: 'post',
+  data
+})
+
+export const updateOpenApp = (id, data) => request({
+  url: `/vls/iot/open-apps/${p(id)}`,
+  method: 'put',
+  data
+})
+
+export const rotateOpenAppSecret = (id) => request({
+  url: `/vls/iot/open-apps/${p(id)}/rotate-secret`,
+  method: 'post'
+})
+
+export const deleteOpenApp = (id) => request({
+  url: `/vls/iot/open-apps/${p(id)}`,
+  method: 'delete'
+})
+
+export const testOpenAppLive = (id, data) => request({
+  url: `/vls/iot/open-apps/${p(id)}/live-test`,
+  method: 'post',
+  data
+})
+
+export const listOpenAppAuditLogs = (params = {}) => request({
+  url: '/vls/iot/open-apps/audit-logs',
+  method: 'get',
+  params
+})
+
 export const simulateIotFeed = (productId, data) => request({
   url: `/vls/iot/products/${p(productId)}/feed-test`,
   method: 'post',

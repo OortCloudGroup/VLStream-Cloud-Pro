@@ -149,3 +149,20 @@ export const unbindSmartServiceDevice = (bindingId) => request({
   url: `/vls/mall/smart-services/bindings/${encodeURIComponent(bindingId)}`,
   method: 'delete'
 })
+
+export const getSimCarrierConfig = () => request({
+  url: '/vls/mall/traffic/carrier-config',
+  method: 'get'
+})
+
+export const saveSimCarrierConfig = (data) => request({
+  url: '/vls/mall/traffic/carrier-config',
+  method: 'put',
+  data
+})
+
+export const testSimCarrierConfig = (data = {}) => request({
+  url: '/vls/mall/traffic/carrier-config/test',
+  method: 'post',
+  data
+})

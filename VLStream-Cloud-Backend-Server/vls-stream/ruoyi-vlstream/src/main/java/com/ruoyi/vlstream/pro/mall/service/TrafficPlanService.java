@@ -8,7 +8,7 @@ import com.ruoyi.vlstream.pro.mall.entity.VlsSimUsageLog;
 import com.ruoyi.vlstream.pro.mall.mapper.VlsSimCardMapper;
 import com.ruoyi.vlstream.pro.mall.mapper.VlsSimUsageLogMapper;
 import com.ruoyi.vlstream.pro.mall.spi.SimCarrierProvider;
-import lombok.RequiredArgsConstructor;
+
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,12 +27,19 @@ import java.util.UUID;
  * Manages 4G IoT SIM card ledger, exact quota percentage calculation, CSV import, and carrier SPI sync.
  */
 @Service
-@RequiredArgsConstructor
+
 public class TrafficPlanService {
 
     private final VlsSimCardMapper simCardMapper;
     private final VlsSimUsageLogMapper usageLogMapper;
     private final SimCarrierProvider simCarrierProvider;
+
+    public TrafficPlanService(VlsSimCardMapper simCardMapper, VlsSimUsageLogMapper usageLogMapper,
+                              @org.springframework.beans.factory.annotation.Qualifier("httpSimCarrierProvider") SimCarrierProvider simCarrierProvider) {
+        this.simCardMapper = simCardMapper;
+        this.usageLogMapper = usageLogMapper;
+        this.simCarrierProvider = simCarrierProvider;
+    }
 
     public Map<String, Object> getSummary() {
         String tenantId = ProAuthContext.requireTenantId();

@@ -481,6 +481,7 @@ security:
     - /**/*.css
     - /**/*.js
     # 公共路径
+    - /open/v1/iot/**
     - /favicon.ico
     - /error
     # swagger 文档配置

@@ -1,0 +1,101 @@
+package com.ruoyi.vlstream.pro.iot.openapi;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.vlstream.pro.common.ProAuthContext;
+import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
+import com.ruoyi.vlstream.pro.iot.entity.IotProduct;
+import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotProductMapper;
+import com.ruoyi.vlstream.pro.iot.service.IotCommandService;
+import com.ruoyi.vlstream.pro.iot.service.IotDeviceService;
+import com.ruoyi.vlstream.pro.iot.service.IotShadowService;
+import com.ruoyi.vlstream.pro.iot.store.IotTelemetryStore;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+import java.time.Instant;
+import java.util.*;
+import java.util.stream.Collectors;
+
+@RestController
+@RequiredArgsConstructor
+@RequestMapping(OpenApiGuard.ROOT)
+public class IotOpenApiV1Controller {
+    private final IotProductMapper products;
+    private final IotDeviceMapper devices;
+    private final IotDeviceService deviceService;
+    private final IotShadowService shadows;
+    private final IotTelemetryStore telemetry;
+    private final IotCommandService commands;
+
+    @GetMapping("/products")
+    public Object products() {
+        return products.selectList(new QueryWrapper<IotProduct>().eq("tenant_id", ProAuthContext.requireTenantId()).orderByAsc("id"));
+    }
+
+    @GetMapping("/devices")
+    public Object devices(@RequestParam Map<String, String> query) {
+        QueryWrapper<IotDevice> filter = new QueryWrapper<IotDevice>().eq("tenant_id", ProAuthContext.requireTenantId());
+        filter.eq(query.containsKey("productId"), "product_id", query.get("productId"))
+            .eq(query.containsKey("nodeType"), "node_type", query.get("nodeType"))
+            .eq(query.containsKey("status"), "online_status", query.get("status")).orderByAsc("id");
+        return devices.selectList(filter).stream().map(IotOpenApiV1Controller::deviceView).collect(Collectors.toList());
+    }
+
+    private static Map<String, Object> deviceView(IotDevice device) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("deviceId", device.getDeviceId());
+        view.put("deviceName", device.getDeviceName());
+        view.put("productId", device.getProductId());
+        view.put("productKey", device.getProductKey());
+        view.put("nodeType", device.getNodeType());
+        view.put("onlineStatus", device.getOnlineStatus());
+        view.put("lastHeartbeatAt", device.getLastHeartbeatAt());
+        return view;
+    }
+
+    @GetMapping("/devices/{deviceId}/shadow")
+    public Object shadow(@PathVariable("deviceId") String deviceId) {
+        String tenant = ProAuthContext.requireTenantId();
+        IotDevice device = deviceService.requireOwnedDevice(deviceId, tenant);
+        Map<String, Object> view = new LinkedHashMap<>(shadows.getShadow(tenant, deviceId));
+        view.put("device", deviceView(device));
+        return view;
+    }
+
+    @GetMapping("/devices/{deviceId}/telemetry")
+    public Object telemetry(@PathVariable("deviceId") String deviceId, @RequestParam Map<String, String> query) {
+        String tenant = ProAuthContext.requireTenantId();
+        deviceService.requireOwnedDevice(deviceId, tenant);
+        int limit;
+        Instant from, to;
+        try {
+            limit = Math.max(1, Math.min(1000, Integer.parseInt(query.getOrDefault("limit", "100"))));
+            from = query.containsKey("from") ? Instant.parse(query.get("from")) : null;
+            to = query.containsKey("to") ? Instant.parse(query.get("to")) : null;
+        } catch (RuntimeException ex) { throw new ServiceException("Invalid telemetry range or limit", 400); }
+        if (from != null && to != null && from.isAfter(to)) throw new ServiceException("Invalid telemetry range", 400);
+        String identifier = query.get("identifier");
+        return identifier == null || identifier.isEmpty() ? telemetry.queryLatest(tenant, deviceId, limit)
+            : telemetry.querySeries(tenant, deviceId, identifier, from, to, limit);
+    }
+
+    public static class CommandRequest {
+        public String serviceIdentifier;
+        public Map<String, Object> params;
+        public String clientMessageId;
+    }
+
+    @PostMapping(value = "/devices/{deviceId}/commands", consumes = "application/json")
+    public Object command(@PathVariable("deviceId") String deviceId, @RequestBody CommandRequest body) {
+        return commands.invokeServiceScoped(ProAuthContext.requireTenantId(), deviceId, body.serviceIdentifier, body.params, body.clientMessageId);
+    }
+
+    @ExceptionHandler(ServiceException.class)
+    public ResponseEntity<?> businessError(ServiceException ex) {
+        Integer code = ex.getCode();
+        int status = code != null && code >= 400 && code <= 599 ? code : 400;
+        return ResponseEntity.status(status).body(Collections.singletonMap("error", ex.getMessage()));
+    }
+}

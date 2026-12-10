@@ -52,6 +52,10 @@
             <el-button class="pro-btn-soft" @click="importDialog.visible = true">
               {{ $tp('批量导入 CSV') }}
             </el-button>
+            <el-button class="pro-btn-soft" @click="openCarrierConfigDrawer">
+              <el-icon><Setting /></el-icon>
+              <span>{{ $tp('运营商接口配置') }}</span>
+            </el-button>
             <el-select
               v-model="statusFilter"
               clearable
@@ -294,6 +298,90 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- Carrier HTTP SIM SPI Config Drawer -->
+    <el-drawer
+      v-model="carrierDrawer.visible"
+      :title="$tp('运营商 HTTP 用量查询通道配置')"
+      size="520px"
+      class="pro-drawer"
+    >
+      <el-alert
+        type="info"
+        :closable="false"
+        style="margin-bottom: 16px"
+        :title="$tp('开启后，点击“同步用量”将向运营商或企业卡平台发起实时 HTTP 查询并解析已用/总流量。')"
+      />
+      <el-form label-position="top">
+        <el-form-item :label="$tp('启用 HTTP 实网查询')">
+          <el-switch
+            v-model="carrierDrawer.form.enabled"
+            :active-value="1"
+            :inactive-value="0"
+          />
+        </el-form-item>
+        <el-form-item :label="$tp('通道名称')">
+          <el-input v-model="carrierDrawer.form.providerName" placeholder="HTTP_CARRIER" />
+        </el-form-item>
+        <el-form-item :label="$tp('查询接口 URL 模板 (支持 {iccid} / {carrier})')" required>
+          <el-input
+            v-model="carrierDrawer.form.endpointTemplate"
+            placeholder="http://127.0.0.1:18999/sim/usage/{iccid}"
+          />
+        </el-form-item>
+        <div class="carrier-grid-2">
+          <el-form-item :label="$tp('请求方法')">
+            <el-select v-model="carrierDrawer.form.httpMethod" style="width: 100%">
+              <el-option label="GET" value="GET" />
+              <el-option label="POST" value="POST" />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="$tp('超时时间 (ms)')">
+            <el-input-number v-model="carrierDrawer.form.timeoutMs" :min="500" :max="30000" style="width: 100%" />
+          </el-form-item>
+        </div>
+        <div class="carrier-grid-2">
+          <el-form-item :label="$tp('鉴权请求头名称')">
+            <el-input v-model="carrierDrawer.form.authHeaderName" placeholder="Authorization" />
+          </el-form-item>
+          <el-form-item :label="$tp('API Key / Token')">
+            <el-input
+              v-model="carrierDrawer.form.apiKey"
+              show-password
+              :placeholder="carrierDrawer.form.hasApiKey ? $tp('已托管密钥，留空保持不变') : $tp('可选：Bearer xxx 或 AppKey')"
+            />
+          </el-form-item>
+        </div>
+        <div class="carrier-grid-2">
+          <el-form-item :label="$tp('已用流量 JSON 路径')">
+            <el-input v-model="carrierDrawer.form.usedMbJsonPath" placeholder="data.usedMb" />
+          </el-form-item>
+          <el-form-item :label="$tp('总配额 JSON 路径')">
+            <el-input v-model="carrierDrawer.form.quotaMbJsonPath" placeholder="data.monthlyQuotaMb" />
+          </el-form-item>
+        </div>
+        <el-form-item :label="$tp('连通性测试 ICCID')">
+          <div class="carrier-test-bar">
+            <el-input v-model="carrierDrawer.testIccid" placeholder="8986040210245600001" style="flex: 1" />
+            <el-button class="pro-btn-soft" :loading="carrierDrawer.testing" @click="runCarrierConfigTest">
+              {{ $tp('测试连通性') }}
+            </el-button>
+          </div>
+        </el-form-item>
+        <el-alert
+          v-if="carrierDrawer.testResult"
+          :type="carrierDrawer.testResult.success ? 'success' : 'error'"
+          :closable="false"
+          :title="carrierDrawer.testResult.success
+            ? `${$tp('连通成功')} · usedMb=${carrierDrawer.testResult.usedMb} / quota=${carrierDrawer.testResult.monthlyQuotaMb}`
+            : `${$tp('连通失败')} · ${carrierDrawer.testResult.error || '-'}`"
+        />
+      </el-form>
+      <template #footer>
+        <el-button class="pro-btn-cancel" @click="carrierDrawer.visible = false">{{ $tp('取消') }}</el-button>
+        <el-button class="pro-btn-confirm" :loading="carrierDrawer.saving" @click="submitCarrierConfig">{{ $tp('保存配置') }}</el-button>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
@@ -301,15 +389,18 @@
 import '@/assets/style/pro-design.scss'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Odometer, Plus, Postcard, RefreshRight, Search, VideoCamera, Warning } from '@element-plus/icons-vue'
+import { Odometer, Plus, Postcard, RefreshRight, Search, Setting, VideoCamera, Warning } from '@element-plus/icons-vue'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
 import {
   createTrafficCard,
+  getSimCarrierConfig,
   getTrafficCards,
   getTrafficSummary,
   importTrafficCardsCsv,
   renewTrafficCard,
+  saveSimCarrierConfig,
   syncTrafficCard,
+  testSimCarrierConfig,
   updateTrafficCardStatus
 } from '@/api/proMall'
 import { translatePhrase as tp } from '@/i18n'
@@ -352,6 +443,26 @@ const importDialog = reactive({
 const detailDialog = reactive({
   visible: false,
   row: null
+})
+
+const carrierDrawer = reactive({
+  visible: false,
+  saving: false,
+  testing: false,
+  testIccid: '8986040210245600001',
+  testResult: null,
+  form: {
+    providerName: 'HTTP_CARRIER',
+    endpointTemplate: '',
+    httpMethod: 'GET',
+    authHeaderName: 'Authorization',
+    apiKey: '',
+    hasApiKey: false,
+    usedMbJsonPath: 'data.usedMb',
+    quotaMbJsonPath: 'data.monthlyQuotaMb',
+    timeoutMs: 5000,
+    enabled: 0
+  }
 })
 
 const pagedCards = computed(() => {
@@ -484,6 +595,60 @@ async function handleRenew(row) {
   await loadAll()
 }
 
+async function openCarrierConfigDrawer() {
+  carrierDrawer.visible = true
+  carrierDrawer.testResult = null
+  try {
+    const res = await getSimCarrierConfig()
+    if (res?.data) {
+      Object.assign(carrierDrawer.form, {
+        providerName: res.data.providerName || 'HTTP_CARRIER',
+        endpointTemplate: res.data.endpointTemplate || '',
+        httpMethod: res.data.httpMethod || 'GET',
+        authHeaderName: res.data.authHeaderName || 'Authorization',
+        apiKey: '',
+        hasApiKey: Boolean(res.data.hasApiKey),
+        usedMbJsonPath: res.data.usedMbJsonPath || 'data.usedMb',
+        quotaMbJsonPath: res.data.quotaMbJsonPath || 'data.monthlyQuotaMb',
+        timeoutMs: Number(res.data.timeoutMs || 5000),
+        enabled: Number(res.data.enabled || 0)
+      })
+    }
+  } catch {
+    // Allow initial setup cleanly when tenant has no row yet.
+  }
+}
+
+async function submitCarrierConfig() {
+  carrierDrawer.saving = true
+  try {
+    await saveSimCarrierConfig({
+      ...carrierDrawer.form,
+      apiKey: carrierDrawer.form.apiKey || undefined
+    })
+    ElMessage.success(tp('运营商 HTTP 配置已保存'))
+    carrierDrawer.visible = false
+  } finally {
+    carrierDrawer.saving = false
+  }
+}
+
+async function runCarrierConfigTest() {
+  carrierDrawer.testing = true
+  try {
+    const res = await testSimCarrierConfig({
+      ...carrierDrawer.form,
+      apiKey: carrierDrawer.form.apiKey || undefined,
+      sampleIccid: carrierDrawer.testIccid || '8986040210245600001'
+    })
+    carrierDrawer.testResult = res?.data || null
+  } catch (err) {
+    carrierDrawer.testResult = { success: false, error: err?.message || String(err) }
+  } finally {
+    carrierDrawer.testing = false
+  }
+}
+
 onMounted(() => {
   void loadAll()
 })
@@ -500,5 +665,17 @@ onMounted(() => {
   font-size: 12px;
   color: #64748b;
   margin: 0 0 10px;
+}
+
+.carrier-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+
+.carrier-test-bar {
+  display: flex;
+  gap: 8px;
+  width: 100%;
 }
 </style>

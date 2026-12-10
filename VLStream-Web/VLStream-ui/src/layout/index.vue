@@ -149,8 +149,29 @@
 
       <!--  -->
       <button v-if="compactVideoNav && videoNavOpen" type="button" class="video-nav-shade" :aria-label="tp('收起侧边栏')" @click="videoNavOpen = false" />
-      <div class="layout-content" :inert="compactVideoNav && videoNavOpen ? '' : null">
+      <div
+        ref="layoutContentRef"
+        class="layout-content"
+        :class="{
+          'has-content-scroll': contentScrollable,
+          'is-at-content-bottom': contentAtBottom,
+          'has-floating-assistant': assistantCompactVisible && !scenePanelOpen
+        }"
+        :inert="compactVideoNav && videoNavOpen ? '' : null"
+      >
         <router-view />
+        <div
+          v-if="showBottomIndicator"
+          ref="bottomIndicatorRef"
+          class="layout-bottom-indicator"
+          :class="{ 'is-reached': contentAtBottom }"
+          role="separator"
+          :aria-label="tp('已到底部')"
+        >
+          <span class="layout-bottom-indicator__line" />
+          <span class="layout-bottom-indicator__label">{{ tp('已到底部') }}</span>
+          <span class="layout-bottom-indicator__line" />
+        </div>
       </div>
     </div>
   </div>
@@ -534,6 +555,55 @@ const topMenus = computed(() => allTopMenus
 
 const tp = source => translatePhrase(source)
 
+const layoutContentRef = ref(null)
+const bottomIndicatorRef = ref(null)
+const contentScrollable = ref(false)
+const contentAtBottom = ref(false)
+const showBottomIndicator = computed(() => contentScrollable.value)
+
+let scrollMeasureRaf = 0
+let routeMeasureTimer = 0
+let contentResizeObserver = null
+let contentMutationObserver = null
+let observedContentChild = null
+
+const syncObservedContentChild = () => {
+  if (!contentResizeObserver || !layoutContentRef.value) return
+  const firstEl = layoutContentRef.value.firstElementChild
+  const nextChild = firstEl && firstEl !== bottomIndicatorRef.value ? firstEl : null
+  if (observedContentChild === nextChild) return
+  if (observedContentChild) contentResizeObserver.unobserve(observedContentChild)
+  observedContentChild = nextChild
+  if (observedContentChild) contentResizeObserver.observe(observedContentChild)
+}
+
+const measureContentScroll = () => {
+  const el = layoutContentRef.value
+  if (!el) return
+  syncObservedContentChild()
+  const indicatorEl = bottomIndicatorRef.value
+  const indicatorHeight = indicatorEl ? indicatorEl.offsetHeight : 0
+  const pureContentHeight = Math.max(0, el.scrollHeight - indicatorHeight)
+  const firstEl = el.firstElementChild
+  const childSpillsPastBox = Boolean(
+    firstEl &&
+    firstEl !== indicatorEl &&
+    firstEl.offsetHeight > 0 &&
+    pureContentHeight > firstEl.offsetHeight + 24
+  )
+  const scrollable = !childSpillsPastBox && (pureContentHeight > el.clientHeight + 12)
+  contentScrollable.value = scrollable
+  contentAtBottom.value = scrollable && (el.scrollTop + el.clientHeight >= el.scrollHeight - 24)
+}
+
+const scheduleContentScrollMeasure = () => {
+  if (scrollMeasureRaf) return
+  scrollMeasureRaf = window.requestAnimationFrame(() => {
+    scrollMeasureRaf = 0
+    measureContentScroll()
+  })
+}
+
 // menu
 const menuRoutesMap = {
   'workspace': [
@@ -582,6 +652,8 @@ const menuRoutesMap = {
       ]
     },
     { path: '/device-models', meta: { title: '设备模型', icon: '设备模型' } },
+    { path: '/iot-scene-linkage', meta: { title: '场景联动', icon: '场景联动' } },
+    { path: '/iot-open-platform', meta: { title: '开放平台', icon: '开放平台' } },
     // { path: '/camera-settings', meta: { title: 'Set ', icon: ' Set ' } },
   ],
   'decision-ai': [
@@ -790,7 +862,7 @@ const getActiveMenuByRoute = (routePath) => {
   // device related sub page
   if (
     routePath.startsWith('/device-') ||
-    routePath.startsWith('/iot-devices') ||
+    routePath.startsWith('/iot-') ||
     routePath === '/camera-settings'
   ) {
     return 'video-aggregation'
@@ -833,6 +905,28 @@ onMounted(async () => {
   draftEvents.forEach(name => window.addEventListener(name, syncDraftIdentity))
   window.addEventListener('platform-logo-changed', loadPlatformLogo)
   llmSessionEvents.forEach(name => window.addEventListener(name, syncDefaultLlmAuthorization))
+  layoutContentRef.value?.addEventListener('scroll', scheduleContentScrollMeasure, { passive: true })
+  window.addEventListener('resize', scheduleContentScrollMeasure)
+  if (typeof ResizeObserver !== 'undefined' && layoutContentRef.value) {
+    contentResizeObserver = new ResizeObserver(scheduleContentScrollMeasure)
+    contentResizeObserver.observe(layoutContentRef.value)
+    syncObservedContentChild()
+  }
+  if (typeof MutationObserver !== 'undefined' && layoutContentRef.value) {
+    contentMutationObserver = new MutationObserver((mutations) => {
+      const indicatorEl = bottomIndicatorRef.value
+      const hasExternalMutation = mutations.some(mutation => !indicatorEl || !indicatorEl.contains(mutation.target))
+      if (hasExternalMutation) scheduleContentScrollMeasure()
+    })
+    contentMutationObserver.observe(layoutContentRef.value, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style', 'class']
+    })
+  }
+  nextTick(scheduleContentScrollMeasure)
+  routeMeasureTimer = window.setTimeout(scheduleContentScrollMeasure, 260)
   const scheduleIdle = window.requestIdleCallback || (fn => setTimeout(fn, 1200))
   scheduleIdle(() => {
     if (layoutActive) void prefetchBusinessAssistant().catch(() => {})
@@ -848,12 +942,31 @@ onMounted(async () => {
   }
 })
 
+watch(() => route.fullPath, () => {
+  nextTick(() => {
+    if (layoutContentRef.value) layoutContentRef.value.scrollTop = 0
+    scheduleContentScrollMeasure()
+    clearTimeout(routeMeasureTimer)
+    routeMeasureTimer = window.setTimeout(scheduleContentScrollMeasure, 260)
+  })
+})
+
 onUnmounted(() => {
   draftEvents.forEach(name => window.removeEventListener(name, syncDraftIdentity))
   layoutActive = false
   llmSyncGeneration++
   llmSessionEvents.forEach(name => window.removeEventListener(name, syncDefaultLlmAuthorization))
   window.removeEventListener('platform-logo-changed', loadPlatformLogo)
+  layoutContentRef.value?.removeEventListener('scroll', scheduleContentScrollMeasure)
+  window.removeEventListener('resize', scheduleContentScrollMeasure)
+  contentResizeObserver?.disconnect()
+  contentResizeObserver = null
+  observedContentChild = null
+  contentMutationObserver?.disconnect()
+  contentMutationObserver = null
+  cancelAnimationFrame(scrollMeasureRaf)
+  scrollMeasureRaf = 0
+  clearTimeout(routeMeasureTimer)
 })
 
 // component
@@ -897,6 +1010,8 @@ const getMenuIcon = (iconName) => {
     '流量套餐': Cpu,
     '智能服务': MagicStick,
     '设备模型': Grid,
+    '场景联动': Connection,
+    '开放平台': Key,
     'wvp-haikang': isupIcon,
     'wvp-ehome': ehomeIcon,
     'wvp-rtsp': rtspIcon,
@@ -913,6 +1028,7 @@ const getMenuIcon = (iconName) => {
 <style scoped>
 .layout-container {
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   background: var(--vls-page-bg, #f5f7fa);
@@ -1394,7 +1510,8 @@ const getMenuIcon = (iconName) => {
   border: 1px solid var(--el-border-color);
   border-bottom: none;
   box-shadow: 0 1px 2px rgba(23, 34, 64, 0.04), 0 12px 32px -20px rgba(23, 34, 64, 0.16);
-  overflow-y: auto;
+  overflow: auto;
+  overscroll-behavior: contain;
   flex: 1;
   transition: margin 0.3s ease;
   min-width: 0;
@@ -1403,8 +1520,7 @@ const getMenuIcon = (iconName) => {
   height: calc(100% - 12px);
   padding: 0;
   box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
+  display: block;
 }
 
 .layout-content:first-child {
@@ -1431,9 +1547,51 @@ const getMenuIcon = (iconName) => {
 }
 
 .layout-content > * {
-  flex: 1;
-  min-height: 0;
   width: 100%;
+  min-width: 0;
+}
+
+.layout-bottom-indicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 20px 24px 40px;
+  background: linear-gradient(180deg, rgba(248, 250, 252, 0.65) 0%, #ffffff 55%);
+  color: #94a3b8;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  opacity: 0.78;
+  transition: opacity 0.2s ease, color 0.2s ease;
+  user-select: none;
+  pointer-events: none;
+}
+
+.layout-bottom-indicator.is-reached {
+  opacity: 1;
+  color: #64748b;
+}
+
+.layout-content.has-floating-assistant .layout-bottom-indicator {
+  padding-bottom: 84px;
+}
+
+.layout-bottom-indicator__line {
+  flex: 1 1 0;
+  max-width: 140px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #cbd5e1);
+}
+
+.layout-bottom-indicator__line:last-child {
+  background: linear-gradient(270deg, transparent, #cbd5e1);
+}
+
+.layout-bottom-indicator__label {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 </style>
 
