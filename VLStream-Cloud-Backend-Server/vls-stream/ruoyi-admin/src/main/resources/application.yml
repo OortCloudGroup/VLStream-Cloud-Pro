@@ -99,6 +99,9 @@ spring:
       indent_output: false
       # 忽略无法转换的对象
       fail_on_empty_beans: false
+    deserialization:
+      # 允许对象忽略json中不存在的属性
+      fail_on_unknown_properties: false
   flyway:
     # 启动时自动执行尚未执行过的数据库升级脚本。
     enabled: ${FLYWAY_ENABLED:true}
@@ -110,9 +113,6 @@ spring:
     validate-on-migrate: true
     # Pro 使用独立高号段 V2_0_0_001+，默认开启 out-of-order=true，确保后续合入标准版 V1_2_0_09x 迁移时不报错。
     out-of-order: ${FLYWAY_OUT_OF_ORDER:true}
-    deserialization:
-      # 允许对象忽略json中不存在的属性
-      fail_on_unknown_properties: false
 
 # Sa-Token配置
 sa-token:
