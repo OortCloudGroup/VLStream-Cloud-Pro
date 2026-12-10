@@ -103,6 +103,35 @@ class ProPhase3GatewayTest {
     }
 
     @Test
+    void tcpBinaryTagRuleAppliesCodecMappingJsonAndScale() throws Exception {
+        endpoint.setProtocolType("TCP");
+        byte[] body = {0x55, 0x00, 0x01, 0x1c, 0x02, (byte)0x8a};
+        int crc = 0xFFFF;
+        for (byte b : body) {
+            crc ^= (b & 0xFF);
+            for (int bit = 0; bit < 8; bit++) {
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xA001 : (crc >> 1);
+            }
+        }
+        byte[] frame = Arrays.copyOf(body, body.length + 2);
+        frame[body.length] = (byte)(crc & 0xFF);
+        frame[body.length + 1] = (byte)((crc >> 8) & 0xFF);
+        IotProtocolCodec codec = new IotProtocolCodec();
+        codec.setCodecType("TAG_RULE");
+        codec.setScriptContent("[HE:55 00] [DE[2]|AB] [DE[2]|AB] [CRC16]");
+        codec.setMappingJson(json("{'field0':{'identifier':'temperature','scale':0.1},'field1':{'identifier':'humidity','scale':0.1}}"));
+        when(codecs.selectOne(any())).thenReturn(codec);
+        IotTcpTagGatewayServer tcp = new IotTcpTagGatewayServer(ingestion);
+        try (Socket socket = new Socket("127.0.0.1", tcp.start(endpoint))) {
+            socket.getOutputStream().write(frame);
+            Map<String, Object> expected = new LinkedHashMap<>();
+            expected.put("temperature", 28.4);
+            expected.put("humidity", 65.0);
+            verifyTelemetry(expected);
+        } finally { tcp.shutdown(); }
+    }
+
+    @Test
     void modbusReadsContiguousHoldingRegistersInOneTransaction() throws Exception {
         endpoint.setProtocolType("MODBUS_TCP");
         IotSecurityGuard guard = new IotSecurityGuard();

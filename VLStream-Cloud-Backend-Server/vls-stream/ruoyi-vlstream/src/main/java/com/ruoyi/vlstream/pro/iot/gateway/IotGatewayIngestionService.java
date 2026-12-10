@@ -74,7 +74,12 @@ public class IotGatewayIngestionService {
                     .eq(IotProtocolCodec::getEnabled, 1).eq(pinned, IotProtocolCodec::getId, endpoint.getCodecId())
                     .orderByDesc(IotProtocolCodec::getUpdateTime, IotProtocolCodec::getId).last("LIMIT 1"));
                 if (codec != null) {
-                    CodecExecutionResult result = runner.execute(codec.getCodecType(), codec.getScriptContent(), raw, text);
+                    CodecExecutionResult result = runner.execute(
+                        codec.getCodecType(),
+                        codec.getScriptContent(),
+                        codec.getMappingJson(),
+                        raw,
+                        text);
                     if (!result.isSuccess()) throw bad(result.getError());
                     decoded = result.getParsedProperties();
                 } else {

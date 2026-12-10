@@ -48,8 +48,8 @@
     </div>
 
     <div class="pro-surface policy-strip">
-      <el-switch :model-value="policy?.enforceRecordingEntitlement" :active-text="$tp('录像权益强制门禁')" :disabled="!policy || policyBusy" @change="savePolicy('enforceRecordingEntitlement', $event)" />
-      <el-switch :model-value="policy?.enforceRetentionLimit" :active-text="$tp('录像保留天数上限校验')" :disabled="!policy || policyBusy" @change="savePolicy('enforceRetentionLimit', $event)" />
+      <el-switch :model-value="Number(policy?.enforceRecordingEntitlement || 0)" :active-value="1" :inactive-value="0" :active-text="$tp('录像权益强制门禁')" :disabled="!policy || policyBusy" @change="savePolicy('enforceRecordingEntitlement', $event)" />
+      <el-switch :model-value="Number(policy?.enforceRetentionLimit || 0)" :active-value="1" :inactive-value="0" :active-text="$tp('录像保留天数上限校验')" :disabled="!policy || policyBusy" @change="savePolicy('enforceRetentionLimit', $event)" />
       <el-button v-if="!policy && !policyBusy" link @click="loadPolicy">{{ $tp('刷新') }}</el-button>
       <el-button @click="openArchive">{{ $tp('OSS 录像归档记录') }}</el-button>
     </div>
@@ -480,13 +480,19 @@ async function loadPolicy() {
   policyBusy.value = true
   try { policy.value = (await getCloudStorageGatePolicy()).data } finally { policyBusy.value = false }
 }
+const toFlag = (v) => (v === true || Number(v) === 1 ? 1 : 0)
 async function savePolicy(key, value) {
   if (!policy.value || policyBusy.value) return
   policyBusy.value = true
-  const next = { enforceRecordingEntitlement: policy.value.enforceRecordingEntitlement, enforceRetentionLimit: policy.value.enforceRetentionLimit, [key]: value }
+  const next = {
+    enforceRecordingEntitlement: toFlag(policy.value.enforceRecordingEntitlement),
+    enforceRetentionLimit: toFlag(policy.value.enforceRetentionLimit),
+    autoOssArchive: toFlag(policy.value.autoOssArchive),
+    [key]: toFlag(value)
+  }
   try {
-    await updateCloudStorageGatePolicy(next)
-    policy.value = next
+    const res = await updateCloudStorageGatePolicy(next)
+    policy.value = res?.data || next
   } finally { policyBusy.value = false }
 }
 const archiveVisible = ref(false)

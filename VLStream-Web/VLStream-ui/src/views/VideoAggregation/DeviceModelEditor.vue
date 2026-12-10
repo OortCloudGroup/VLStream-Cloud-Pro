@@ -368,7 +368,7 @@
               </el-dropdown>
             </div>
             <div class="view-card-foot">
-              <span>{{ product.createBy || 'system' }}</span>
+              <span :title="product.createBy || 'system'">{{ product.createBy || 'system' }}</span>
               <span>{{ formatShortDate(product.updateTime || product.createTime) }}</span>
             </div>
           </div>
@@ -400,7 +400,7 @@
               </el-dropdown>
             </div>
             <div class="view-card-foot muted">
-              <span>{{ product.productKey }}</span>
+              <span :title="product.productKey">{{ product.productKey }}</span>
               <span>{{ $tp('版本') }} v{{ product.publishedVersion || 1 }}</span>
             </div>
           </div>
@@ -2190,6 +2190,14 @@
             />
           </div>
         </el-form-item>
+        <el-form-item :label="$tp('字段映射与缩放 JSON')">
+          <el-input
+            v-model="codecDialog.form.mappingJson"
+            type="textarea"
+            :rows="3"
+            placeholder='{"field0":{"identifier":"temperature","scale":0.1},"field1":{"identifier":"humidity","scale":0.1}}'
+          />
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button class="pro-btn-cancel" @click="codecDialog.visible = false">{{ $tp('取消') }}</el-button>
@@ -2910,7 +2918,7 @@ const scheduleDialog = reactive({
 const scheduleLogDrawer = reactive({ visible: false, loading: false, logs: [] })
 const webhookDialog = reactive({ visible: false, id: '', name: '', url: '' })
 const ossRouteDialog = reactive({ visible: false, id: '', name: '默认 OSS 文件归档', ossConfigKey: 'default', pathSuffix: 'records' })
-const codecDialog = reactive({ visible: false, mode: 'online', form: { id: '', name: '', codecType: 'JSONPATH', direction: 'BOTH', enabled: 1, scriptContent: '' } })
+const codecDialog = reactive({ visible: false, mode: 'online', form: { id: '', name: '', codecType: 'JSONPATH', direction: 'BOTH', enabled: 1, scriptContent: '', mappingJson: '' } })
 const gatewayDialog = reactive({
   visible: false,
   saving: false,
@@ -3495,7 +3503,8 @@ async function saveProtoTagsAsCodec() {
     codecType: 'TAG_RULE',
     direction: 'UP',
     enabled: 1,
-    scriptContent: compiled
+    scriptContent: compiled,
+    mappingJson: String(dryRun.mappingJson || '').trim() || '{}'
   })
   ElMessage.success(tp('协议标签规则已保存并同步到解释器'))
   const res = await listIotCodecs(productId.value)
@@ -4523,9 +4532,10 @@ function openCodecDialog(row = null) {
         codecType: row.codecType || 'JSONPATH',
         direction: row.direction || 'BOTH',
         enabled: row.enabled ?? 1,
-        scriptContent: row.scriptContent || ''
+        scriptContent: row.scriptContent || '',
+        mappingJson: row.mappingJson || ''
       }
-    : { id: '', name: '', codecType: 'JSONPATH', direction: 'BOTH', enabled: 1, scriptContent: '' }
+    : { id: '', name: '', codecType: 'JSONPATH', direction: 'BOTH', enabled: 1, scriptContent: '', mappingJson: '' }
   codecDialog.visible = true
 }
 
@@ -5002,8 +5012,23 @@ onBeforeUnmount(() => {
 .view-card-foot {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 10px;
   font-size: 12px;
   opacity: 0.85;
+  min-width: 0;
+}
+
+.view-card-foot > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.view-card-foot > span:last-child {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .view-card-foot.muted {
@@ -5071,6 +5096,12 @@ onBeforeUnmount(() => {
   grid-template-columns: 185px 1fr;
   gap: 16px;
   align-items: start;
+}
+
+@media (max-width: 960px) {
+  .biz-split {
+    grid-template-columns: 1fr;
+  }
 }
 
 .biz-content {
@@ -5406,6 +5437,12 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 16px;
+}
+
+@media (max-width: 820px) {
+  .pro-form-grid-2 {
+    grid-template-columns: 1fr;
+  }
 }
 
 .field-mapping-box {
