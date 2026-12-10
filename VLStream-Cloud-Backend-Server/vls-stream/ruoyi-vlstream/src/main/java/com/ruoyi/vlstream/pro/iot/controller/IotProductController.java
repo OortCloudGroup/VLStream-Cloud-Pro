@@ -1,5 +1,7 @@
 package com.ruoyi.vlstream.pro.iot.controller;
 
+import com.ruoyi.common.exception.ServiceException;
+import org.springframework.http.ResponseEntity;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
@@ -132,6 +134,29 @@ public class IotProductController {
     @PostMapping("/{id}/restreams")
     public R<?> createRestream(@PathVariable String id, @RequestBody IotVideoRestreamTask body) {
         return R.data(videoTraitAdapter.createRestreamTask(id, body));
+    }
+
+    @SaCheckPermission("vls:iot:product:edit")
+    @PostMapping("/{id}/restreams/{taskId}/start")
+    public ResponseEntity<?> startRestream(@PathVariable String id, @PathVariable String taskId) {
+        try {
+            return ResponseEntity.ok(R.data(videoTraitAdapter.startRestreamTask(id, taskId)));
+        } catch (ServiceException error) {
+            if (!Integer.valueOf(400).equals(error.getCode())) throw error;
+            return ResponseEntity.badRequest().body(com.ruoyi.common.core.domain.R.fail(400, error.getMessage()));
+        }
+    }
+
+    @SaCheckPermission("vls:iot:product:edit")
+    @PostMapping("/{id}/restreams/{taskId}/stop")
+    public R<?> stopRestream(@PathVariable String id, @PathVariable String taskId) {
+        return R.data(videoTraitAdapter.stopRestreamTask(id, taskId));
+    }
+
+    @SaCheckPermission("vls:iot:product:edit")
+    @PostMapping("/{id}/restreams/{taskId}/sync")
+    public R<?> syncRestream(@PathVariable String id, @PathVariable String taskId) {
+        return R.data(videoTraitAdapter.syncRestreamStatus(id, taskId));
     }
 
     @SaCheckPermission("vls:iot:product:edit")

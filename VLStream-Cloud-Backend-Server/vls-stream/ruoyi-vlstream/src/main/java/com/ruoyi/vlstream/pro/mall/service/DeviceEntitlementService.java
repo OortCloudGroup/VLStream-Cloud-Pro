@@ -1,5 +1,8 @@
 package com.ruoyi.vlstream.pro.mall.service;
 
+import cn.hutool.json.JSONUtil;
+import com.ruoyi.vlstream.pro.mall.entity.VlsMallPolicyConfig;
+import com.ruoyi.vlstream.pro.mall.mapper.VlsMallPolicyConfigMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.pro.common.ProAuthContext;
@@ -35,6 +38,7 @@ public class DeviceEntitlementService {
     );
 
     private final VlsDeviceEntitlementMapper entitlementMapper;
+    private final VlsMallPolicyConfigMapper policyMapper;
     private final JdbcTemplate jdbcTemplate;
 
     @Value("${vlstream.mall.enforce-recording-entitlement:false}")
@@ -143,19 +147,66 @@ public class DeviceEntitlementService {
         return ent;
     }
 
+    public VlsMallPolicyConfig getGatePolicy() {
+        return policy(ProAuthContext.requireTenantId());
+    }
+
+    private VlsMallPolicyConfig policy(String tenantId) {
+        VlsMallPolicyConfig config = policyMapper.selectById(tenantId);
+        if (config != null) return config;
+        config = new VlsMallPolicyConfig();
+        config.setTenantId(tenantId);
+        config.setEnforceRecordingEntitlement(enforceRecordingEntitlement ? 1 : 0);
+        config.setEnforceRetentionLimit(0);
+        config.setAutoOssArchive(0);
+        return config;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public VlsMallPolicyConfig updateGatePolicy(Integer recording, Integer retention, Integer archive) {
+        for (Integer flag : Arrays.asList(recording, retention, archive)) {
+            if (flag == null || (flag != 0 && flag != 1)) throw new ServiceException("策略开关必须为 0 或 1", 400);
+        }
+        String tenant = ProAuthContext.requireTenantId();
+        jdbcTemplate.update("INSERT INTO vls_mall_policy_config (tenant_id,enforce_recording_entitlement,enforce_retention_limit,auto_oss_archive,updated_by) VALUES(?,?,?,?,?) " +
+                "ON DUPLICATE KEY UPDATE enforce_recording_entitlement=VALUES(enforce_recording_entitlement), enforce_retention_limit=VALUES(enforce_retention_limit), auto_oss_archive=VALUES(auto_oss_archive), updated_by=VALUES(updated_by)",
+                tenant, recording, retention, archive, ProAuthContext.currentUsername());
+        return policy(tenant);
+    }
+
+    public void enforceCloudStorageRetention(String tenantId, String deviceId, Integer requestedDays) {
+        VlsMallPolicyConfig config = policy(tenantId);
+        if (config.getEnforceRecordingEntitlement() != 1 || config.getEnforceRetentionLimit() != 1) return;
+        VlsDeviceEntitlement entitlement = entitlementMapper.selectActiveForDevice(tenantId, "CLOUD_STORAGE", deviceId);
+        if (!active(entitlement)) throw new ServiceException("没有有效的云存储套餐", 403);
+        Integer allowed = entitlement.getRetentionDays();
+        if (allowed == null) {
+            List<String> specs = jdbcTemplate.queryForList("SELECT spec_json FROM vls_service_catalog WHERE sku_code=? AND category='CLOUD_STORAGE'", String.class, entitlement.getSkuCode());
+            if (!specs.isEmpty() && specs.get(0) != null) allowed = JSONUtil.parseObj(specs.get(0)).getInt("retentionDays");
+        }
+        if (allowed == null || requestedDays == null || requestedDays <= 0 || requestedDays > allowed)
+            throw new ServiceException("录像保留时间超过当前云存储套餐限制", 403);
+    }
+
     public boolean hasActiveCloudStorageEntitlement(String tenantId, String deviceId) {
         if (StringUtils.isAnyBlank(tenantId, deviceId)) {
             return false;
         }
         VlsDeviceEntitlement ent = entitlementMapper.selectActiveForDevice(tenantId, "CLOUD_STORAGE", deviceId);
+        return active(ent);
+    }
+
+    private boolean active(VlsDeviceEntitlement ent) {
         if (ent == null || !VALID_ACTIVE_STATUSES.contains(ent.getStatus())) {
             return false;
         }
-        return ent.getExpiresAt() == null || ent.getExpiresAt().after(new Date());
+        Date now = new Date();
+        return (ent.getEffectiveAt() == null || !ent.getEffectiveAt().after(now))
+                && (ent.getExpiresAt() == null || ent.getExpiresAt().after(now));
     }
 
     public void enforceCloudStorageEntitlement(String tenantId, String deviceId) {
-        if (!enforceRecordingEntitlement) {
+        if (policy(tenantId).getEnforceRecordingEntitlement() != 1) {
             return;
         }
         if (!hasActiveCloudStorageEntitlement(tenantId, deviceId)) {

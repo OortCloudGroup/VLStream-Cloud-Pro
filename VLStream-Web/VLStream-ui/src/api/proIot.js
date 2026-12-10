@@ -3,6 +3,21 @@ import { syncLlmAuthorization } from '@/utils/llmAuthorization'
 
 const p = v => encodeURIComponent(v)
 
+export const syncWvpCameras = protocol => request({
+  url: '/vls/iot/devices/sync-wvp', method: 'post', params: protocol ? { protocol } : undefined
+})
+export const startIotRestream = (productId, taskId) => request({
+  url: `/vls/iot/products/${p(productId)}/restreams/${p(taskId)}/start`, method: 'post'
+})
+
+export const stopIotRestream = (productId, taskId) => request({
+  url: `/vls/iot/products/${p(productId)}/restreams/${p(taskId)}/stop`, method: 'post'
+})
+
+export const syncIotRestream = (productId, taskId) => request({
+  url: `/vls/iot/products/${p(productId)}/restreams/${p(taskId)}/sync`, method: 'post'
+})
+
 export const listIotProducts = (params = {}) => request({
   url: '/vls/iot/products',
   method: 'get',

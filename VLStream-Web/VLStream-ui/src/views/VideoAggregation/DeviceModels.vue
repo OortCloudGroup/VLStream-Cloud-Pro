@@ -8,6 +8,7 @@
             <span>{{ $tp('新建模型') }}</span>
           </el-button>
 
+          <el-button :loading="syncingCameras" @click="syncCameras">{{ $tp('一键同步 WVP 摄像机') }}</el-button>
           <div class="pro-pill-group">
             <button type="button" class="pro-pill-item" @click="openTemplateDialog">
               <el-icon><Grid /></el-icon>
@@ -207,16 +208,17 @@
 
         <div v-show="createDialog.showAdvanced" class="pro-advanced-box">
           <el-form-item :label="$tp('节点类型')">
-            <el-select v-model="createDialog.form.nodeType" style="width: 100%">
+            <el-select v-model="createDialog.form.nodeType" style="width: 100%" @change="changeNodeType">
               <el-option :label="$tp('直连设备')" value="DIRECT" />
               <el-option :label="$tp('网关设备')" value="GATEWAY" />
               <el-option :label="$tp('子设备')" value="SUB_DEVICE" />
             </el-select>
           </el-form-item>
+          <el-alert :title="$tp(nodeGuidance[createDialog.form.nodeType])" type="info" :closable="false" />
           <el-form-item :label="$tp('接入协议')">
             <el-select v-model="createDialog.form.protocolType" style="width: 100%">
               <el-option
-                v-for="opt in PROTOCOL_OPTIONS"
+                v-for="opt in createProtocols"
                 :key="opt.value"
                 :label="$tp(opt.label)"
                 :value="opt.value"
@@ -274,7 +276,7 @@
     >
       <div class="pro-toolbar">
         <div class="pro-toolbar-left">
-          <el-button class="pro-btn-primary" @click="openRegisterDevice">
+          <el-button class="pro-btn-primary" @click="openRegisterDevice()">
             <el-icon><Plus /></el-icon>
             <span>{{ $tp('注册设备') }}</span>
           </el-button>
@@ -299,9 +301,10 @@
         <el-table-column prop="parentGatewayDeviceId" :label="$tp('所属网关')" width="150" show-overflow-tooltip>
           <template #default="{ row }">{{ row.parentGatewayDeviceId || '-' }}</template>
         </el-table-column>
-        <el-table-column :label="$tp('操作')" width="170" align="right">
+        <el-table-column :label="$tp('操作')" :width="deviceDrawer.product?.nodeType === 'GATEWAY' ? 245 : 170" align="right">
           <template #default="{ row }">
             <div class="pro-row-actions">
+              <el-button v-if="deviceDrawer.product?.nodeType === 'GATEWAY'" link type="primary" @click="openRegisterDevice(row.deviceId)">{{ $tp('添加子设备') }}</el-button>
               <el-button link type="primary" size="small" @click="goDeviceDetail(row.deviceId)">
                 {{ $tp('详情面板') }}
               </el-button>
@@ -321,6 +324,12 @@
         append-to-body
       >
         <el-form label-width="115px">
+          <el-form-item v-if="deviceDrawer.childMode" :label="$tp('子设备模型')" required>
+            <el-select v-model="deviceDrawer.childProductId" filterable>
+              <el-option v-for="item in deviceDrawer.childProducts" :key="item.id" :label="item.name" :value="item.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="deviceDrawer.childMode" :label="$tp('所属网关')">{{ deviceDrawer.form.parentGatewayDeviceId }}</el-form-item>
           <el-form-item :label="$tp('设备名称')" required>
             <el-input v-model="deviceDrawer.form.deviceName" />
           </el-form-item>
@@ -382,6 +391,7 @@ import {
   listIotTemplates,
   listIotTraits,
   registerIotDevice,
+  syncWvpCameras,
   saveIotProductAsTemplate
 } from '@/api/proIot'
 import {
@@ -446,6 +456,30 @@ const createDialog = reactive({
   }
 })
 
+const nodeGuidance = {
+    DIRECT: '直连设备可直接通过 MQTT / 国标 / RTSP 等协议直连平台上报数据与音视频流。',
+    GATEWAY: '网关设备作为边缘聚合节点直连云端，并可在设备台账/详情页中下挂并代理多个子设备。',
+    SUB_DEVICE: '子设备不独立直连云端，需通过所属网关设备代理通信；创建具体子设备时必须绑定一台网关。'
+}
+const createProtocols = computed(() => createDialog.form.nodeType === 'DIRECT' ? PROTOCOL_OPTIONS :
+  [...PROTOCOL_OPTIONS.filter(option => ['VLS_MQTT_V3', 'TCP_RAW', 'HTTP_JSON'].includes(option.value)), { value: 'MODBUS', label: 'Modbus' }])
+function changeNodeType() {
+  createDialog.showAdvanced = true
+  if (!createProtocols.value.some(option => option.value === createDialog.form.protocolType)) createDialog.form.protocolType = 'VLS_MQTT_V3'
+}
+const syncingCameras = ref(false)
+async function syncCameras() {
+  syncingCameras.value = true
+  try {
+    const { data } = await syncWvpCameras()
+    const created = data.created ?? data.createdCount
+    const updated = data.updated ?? data.updatedCount
+    const total = data.synced ?? data.syncedCount ?? (created != null && updated != null ? Number(created) + Number(updated) : '—')
+    ElMessage.success(`${tp('已同步')}: ${total} · ${tp('新增')}: ${created ?? '—'} · ${tp('更新')}: ${updated ?? '—'}`)
+    await loadProducts()
+  } finally { syncingCameras.value = false }
+}
+
 const templateDialog = reactive({
   visible: false,
   loading: false,
@@ -457,6 +491,7 @@ const deviceDrawer = reactive({
   loading: false,
   saving: false,
   registerVisible: false,
+  childMode: false, childProductId: null, childProducts: [],
   product: null,
   devices: [],
   form: {
@@ -628,8 +663,14 @@ async function loadDrawerDevices() {
   }
 }
 
-async function openRegisterDevice() {
-  deviceDrawer.form = { deviceName: '', deviceId: '', parentGatewayDeviceId: '', address: '' }
+async function openRegisterDevice(parentGatewayDeviceId = '') {
+  deviceDrawer.childMode = Boolean(parentGatewayDeviceId)
+  deviceDrawer.childProductId = null
+  deviceDrawer.form = { deviceName: '', deviceId: '', parentGatewayDeviceId, address: '' }
+  if (deviceDrawer.childMode) {
+    const { data } = await listIotProducts({ nodeType: 'SUB_DEVICE' })
+    deviceDrawer.childProducts = (data || []).map(item => item?.product || item).filter(item => item?.nodeType === 'SUB_DEVICE')
+  }
   if (deviceDrawer.product?.nodeType === 'SUB_DEVICE') {
     const res = await listIotDevices({ nodeType: 'GATEWAY' })
     gatewayOptions.value = Array.isArray(res?.data) ? res.data : []
@@ -642,11 +683,13 @@ async function submitRegisterDevice() {
     ElMessage.warning(tp('请输入设备名称'))
     return
   }
+  if (deviceDrawer.childMode && !deviceDrawer.childProductId) return ElMessage.warning(tp('请选择子设备模型'))
+  if (deviceDrawer.product.nodeType === 'SUB_DEVICE' && !deviceDrawer.form.parentGatewayDeviceId) return ElMessage.warning(tp('请选择所属网关'))
   deviceDrawer.saving = true
   try {
     await registerIotDevice({
-      productId: deviceDrawer.product.id,
-      nodeType: deviceDrawer.product.nodeType,
+      productId: deviceDrawer.childMode ? deviceDrawer.childProductId : deviceDrawer.product.id,
+      nodeType: deviceDrawer.childMode ? 'SUB_DEVICE' : deviceDrawer.product.nodeType,
       ...deviceDrawer.form
     })
     ElMessage.success(tp('设备注册成功'))

@@ -72,7 +72,8 @@ public class PlatformRecordingService {
     }
 
     public synchronized void retention(String id, Integer days) {
-        owned(id);
+        Map<String,Object> row = owned(id);
+        if (entitlementService != null) entitlementService.enforceCloudStorageRetention(CloudAiService.tenant(), String.valueOf(row.get("device_row_id")), days);
         validateRetention(days);
         jdbc.update("UPDATE vls_platform_record_source SET retention_days=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?", days, id, CloudAiService.tenant());
     }

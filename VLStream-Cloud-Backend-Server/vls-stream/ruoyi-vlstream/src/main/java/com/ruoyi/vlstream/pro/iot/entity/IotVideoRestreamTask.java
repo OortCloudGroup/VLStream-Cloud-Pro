@@ -1,5 +1,7 @@
 package com.ruoyi.vlstream.pro.iot.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -20,6 +22,12 @@ public class IotVideoRestreamTask {
     private String name;
     private String targetRtmpUrl;
     private String streamKeyEnc;
+    private String sourceStreamUrl;
+    @TableField(updateStrategy = FieldStrategy.IGNORED)
+    private String zlmProxyKey;
+    @TableField(updateStrategy = FieldStrategy.IGNORED)
+    private String lastError;
+    private Date lastSyncedAt;
     private String status;
     private Integer enabled;
     @Version

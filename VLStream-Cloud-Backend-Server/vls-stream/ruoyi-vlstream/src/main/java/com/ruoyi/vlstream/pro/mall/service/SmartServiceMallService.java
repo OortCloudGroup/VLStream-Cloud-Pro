@@ -161,6 +161,8 @@ public class SmartServiceMallService {
             binding.setEnabled(1);
             SmartServiceProvisioner.ProvisionResult res = provisioner.provision(binding, sku);
             binding.setDispatchStatus(res.getDispatchStatus());
+            binding.setExternalProvisionRef(res.getExternalProvisionRef());
+            binding.setProvisionDetail(res.getDetail());
             binding.setDispatchDetail(res.getDetail());
             binding.setUpdateTime(now);
 

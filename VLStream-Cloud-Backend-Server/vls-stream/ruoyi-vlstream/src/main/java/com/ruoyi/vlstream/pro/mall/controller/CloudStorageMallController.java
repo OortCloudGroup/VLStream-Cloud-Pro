@@ -1,5 +1,7 @@
 package com.ruoyi.vlstream.pro.mall.controller;
 
+import com.ruoyi.vlstream.pro.mall.service.CloudStorageOssArchiveService;
+import com.ruoyi.vlstream.pro.mall.entity.VlsMallPolicyConfig;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.ruoyi.vlstream.pro.mall.service.DeviceEntitlementService;
@@ -16,6 +18,28 @@ import org.springframework.web.bind.annotation.*;
 public class CloudStorageMallController {
 
     private final DeviceEntitlementService entitlementService;
+
+    private final CloudStorageOssArchiveService archiveService;
+
+    @GetMapping("/gate-policy")
+    public R<?> policy() {
+        return R.data(entitlementService.getGatePolicy());
+    }
+
+    @PutMapping("/gate-policy")
+    public R<?> updatePolicy(@RequestBody VlsMallPolicyConfig policy) {
+        return R.data(entitlementService.updateGatePolicy(policy.getEnforceRecordingEntitlement(), policy.getEnforceRetentionLimit(), policy.getAutoOssArchive()));
+    }
+
+    @PostMapping("/archive/run")
+    public R<?> archive() {
+        return R.data(archiveService.runArchiveScan());
+    }
+
+    @GetMapping("/archive/logs")
+    public R<?> archiveLogs() {
+        return R.data(archiveService.listArchiveLogs());
+    }
 
     @GetMapping("/summary")
     public R<?> summary() {

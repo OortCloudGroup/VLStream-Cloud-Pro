@@ -1356,12 +1356,16 @@
                   <el-table :data="videoIntegration?.restreams || []" class="pro-table">
                     <el-table-column prop="name" :label="$tp('任务名称')" min-width="150" />
                     <el-table-column prop="targetRtmpUrl" :label="$tp('目标推流地址')" show-overflow-tooltip />
-                    <el-table-column prop="status" :label="$tp('状态')" width="110" />
-                    <el-table-column :label="$tp('操作')" width="90" align="right">
+                    <el-table-column prop="sourceStreamUrl" :label="$tp('源流地址')" min-width="150" show-overflow-tooltip />
+                    <el-table-column :label="$tp('状态')" width="105">
+                      <template #default="{ row }"><el-tooltip :disabled="row.status !== 'ERROR' || !row.lastError" :content="row.lastError || ''"><span class="pro-status-pill" :class="{ PUSHING: 'is-green', ERROR: 'is-red', READY: 'is-blue' }[row.status] || 'is-gray'">{{ $tp(formatDispatchStatus(row.status)) }}</span></el-tooltip></template>
+                    </el-table-column>
+                    <el-table-column :label="$tp('操作')" min-width="260">
                       <template #default="{ row }">
-                        <el-button link type="danger" @click="removeRestream(row.id)">
-                          <el-icon><Delete /></el-icon>
-                        </el-button>
+                        <el-button link type="primary" :disabled="restreamBusy.has(row.id)" @click="controlRestream(row, startIotRestream)">{{ $tp('开始推流') }}</el-button>
+                        <el-button link type="primary" :disabled="restreamBusy.has(row.id)" @click="controlRestream(row, stopIotRestream)">{{ $tp('停止推流') }}</el-button>
+                        <el-button link type="primary" :disabled="restreamBusy.has(row.id)" @click="controlRestream(row, syncIotRestream)">{{ $tp('刷新状态') }}</el-button>
+                        <el-button link type="danger" :disabled="restreamBusy.has(row.id)" @click="controlRestream(row, deleteIotRestream)">{{ $tp('删除') }}</el-button>
                       </template>
                     </el-table-column>
                   </el-table>
@@ -1421,7 +1425,18 @@
                   <el-table :data="videoIntegration?.restreams || []" class="pro-table">
                     <el-table-column prop="name" :label="$tp('任务名称')" min-width="150" />
                     <el-table-column prop="targetRtmpUrl" :label="$tp('目标推流地址')" show-overflow-tooltip />
-                    <el-table-column prop="status" :label="$tp('状态')" width="100" />
+                    <el-table-column prop="sourceStreamUrl" :label="$tp('源流地址')" min-width="150" show-overflow-tooltip />
+                    <el-table-column :label="$tp('状态')" width="105">
+                      <template #default="{ row }"><el-tooltip :disabled="row.status !== 'ERROR' || !row.lastError" :content="row.lastError || ''"><span class="pro-status-pill" :class="{ PUSHING: 'is-green', ERROR: 'is-red', READY: 'is-blue' }[row.status] || 'is-gray'">{{ $tp(formatDispatchStatus(row.status)) }}</span></el-tooltip></template>
+                    </el-table-column>
+                    <el-table-column :label="$tp('操作')" min-width="260">
+                      <template #default="{ row }">
+                        <el-button link type="primary" :disabled="restreamBusy.has(row.id)" @click="controlRestream(row, startIotRestream)">{{ $tp('开始推流') }}</el-button>
+                        <el-button link type="primary" :disabled="restreamBusy.has(row.id)" @click="controlRestream(row, stopIotRestream)">{{ $tp('停止推流') }}</el-button>
+                        <el-button link type="primary" :disabled="restreamBusy.has(row.id)" @click="controlRestream(row, syncIotRestream)">{{ $tp('刷新状态') }}</el-button>
+                        <el-button link type="danger" :disabled="restreamBusy.has(row.id)" @click="controlRestream(row, deleteIotRestream)">{{ $tp('删除') }}</el-button>
+                      </template>
+                    </el-table-column>
                   </el-table>
                 </div>
               </template>
@@ -1971,6 +1986,7 @@
     <el-dialog v-model="restreamDialog.visible" :title="$tp('新增多路转推目标')" width="480px" class="pro-dialog" append-to-body>
       <el-form label-width="100px">
         <el-form-item :label="$tp('任务名称')" required><el-input v-model="restreamDialog.name" /></el-form-item>
+        <el-form-item :label="$tp('源流地址')"><el-input v-model.trim="restreamDialog.sourceStreamUrl" :placeholder="$tp('例如：rtsp://192.168.1.100:554/stream1')" /></el-form-item>
         <el-form-item :label="$tp('RTMP 地址')" required><el-input v-model="restreamDialog.url" placeholder="rtmp://live.example.com/app/stream" /></el-form-item>
       </el-form>
       <template #footer>
@@ -2318,6 +2334,9 @@ import {
 } from '@element-plus/icons-vue'
 import {
   createIotRestream,
+  startIotRestream,
+  stopIotRestream,
+  syncIotRestream,
   deleteIotCodec,
   deleteIotRestream,
   deleteIotRoute,
@@ -2523,7 +2542,17 @@ const scheduleLogDrawer = reactive({ visible: false, loading: false, logs: [] })
 const webhookDialog = reactive({ visible: false, id: '', name: '', url: '' })
 const ossRouteDialog = reactive({ visible: false, id: '', name: '默认 OSS 文件归档', ossConfigKey: 'default', pathSuffix: 'records' })
 const codecDialog = reactive({ visible: false, mode: 'online', form: { id: '', name: '', codecType: 'JSONPATH', direction: 'BOTH', enabled: 1, scriptContent: '' } })
-const restreamDialog = reactive({ visible: false, name: '', url: '' })
+const restreamDialog = reactive({ visible: false, name: '', url: '', sourceStreamUrl: '' })
+const restreamBusy = reactive(new Set())
+async function controlRestream(row, action) {
+  if (restreamBusy.has(row.id)) return
+  restreamBusy.add(row.id)
+  try {
+    await action(productId.value, row.id)
+    const { data } = await getIotVideoIntegration(productId.value)
+    videoIntegration.value = data
+  } finally { restreamBusy.delete(row.id) }
+}
 const testingRouteId = ref('')
 const ddlPreviewDialog = reactive({ visible: false, title: '', sql: '' })
 const mqDialog = reactive({
@@ -4205,18 +4234,14 @@ async function loadDoc() {
 }
 
 async function submitRestream() {
-  await createIotRestream(productId.value, { name: restreamDialog.name, targetRtmpUrl: restreamDialog.url })
+  await createIotRestream(productId.value, { name: restreamDialog.name, targetRtmpUrl: restreamDialog.url, sourceStreamUrl: restreamDialog.sourceStreamUrl || undefined })
   ElMessage.success(tp('转推任务已添加'))
   restreamDialog.visible = false
+  Object.assign(restreamDialog, { name: '', url: '', sourceStreamUrl: '' })
   const res = await getIotVideoIntegration(productId.value)
   videoIntegration.value = res?.data || null
 }
 
-async function removeRestream(taskId) {
-  await deleteIotRestream(productId.value, taskId)
-  const res = await getIotVideoIntegration(productId.value)
-  videoIntegration.value = res?.data || null
-}
 
 onMounted(() => {
   void loadAll()

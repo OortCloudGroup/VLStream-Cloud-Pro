@@ -137,6 +137,11 @@ sa-token:
   jwt-secret-key: abcdefghijklmnopqrstuvwxyz
 
 vlstream:
+  zlm:
+    base-url: ${VLSTREAM_ZLM_BASE_URL:http://192.168.75.79:8092}
+    secret: ${VLSTREAM_ZLM_SECRET:su6TiedN2rVAmBbIDX0aa0QTiBJLBdcf}
+    default-vhost: ${VLSTREAM_ZLM_VHOST:__defaultVhost__}
+    default-app: ${VLSTREAM_ZLM_APP:live}
   iot:
     route:
       allow-private-network: ${VLSTREAM_IOT_ROUTE_ALLOW_PRIVATE_NETWORK:true}

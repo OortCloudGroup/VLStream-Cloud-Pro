@@ -1,5 +1,21 @@
 import request from '@/utils/request'
 
+export const getCloudStorageGatePolicy = () => request({
+  url: '/vls/mall/cloud-storage/gate-policy', method: 'get'
+})
+
+export const updateCloudStorageGatePolicy = (data) => request({
+  url: '/vls/mall/cloud-storage/gate-policy', method: 'put', data
+})
+
+export const runCloudStorageArchive = () => request({
+  url: '/vls/mall/cloud-storage/archive/run', method: 'post'
+})
+
+export const getCloudStorageArchiveLogs = () => request({
+  url: '/vls/mall/cloud-storage/archive/logs', method: 'get'
+})
+
 export const getWorkspaceApprovalSummary = () => request({
   url: '/vls/workspace/approvals/summary',
   method: 'get',

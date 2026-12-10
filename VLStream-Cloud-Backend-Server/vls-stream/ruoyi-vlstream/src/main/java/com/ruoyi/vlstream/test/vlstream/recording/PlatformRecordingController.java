@@ -1,5 +1,6 @@
 package com.ruoyi.vlstream.test.vlstream.recording;
 
+import com.ruoyi.common.exception.ServiceException;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import lombok.RequiredArgsConstructor;
@@ -17,7 +18,16 @@ import org.springframework.web.bind.annotation.*;
 public class PlatformRecordingController {
     private final PlatformRecordingService service;
     @GetMapping("/runtime") public R<?> runtime() { return R.data(service.runtime()); }
-    @PutMapping("/sources/{id}/retention") public R<?> retention(@PathVariable String id, @RequestBody Retention body) { service.retention(id, body.days); return R.success("录像保留时间已保存"); }
+    @PutMapping("/sources/{id}/retention")
+    public ResponseEntity<?> retention(@PathVariable String id, @RequestBody Retention body) {
+        try {
+            service.retention(id, body.days);
+            return ResponseEntity.ok(R.success("录像保留时间已保存"));
+        } catch (ServiceException error) {
+            if (!Integer.valueOf(403).equals(error.getCode()) && !Integer.valueOf(400).equals(error.getCode())) throw error;
+            return ResponseEntity.status(error.getCode()).body(com.ruoyi.common.core.domain.R.fail(error.getCode(), error.getMessage()));
+        }
+    }
     public static class Retention { public Integer days; }
     @GetMapping("/sources") public R<?> sources(@RequestParam String protocol, @RequestParam String rowId) { return R.data(service.list(protocol, rowId)); }
     @PostMapping("/sources") public R<?> bind(@RequestBody Token token) { return R.data(service.bind(token.token)); }

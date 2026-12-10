@@ -9,6 +9,7 @@
         </span>
         <span class="pro-status-pill is-blue">{{ $tp(formatNodeType(device.nodeType)) }}</span>
         <span class="meta-text" :title="device.productKey">v{{ device.modelVersion || 1 }}</span>
+        <el-tag v-if="adapter.wvpProtocol || adapter.wvpRowId != null" size="small" effect="plain">WVP · {{ adapter.wvpProtocol || '—' }} · ID {{ adapter.wvpRowId ?? '—' }}</el-tag>
       </div>
       <div class="header-right">
         <span v-if="device.parentGatewayDeviceId" class="meta-text">
@@ -153,7 +154,20 @@
 
     <!-- Gateway Sub-Devices Panel -->
     <div v-if="device.nodeType === 'GATEWAY'" class="pro-surface">
-      <div class="card-header"><div class="pro-section-title">{{ $tp('网关下挂子设备拓扑') }}</div></div>
+      <div class="card-header"><div class="pro-section-title">{{ $tp('网关下挂子设备拓扑') }}</div>
+        <el-button size="small" @click="openChild">{{ $tp('下挂子设备') }}</el-button>
+      </div>
+      <el-dialog v-model="child.visible" :title="$tp('下挂子设备')" width="min(440px, 94vw)" append-to-body>
+        <el-form label-position="top">
+          <el-form-item :label="$tp('子设备模型')" required>
+            <el-select v-model="child.productId" filterable>
+              <el-option v-for="item in child.products" :key="item.id" :label="item.name" :value="item.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="$tp('设备名称')" required><el-input v-model.trim="child.name" /></el-form-item>
+        </el-form>
+        <template #footer><el-button @click="child.visible = false">{{ $tp('取消') }}</el-button><el-button type="primary" :disabled="!child.productId || !child.name" :loading="child.saving" @click="saveChild">{{ $tp('确认注册') }}</el-button></template>
+      </el-dialog>
       <el-table :data="subDevices" class="pro-table">
         <el-table-column prop="deviceName" :label="$tp('子设备名称')" />
         <el-table-column prop="deviceId" :label="$tp('子设备编号')" />
@@ -186,6 +200,8 @@ import {
   getIotDeviceTelemetry,
   getIotProductTsl,
   getIotSubDevices,
+  listIotProducts,
+  registerIotDevice,
   invokeIotDeviceService,
   setIotDeviceDesired
 } from '@/api/proIot'
@@ -209,6 +225,25 @@ const deviceId = computed(() => String(route.params.deviceId || ''))
 
 const loading = ref(false)
 const device = ref({})
+const adapter = computed(() => {
+  const raw = device.value.externalAdapterRefJson
+  try { return (typeof raw === 'string' ? JSON.parse(raw) : raw) || {} } catch { return {} }
+})
+const child = reactive({ visible: false, saving: false, products: [], productId: null, name: '' })
+watch(deviceId, () => { child.visible = false })
+async function openChild() {
+  Object.assign(child, { visible: true, name: '', productId: null, products: [] })
+  const { data } = await listIotProducts({ nodeType: 'SUB_DEVICE' })
+  child.products = (data || []).map(item => item?.product || item).filter(item => item?.nodeType === 'SUB_DEVICE')
+}
+async function saveChild() {
+  child.saving = true
+  try {
+    await registerIotDevice({ productId: child.productId, nodeType: 'SUB_DEVICE', deviceName: child.name, parentGatewayDeviceId: device.value.deviceId })
+    child.visible = false
+    await loadAll()
+  } finally { child.saving = false }
+}
 const traitCodes = ref([])
 const tsl = ref({ properties: [], events: [], services: [] })
 const shadow = ref({ reported: {}, desired: {}, delta: {} })

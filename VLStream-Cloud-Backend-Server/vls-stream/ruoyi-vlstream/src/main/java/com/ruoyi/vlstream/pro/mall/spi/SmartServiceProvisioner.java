@@ -13,6 +13,7 @@ public interface SmartServiceProvisioner {
     @AllArgsConstructor
     class ProvisionResult {
         private String dispatchStatus;
+        private String externalProvisionRef;
         private String detail;
     }
 }

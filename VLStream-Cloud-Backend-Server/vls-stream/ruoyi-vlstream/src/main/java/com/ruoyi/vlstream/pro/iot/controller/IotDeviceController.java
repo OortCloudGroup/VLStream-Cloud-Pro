@@ -1,5 +1,6 @@
 package com.ruoyi.vlstream.pro.iot.controller;
 
+import com.ruoyi.vlstream.pro.iot.service.WvpCameraEnrollmentService;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
@@ -23,6 +24,18 @@ import java.util.Map;
 @SaCheckLogin
 @RequiredArgsConstructor
 public class IotDeviceController {
+
+    private final WvpCameraEnrollmentService enrollment;
+
+    @SaCheckPermission(value = {"vls:iot:device:edit", "vls:iot:product:edit"}, mode = SaMode.OR)
+    @PostMapping("/sync-wvp")
+    public R<?> syncWvp(@RequestParam(required = false) String protocol,
+                        @RequestBody(required = false) Map<String,String> body,
+                        @RequestHeader(value = "Authorization", required = false) String authorization,
+                        @RequestHeader(value = "token", required = false) String token) {
+        String effectiveProtocol = StringUtils.defaultIfBlank(protocol, body == null ? null : body.get("protocol"));
+        return R.data(enrollment.sync(effectiveProtocol, authorization, token));
+    }
 
     private final IotDeviceService deviceService;
     private final IotShadowService shadowService;

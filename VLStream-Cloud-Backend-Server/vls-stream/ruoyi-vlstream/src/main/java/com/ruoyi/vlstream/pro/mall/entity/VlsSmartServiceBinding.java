@@ -20,6 +20,8 @@ public class VlsSmartServiceBinding {
     private String deviceName;
     private String routeMode;
     private String roiPolygonsJson;
+    private String externalProvisionRef;
+    private String provisionDetail;
     private String dispatchStatus;
     private String dispatchDetail;
     private Integer enabled;

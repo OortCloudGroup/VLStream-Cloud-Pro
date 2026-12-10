@@ -113,6 +113,14 @@ export function formatCodecDirection(code) {
 
 export function formatDispatchStatus(code) {
   return {
+    READY: '就绪',
+    PUSHING: '推流中',
+    STOPPED: '已停止',
+    ERROR: '异常',
+    PROVISIONED: '已下发生效',
+    QUEUED: '排队下发中',
+    QUEUED_OFFLINE: '设备离线待同步',
+    PENDING_GPU_BINDING: '待分配算力',
     DISPATCHED: '已下发',
     SUCCESS: '执行成功',
     ACKED: '执行成功',
@@ -121,6 +129,14 @@ export function formatDispatchStatus(code) {
     PENDING: '执行中',
     FAILED: '执行失败',
     TIMEOUT: '执行超时'
+  }[code] || (code || '-')
+}
+
+export function formatArchiveStatus(code) {
+  return {
+    ARCHIVED: '已归档',
+    SKIPPED_NO_LOCAL_FILE: '无本地录像文件',
+    FAILED: '归档失败'
   }[code] || (code || '-')
 }
 

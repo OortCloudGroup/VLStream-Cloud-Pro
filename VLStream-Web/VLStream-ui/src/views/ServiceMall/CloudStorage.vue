@@ -47,6 +47,23 @@
       </div>
     </div>
 
+    <div class="pro-surface policy-strip">
+      <el-switch :model-value="policy?.enforceRecordingEntitlement" :active-text="$tp('录像权益强制门禁')" :disabled="!policy || policyBusy" @change="savePolicy('enforceRecordingEntitlement', $event)" />
+      <el-switch :model-value="policy?.enforceRetentionLimit" :active-text="$tp('录像保留天数上限校验')" :disabled="!policy || policyBusy" @change="savePolicy('enforceRetentionLimit', $event)" />
+      <el-button v-if="!policy && !policyBusy" link @click="loadPolicy">{{ $tp('刷新') }}</el-button>
+      <el-button @click="openArchive">{{ $tp('OSS 录像归档记录') }}</el-button>
+    </div>
+    <el-drawer v-model="archiveVisible" :title="$tp('OSS 录像归档记录')" size="min(920px, 95vw)" append-to-body>
+      <div class="pro-toolbar"><el-button type="primary" :loading="archiveBusy" @click="archiveAction(true)">{{ $tp('扫描并归档 OSS') }}</el-button><el-button :disabled="archiveBusy" @click="archiveAction(false)">{{ $tp('刷新') }}</el-button></div>
+      <el-table :data="archiveLogs" v-loading="archiveBusy" class="pro-table">
+        <el-table-column prop="deviceId" :label="$tp('设备编号')" min-width="125" show-overflow-tooltip />
+        <el-table-column prop="ossObjectKey" :label="$tp('OSS 对象键')" min-width="125" show-overflow-tooltip />
+        <el-table-column prop="sizeBytes" :label="$tp('大小（字节）')" min-width="125" show-overflow-tooltip />
+        <el-table-column :label="$tp('状态')" min-width="145"><template #default="{ row }">{{ $tp(formatArchiveStatus(row.status)) }}</template></el-table-column>
+        <el-table-column prop="errorMessage" :label="$tp('错误信息')" min-width="140" show-overflow-tooltip />
+        <el-table-column prop="archivedAt" :label="$tp('归档时间')" min-width="160" show-overflow-tooltip />
+      </el-table>
+    </el-drawer>
     <div class="pro-surface">
       <DeviceClassificationLayout
         protocol-type="VLSTREAM"
@@ -260,11 +277,16 @@ import {
   createMallOrder,
   getCloudStorageDevices,
   getCloudStorageSummary,
+  getCloudStorageGatePolicy,
+  updateCloudStorageGatePolicy,
+  getCloudStorageArchiveLogs,
+  runCloudStorageArchive,
   getMallCatalog,
   renewCloudStorageEntitlement,
   updateCloudStorageStatus
 } from '@/api/proMall'
 import { getVlsDeviceCatalog } from '@/api/vlsDeviceCatalog'
+import { formatArchiveStatus } from '@/utils/proLabels'
 import { translatePhrase as tp } from '@/i18n'
 
 defineOptions({ name: 'ServiceMallCloudStorage' })
@@ -452,7 +474,39 @@ async function handleToggleStatus(row, next) {
   await loadAll()
 }
 
+const policy = ref(null)
+const policyBusy = ref(false)
+async function loadPolicy() {
+  policyBusy.value = true
+  try { policy.value = (await getCloudStorageGatePolicy()).data } finally { policyBusy.value = false }
+}
+async function savePolicy(key, value) {
+  if (!policy.value || policyBusy.value) return
+  policyBusy.value = true
+  const next = { enforceRecordingEntitlement: policy.value.enforceRecordingEntitlement, enforceRetentionLimit: policy.value.enforceRetentionLimit, [key]: value }
+  try {
+    await updateCloudStorageGatePolicy(next)
+    policy.value = next
+  } finally { policyBusy.value = false }
+}
+const archiveVisible = ref(false)
+const archiveBusy = ref(false)
+const archiveLogs = ref([])
+function openArchive() {
+  archiveVisible.value = true
+  void archiveAction(false)
+}
+async function archiveAction(run) {
+  if (archiveBusy.value) return
+  archiveBusy.value = true
+  try {
+    if (run) await runCloudStorageArchive()
+    archiveLogs.value = (await getCloudStorageArchiveLogs()).data || []
+  } finally { archiveBusy.value = false }
+}
+
 onMounted(async () => {
+  void loadPolicy()
   void loadAll()
   try {
     deviceOptions.value = await getVlsDeviceCatalog({ limit: 50 })
@@ -463,6 +517,8 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.policy-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 12px 18px; }
+.policy-strip > .el-button:last-child { margin-inline-start: auto; }
 .device-row-cell {
   display: flex;
   align-items: center;

@@ -75,7 +75,7 @@ class ProMallAndWorkspaceTest {
         jdbcTemplate = mock(JdbcTemplate.class);
 
         orderService = new SubscriptionOrderService(catalogMapper, orderMapper, entitlementMapper);
-        entitlementService = new DeviceEntitlementService(entitlementMapper, jdbcTemplate);
+        entitlementService = new DeviceEntitlementService(entitlementMapper, mock(com.ruoyi.vlstream.pro.mall.mapper.VlsMallPolicyConfigMapper.class), jdbcTemplate);
         expiryJob = new EntitlementExpiryJob(entitlementMapper);
         trafficPlanService = new TrafficPlanService(simCardMapper, simUsageLogMapper, new ManualMockSimProvider());
         smartServiceMallService = new SmartServiceMallService(catalogMapper, entitlementMapper, smartBindingMapper,
@@ -263,7 +263,7 @@ class ProMallAndWorkspaceTest {
         List<VlsSmartServiceBinding> bindings = smartServiceMallService.bindDevices("SS-CROWD-COUNT",
                 Collections.singletonList(bindReq));
         assertEquals(1, bindings.size());
-        assertEquals("PROVISIONED", bindings.get(0).getDispatchStatus());
+        assertEquals("PENDING_GPU_BINDING", bindings.get(0).getDispatchStatus());
     }
 
     @Test

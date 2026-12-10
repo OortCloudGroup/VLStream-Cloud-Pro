@@ -166,11 +166,14 @@
         </el-table-column>
         <el-table-column :label="$tp('下发状态')" width="110">
           <template #default="{ row }">
-            <span class="pro-status-pill" :class="row.dispatchStatus === 'FAILED' ? 'is-red' : 'is-green'">
+            <span class="pro-status-pill" :class="row.dispatchStatus === 'FAILED' ? 'is-red' : ['PROVISIONED', 'DISPATCHED', 'SUCCESS', 'ACTIVE', 'SYNCED', 'ACKED'].includes(row.dispatchStatus) ? 'is-green' : 'is-gray'">
               {{ $tp(formatDispatchStatus(row.dispatchStatus)) }}
             </span>
           </template>
         </el-table-column>
+        <el-table-column prop="externalProvisionRef" :label="$tp('下发回执编号')" min-width="145" show-overflow-tooltip />
+        <el-table-column prop="provisionDetail" :label="$tp('下发详情')" min-width="160" show-overflow-tooltip />
+        <el-table-column :label="$tp('ROI 顶点数')" width="100"><template #default="{ row }">{{ roiVertexCount(row) }}</template></el-table-column>
         <el-table-column :label="$tp('操作')" width="80" align="right">
           <template #default="{ row }">
             <el-button link type="danger" size="small" @click="handleUnbind(row.id)">{{ $tp('解绑') }}</el-button>
@@ -222,6 +225,13 @@ const bindDrawer = reactive({
   bindings: []
 })
 
+function roiVertexCount(row) {
+  const raw = row.roiPolygons ?? row.roiPolygonsJson
+  try {
+    const polygons = typeof raw === 'string' ? JSON.parse(raw) : raw
+    return Array.isArray(polygons) ? polygons.reduce((sum, polygon) => sum + (Array.isArray(polygon) ? polygon.length : 0), 0) : 0
+  } catch { return '—' }
+}
 const svgPolygonPoints = computed(() => bindDrawer.roiPoints.map(([x, y]) => `${(x * 100).toFixed(1)},${(y * 100).toFixed(1)}`).join(' '))
 
 function iconToneClass(idx) {
