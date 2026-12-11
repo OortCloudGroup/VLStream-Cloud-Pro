@@ -105,7 +105,7 @@ public class IotAiCopywritingService {
             return "设备模型定时任务描述";
         }
         if ("DETAIL_SUMMARY".equalsIgnoreCase(scene)) {
-            return "设备模型元件详情简介";
+            return "设备物模型详情简介";
         }
         return "新建设备模型描述";
     }

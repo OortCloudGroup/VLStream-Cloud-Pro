@@ -243,7 +243,7 @@ public class IotProductService {
         tpl.setId(UUID.randomUUID().toString());
         tpl.setTenantId(tenantId);
         tpl.setProductKey(generateUniqueProductKey("TPL-" + source.getProductKey()));
-        tpl.setName(source.getName() + "（元件模板）");
+        tpl.setName(source.getName() + "（物模型模板）");
         tpl.setVendor(source.getVendor());
         tpl.setNodeType(source.getNodeType());
         tpl.setProtocolType(source.getProtocolType());
