@@ -9,6 +9,7 @@ import com.ruoyi.vlstream.pro.iot.adapter.WvpVideoTraitAdapter;
 import com.ruoyi.vlstream.pro.iot.entity.IotProduct;
 import com.ruoyi.vlstream.pro.iot.entity.IotVideoRestreamTask;
 import com.ruoyi.vlstream.pro.iot.service.IotAiCopywritingService;
+import com.ruoyi.vlstream.pro.iot.service.IotAiTslGeneratorService;
 import com.ruoyi.vlstream.pro.iot.service.IotProductService;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +27,7 @@ public class IotProductController {
     private final IotProductService productService;
     private final WvpVideoTraitAdapter videoTraitAdapter;
     private final IotAiCopywritingService aiCopywritingService;
+    private final IotAiTslGeneratorService aiTslGeneratorService;
 
     @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)
     @GetMapping
@@ -83,6 +85,12 @@ public class IotProductController {
     @PostMapping("/ai/generate-description")
     public R<?> generateDescription(@RequestBody IotAiCopywritingService.GenerateDescriptionRequest body) {
         return R.data(aiCopywritingService.generateModelDescription(body));
+    }
+
+    @SaCheckPermission(value = {"vls:iot:product:add", "vls:iot:product:edit"}, mode = SaMode.OR)
+    @PostMapping("/ai/generate-tsl")
+    public R<?> generateTsl(@RequestBody IotAiTslGeneratorService.GenerateTslRequest body) {
+        return R.data(aiTslGeneratorService.generateTsl(body));
     }
 
     @SaCheckPermission("vls:iot:product:add")
