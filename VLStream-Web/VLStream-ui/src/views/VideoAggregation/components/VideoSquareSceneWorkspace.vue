@@ -2,19 +2,32 @@
     <section class="scene-workspace" :data-theme="theme" :aria-label="$tp(mode === 'bim' ? 'BIM视图' : '拓扑视图')">
         <div ref="studio" class="scene-studio">
             <section class="scene-stage">
-                <div class="stage-canvas" :class="{ generating: phase === 'generating' }">
-                    <VideoSquareGeneratedPage v-if="usePage" :scene="pageScene" :devices="devices" :draft="draft"
+                <div class="stage-canvas" :class="{ generating: phase === 'generating' }"
+                    :style="mode === 'bim' ? { '--toolbar-inset': (toolbarInset ? toolbarInset + 'px' : '72px') } : undefined">
+                    <VideoSquareGeneratedPage v-if="showGeneratedPage" :scene="pageScene" :devices="devices" :draft="draft"
                         :active="active && visible" :theme="theme" :preview-id="point?.key || null" :toolbar-inset="toolbarInset"
                         @select="openPreview" @denied="onDenied" @close-preview="point = null" @runtime-error="onRuntimeError" />
-                    <VideoSquareScenePage v-else class="legacy-page" :block="shown.page || defaultPage" @select="openPreview">
+                    <VideoSquareScenePage v-else-if="showLegacyScene" class="legacy-page" :block="shown.page || defaultPage" @select="openPreview">
                         <template #canvas>
                             <VideoSquareTopology v-if="mode === 'topology' && shown.nodes?.length" :scene="shown" :device-map="deviceMap"
-                                :selected="point?.key" @select="openPreview" />
+                                :selected="point?.key" force-legacy @select="openPreview" />
                             <VideoSquareBim v-else-if="mode === 'bim' && shown.buildings?.length" :scene="shown" :device-map="deviceMap"
-                                :selected="point?.key" @select="openPreview" @clear="point = null" />
+                                :selected="point?.key" force-legacy @select="openPreview" @clear="point = null" />
                         </template>
                         <template #preview><span /></template>
                     </VideoSquareScenePage>
+                    <div v-else class="unified-stage" :style="{ paddingTop: toolbarInset ? toolbarInset + 'px' : undefined }">
+                        <VideoSquareTopology v-if="mode === 'topology'" :unified-graph="unifiedGraph" :iot-loading="iotGraphLoading"
+                            :device-map="deviceMap" :selected="point?.key" @select="openPreview" @open-iot="openIotDrawer" @refresh="loadIotGraph" />
+                        <VideoSquareBim v-else-if="mode === 'bim'" :scene="shown.buildings?.length ? shown : sceneSamples.bim"
+                            :unified-graph="unifiedGraph" :iot-loading="iotGraphLoading" :device-map="deviceMap" :selected="point?.key"
+                            :theme-mode="theme" @select="openPreview" @open-iot="openIotDrawer" @refresh="loadIotGraph" @clear="point = null" />
+                    </div>
+                    <button v-if="(hasSavedAiPage || hasSavedLegacyScene) && phase !== 'generating'" type="button" class="stage-mode-pill"
+                        @click="preferAiPage = !preferAiPage">
+                        <MagicStick aria-hidden="true" />
+                        <span>{{ $tp(preferAiPage ? (mode === 'bim' ? '切换到 3D 模板全设备视图' : '切换到实时全设备视图') : '查看 AI 定制视图') }}</span>
+                    </button>
                     <Transition name="toast">
                         <div v-if="toast" class="stage-toast" role="status">{{ $tp(toast) }}</div>
                     </Transition>
@@ -161,24 +174,28 @@
             </div>
             </Teleport>
         </div>
+        <IotDeviceControlDrawer v-model="iotDrawer.visible" :device-id="iotDrawer.deviceId" @updated="loadIotGraph" />
     </section>
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { ArrowDown, CircleCheck, Close, DocumentAdd, FullScreen, MagicStick, Moon, RefreshLeft, SetUp, Sunny, Top,
     TopRight, VideoCamera, Warning } from '@element-plus/icons-vue'
 import { authManager } from '@/utils/auth'
 import vFloatingDrag from '@/utils/floatingDrag'
 import { translatePhrase } from '@/i18n'
 import { generateVideoSquareScene, getVideoSquareScene, getVideoSquareSceneModels, resetVideoSquareScene, undoVideoSquareScene } from '@/api/videoSquareScenes'
-import { codeTail, repairPrompt, sceneDeviceIds, sceneFollowUps, sceneStarters, restoredMessages } from '@/utils/videoSquareScenes.mjs'
+import { getIotDeviceGraph } from '@/api/proIot'
+import { codeTail, repairPrompt, sceneDeviceIds, sceneFollowUps, sceneStarters, restoredMessages, sceneSamples } from '@/utils/videoSquareScenes.mjs'
+import { normalizeUnifiedDevices } from '@/utils/unifiedDeviceGraph.mjs'
 import { sampleBindings } from '@/generated-page/host.mjs'
 import topologySample from '@/generated-page/samples/topology.html?raw'
 import bimSample from '@/generated-page/samples/bim.html?raw'
 import VideoSquareTopology from './VideoSquareTopology.vue'
 import VideoSquareBim from './VideoSquareBim.vue'
 import VideoSquareScenePage from './VideoSquareScenePage.vue'
+import IotDeviceControlDrawer from '@/components/IotDeviceControlDrawer.vue'
 
 const VideoSquareGeneratedPage = defineAsyncComponent(() => import('./VideoSquareGeneratedPage.vue'))
 
@@ -210,7 +227,15 @@ const builtin = computed(() => ({ format: 'web-page-v1', builtin: true, title: s
     cameras: sampleBindings(props.devices) }))
 const shown = computed(() => saved.value || builtin.value)
 const isPage = computed(() => shown.value?.format === 'web-page-v1')
-const usePage = computed(() => isPage.value || !!draft.value)
+const hasSavedAiPage = computed(() => Boolean(saved.value && saved.value.format === 'web-page-v1'))
+const hasSavedLegacyScene = computed(() => Boolean(saved.value && saved.value.format !== 'web-page-v1' && (saved.value.nodes?.length || saved.value.buildings?.length)))
+const preferAiPage = ref(false)
+const showGeneratedPage = computed(() => phase.value === 'generating' || !!draft.value || (hasSavedAiPage.value && preferAiPage.value))
+const showLegacyScene = computed(() => !showGeneratedPage.value && hasSavedLegacyScene.value && preferAiPage.value)
+const iotGraphRaw = shallowRef(null)
+const iotGraphLoading = ref(false)
+const iotDrawer = reactive({ visible: false, deviceId: '' })
+const unifiedGraph = computed(() => normalizeUnifiedDevices({ videoDevices: props.devices, iotGraph: iotGraphRaw.value }))
 const pageScene = computed(() => isPage.value ? shown.value : { html: '', cameras: {} })
 const undoCount = computed(() => saved.value?.undoCount || 0)
 const busy = computed(() => phase.value === 'generating' || phase.value === 'loading')
@@ -248,10 +273,32 @@ function notify(text) {
     toastTimer = setTimeout(() => { toast.value = '' }, 2600)
 }
 function openPreview(selection) {
-    const device = deviceMap.value.get(selection?.deviceId)
+    const device = selection?.videoDevice || deviceMap.value.get(selection?.deviceId)
     if (!props.active || !device) return
     point.value = selection
     emit('play', device)
+}
+function openIotDrawer(node) {
+    const deviceId = node?.deviceId || node?.id
+    if (!props.active || !deviceId) return
+    point.value = { key: deviceId, deviceId }
+    iotDrawer.deviceId = deviceId
+    iotDrawer.visible = true
+}
+async function loadIotGraph() {
+    const snap = authManager.getIdentitySnapshot()
+    iotGraphLoading.value = true
+    try {
+        const res = await getIotDeviceGraph()
+        if (!authManager.isIdentityCurrent(snap)) return
+        iotGraphRaw.value = res?.data && typeof res.data === 'object' ? res.data : { nodes: [], edges: [] }
+    } catch {
+        if (authManager.isIdentityCurrent(snap) && !iotGraphRaw.value) {
+            iotGraphRaw.value = { nodes: [], edges: [] }
+        }
+    } finally {
+        if (authManager.isIdentityCurrent(snap)) iotGraphLoading.value = false
+    }
 }
 function onDenied() { notify('该点位为示意点位，未绑定已授权摄像头') }
 function onRuntimeError(errors) {
@@ -416,6 +463,7 @@ async function submit(text) {
         })
         if (!current(options)) return
         apply(result)
+        preferAiPage.value = true
         Object.assign(reply, { state: 'saved', text: '已生成并保存视图。', title: result.scene.title, meta: {
             edit: result.scene.edit, edits: result.scene.edits, model: result.scene.generatedWith,
             seconds: Math.round((Date.now() - reply.progress.started) / 1000) } })
@@ -452,6 +500,7 @@ async function restoreDefault() {
         if (!Number.isInteger(response.data?.revision) || response.data.scene != null) throw new Error('恢复默认布局失败')
         apply(response.data)
         point.value = draft.value = null
+        preferAiPage.value = false
         messages.value = []
         fresh.value = false
         phase.value = 'ready'
@@ -494,6 +543,8 @@ function checkIdentity() {
     selectedCandidateIds.value = null
     messages.value = []
     runtimeErrors.value = []
+    iotGraphRaw.value = null
+    preferAiPage.value = false
     followLatest = true
     needsReload.value = false
     revision.value = 0
@@ -519,6 +570,7 @@ function insertCamera(event) {
 watch(() => props.active, active => {
     if (!active) { point.value = null; return }
     if (checkIdentity() || !needsReload.value) load()
+    loadIotGraph()
     scrollToLatest()
 }, { immediate: true })
 watch(selectedDevice, device => { if (!device) point.value = null })
@@ -567,7 +619,7 @@ onBeforeUnmount(() => {
     --sw-ok: #2dd4a7; --sw-warn: #f5b041; --sw-danger: #ff7a66; --sw-shadow: 0 12px 40px rgba(0, 0, 0, .45);
     --sw-code: #070e1c; --sw-code-text: #8fb6ff;
 }
-.scene-workspace { position: absolute; inset: 0; }
+.scene-workspace { position: absolute; inset: 0; z-index: 1; }
 .scene-overlay { position: absolute; inset: 0; z-index: 65; pointer-events: none; background: transparent; }
 .scene-studio {
     position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden;
@@ -619,6 +671,12 @@ button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2p
 @keyframes sw-spin { to { --sw-angle: 360deg; } }
 @keyframes sw-pulse { 50% { opacity: .35; transform: scale(.8); } }
 .legacy-page { flex: 1; min-height: 0; overflow: auto; padding: 16px; background: var(--sw-stage); color: var(--sw-text); }
+.unified-stage { flex: 1; display: flex; min-width: 0; min-height: 0; box-sizing: border-box; background: var(--sw-stage); }
+.stage-mode-pill { position: absolute; right: 16px; bottom: 16px; z-index: 4; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
+    border: 1px solid var(--sw-border); border-radius: 999px; background: var(--sw-surface); color: var(--sw-text); font-size: 12px; font-weight: 600;
+    box-shadow: var(--sw-shadow); backdrop-filter: blur(12px); transition: border-color .2s, color .2s, transform .2s; }
+.stage-mode-pill svg { width: 14px; height: 14px; color: var(--sw-accent); }
+.stage-mode-pill:hover { border-color: var(--sw-accent); color: var(--sw-accent); transform: translateY(-1px); }
 .stage-toast { position: absolute; left: 50%; bottom: 20px; z-index: 5; transform: translateX(-50%); padding: 8px 16px; border-radius: 999px; font-size: 12.5px;
     background: var(--sw-surface); border: 1px solid var(--sw-border); box-shadow: var(--sw-shadow); backdrop-filter: blur(12px); white-space: nowrap; }
 .toast-enter-active, .toast-leave-active { transition: opacity .25s, transform .25s; }
