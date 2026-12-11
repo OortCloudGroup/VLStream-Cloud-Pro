@@ -144,6 +144,9 @@ export default defineConfig(async ({ mode }) => {
       strictPort: true,
       host: '0.0.0.0',
       allowedHosts: true,
+      watch: {
+        ignored: ['**/codex/**', '**/Antigravity/**']
+      },
       proxy: {
         '/wvp-api': {
           target: wvpTarget,
