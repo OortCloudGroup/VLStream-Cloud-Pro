@@ -280,7 +280,7 @@ onMounted(() => { loadCatalog(); poll = setInterval(refresh, 10000) })
 onBeforeUnmount(() => { disposed = true; catalogGeneration++; clearInterval(poll); closePlayer() })
 </script>
 <style scoped>
-.playback-workspace { display:grid; grid-template-columns:260px minmax(0,1fr); height:calc(100vh - 96px); min-height:640px; background:#fff; border-radius:16px; overflow:hidden; color:#202b40; }
+.playback-workspace { display:grid; grid-template-columns:260px minmax(0,1fr); height:100%; min-height:0; background:#fff; border-radius:16px; overflow:hidden; color:#202b40; }
 .directory { padding:24px 16px 16px; border-inline-end:1px solid #edf0f5; display:flex; flex-direction:column; gap:20px; overflow:auto; }
 h2 { margin:0; font-size:18px; font-weight:600; }
 .directory :deep(.square-classification) { padding-inline:0; }

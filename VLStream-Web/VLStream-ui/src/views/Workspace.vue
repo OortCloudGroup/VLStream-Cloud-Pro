@@ -519,7 +519,7 @@ onBeforeUnmount(() => {
 .workspace {
   padding: 20px 24px;
   background-color: #f4f7f9;
-  min-height: calc(100vh - 60px);
+  min-height: 100%;
 }
 
 .main-content {

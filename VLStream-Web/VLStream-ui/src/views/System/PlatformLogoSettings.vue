@@ -308,7 +308,7 @@ onMounted(loadLogos)
 
 <style scoped>
 .platform-logo-page { min-height: 100%; padding: 24px; background: #f5f7fa; }
-.settings-panel { min-height: calc(100vh - 108px); padding: 24px; border-radius: 8px; background: #fff; }
+.settings-panel { min-height: 100%; padding: 24px; border-radius: 8px; background: #fff; }
 .section-heading { margin-bottom: 22px; padding-left: 12px; border-left: 4px solid var(--el-color-primary); }
 .section-heading h1 { margin: 0; color: #303133; font-size: 20px; font-weight: 600; }
 .section-heading p { margin: 8px 0 0; color: #909399; font-size: 14px; }

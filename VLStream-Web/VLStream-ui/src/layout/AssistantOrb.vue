@@ -281,7 +281,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .assistant-capsule {
     position: fixed;
-    z-index: 2099;
+    z-index: 1990;
     box-sizing: border-box;
     display: flex;
     align-items: center;

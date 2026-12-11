@@ -2616,7 +2616,7 @@ body::-webkit-scrollbar {
 
 /* main */
 .video-square {
-  height: 100vh;
+  height: 100%;
   display: flex;
   flex-direction: column;
   background: #f5f7fa;

@@ -189,12 +189,14 @@ html.dark .vls-pearl-sheen {
 
 #app {
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background-color: var(--vls-page-bg, #f5f7fa);
 }
 
 .layout-container {
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   background-color: var(--vls-page-bg, #f5f7fa);
@@ -234,17 +236,17 @@ html.dark .vls-pearl-sheen {
 .layout-content {
   flex: 1;
   padding: 20px 0 0;
-  overflow-y: auto;
+  overflow: auto;
+  overscroll-behavior: contain;
   background: var(--vls-page-bg, #f5f7fa);
   box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
+  display: block;
+  min-width: 0;
 }
 
 .layout-content > * {
-  flex: 1;
-  min-height: 0;
   width: 100%;
+  min-width: 0;
 }
 
 .page-header {

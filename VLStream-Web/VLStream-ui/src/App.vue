@@ -28,5 +28,6 @@ useLowPerformanceMode()
 <style scoped>
 .application-view {
   height: 100vh;
+  height: 100dvh;
 }
 </style>

@@ -135,7 +135,7 @@
     >
       <el-form label-width="96px">
         <el-form-item :label="$tp('选择设备')">
-          <el-select v-model="bindDrawer.selectedDeviceIds" multiple filterable style="width: 100%" :placeholder="$tp('选择需要启用的摄像机')">
+          <el-select v-model="bindDrawer.selectedDeviceIds" multiple filterable clearable style="width: 100%" :placeholder="$tp('选择需要启用的摄像机')">
             <el-option v-for="d in deviceOptions" :key="d.deviceId" :label="`${d.deviceName} (${d.deviceId})`" :value="d.deviceId" />
           </el-select>
         </el-form-item>

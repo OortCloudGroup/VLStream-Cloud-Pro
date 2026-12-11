@@ -355,6 +355,14 @@ onMounted(async () => {
 .classification-layout {
   height: 100%;
   background: #f0f2f5;
+
+  > .tenant_content {
+    height: 100%;
+  }
+
+  .tableTenBox {
+    height: 100%;
+  }
 }
 
 .police_aside_use {

@@ -88,25 +88,50 @@ body,
   background: rgba(26, 83, 255, 0.16);
 }
 
-/* Thin, quiet scrollbars for inner scroll areas (page scrollbars stay hidden). */
+/* Thin, visible scrollbars for inner scroll areas (page scrollbars stay hidden). */
 *::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 *::-webkit-scrollbar-thumb {
-  background: rgba(122, 131, 153, 0.28);
+  background: rgba(122, 131, 153, 0.36);
   border: 2px solid transparent;
   border-radius: 8px;
   background-clip: padding-box;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(122, 131, 153, 0.48);
+  background-color: rgba(122, 131, 153, 0.58);
 }
 
 *::-webkit-scrollbar-track {
   background: transparent;
+}
+
+.layout-content {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.48) rgba(241, 245, 249, 0.78);
+}
+
+.layout-content::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.layout-content::-webkit-scrollbar-track {
+  background: rgba(241, 245, 249, 0.78);
+}
+
+.layout-content::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.44);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+.layout-content::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(71, 85, 105, 0.68);
 }
 
 :focus-visible {
@@ -210,6 +235,43 @@ body,
 .el-form-item__label {
   color: var(--el-text-color-regular);
   font-weight: 500;
+}
+
+/* Multi-select tags must expand the select box naturally instead of overflowing a fixed height. */
+.el-select {
+  height: auto;
+}
+
+.el-select__wrapper {
+  height: auto;
+  min-height: 32px;
+}
+
+.el-select__selection {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.el-select__selected-item {
+  max-width: 100%;
+}
+
+.el-select__selection .el-tag {
+  max-width: 100%;
+}
+
+.el-select__selection .el-tag .el-tag__content {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.el-select__wrapper:has(.el-select__selection.is-near) {
+  align-items: flex-start;
+  max-height: 180px;
+  overflow-y: auto;
+  padding-top: 6px;
+  padding-bottom: 6px;
 }
 
 /* ---------- Tables ---------- */
@@ -625,5 +687,145 @@ html.vls-low-performance .el-icon.is-loading {
   html:not(.vls-low-performance) .rtsp-player-container .loading-spinner {
     animation-duration: 1s !important;
     animation-iteration-count: infinite !important;
+  }
+}
+
+/* ---------- Viewport safety for dialogs, drawers & short/old laptops ---------- */
+.el-overlay-dialog {
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.el-dialog:not(.is-fullscreen) {
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+}
+
+.el-dialog:not(.is-fullscreen):not(.is-align-center) {
+  margin-top: clamp(16px, 6vh, 72px) !important;
+  margin-bottom: 16px !important;
+}
+
+.el-dialog:not(.is-fullscreen) > .el-dialog__header,
+.el-dialog:not(.is-fullscreen) > .el-dialog__footer {
+  flex-shrink: 0;
+}
+
+.el-dialog:not(.is-fullscreen) > .el-dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.el-drawer__body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 32px;
+}
+
+.device-sub-page > .page-body,
+.subpage-body,
+.detail-content {
+  padding-bottom: 32px;
+}
+
+@media (max-width: 1366px) {
+  .depNameBox_out,
+  .searchHeight_out {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}
+
+@media (max-height: 760px) {
+  .el-dialog:not(.is-fullscreen):not(.is-align-center) {
+    margin-top: 16px !important;
+  }
+
+  .layout-content > .tenant_Page:not(.live-page),
+  .layout-content > .classification-layout,
+  .layout-content > .user-management,
+  .layout-content > .role-management,
+  .layout-content > .menu-management,
+  .layout-content > .dept-management,
+  .layout-content > .post-management,
+  .layout-content > .data-scope-management,
+  .layout-content > .api-scope-management,
+  .layout-content > .device-management,
+  .layout-content > .monitoring-alarms,
+  .layout-content > .event-management,
+  .layout-content > .algorithm-management,
+  .layout-content > .algorithm-model,
+  .layout-content > .algorithm-training-platform,
+  .layout-content > .page-container,
+  .layout-content > .device-sub-page,
+  .layout-content > .camera-settings,
+  .layout-content > .cloud-ai-page,
+  .layout-content > .compute-market,
+  .layout-content > .protocol-page,
+  .layout-content > .group-management,
+  .layout-content > .thoroughfare-page,
+  .layout-content > .playback-workspace,
+  .layout-content > .detailsStep,
+  .layout-content > .event-management-page,
+  .layout-content > .home {
+    height: auto !important;
+    min-height: 100%;
+    overflow: visible !important;
+  }
+
+  .layout-content > :not(.video-square):not(.live-page):not(.event-detail):not(.scene-edit) .tenant_content,
+  .layout-content > :not(.video-square):not(.live-page):not(.event-detail):not(.scene-edit) .tableTenBox,
+  .layout-content > :not(.video-square):not(.live-page):not(.event-detail):not(.scene-edit) .tableTenIt,
+  .layout-content > :not(.video-square):not(.live-page):not(.event-detail):not(.scene-edit) .tableTenItU,
+  .layout-content > :not(.video-square):not(.live-page):not(.event-detail):not(.scene-edit) .device-table-panel,
+  .layout-content > :not(.video-square):not(.live-page):not(.event-detail):not(.scene-edit) .page-body,
+  .layout-content > :not(.video-square):not(.live-page):not(.event-detail):not(.scene-edit) .subpage-body,
+  .layout-content > :not(.video-square):not(.live-page):not(.event-detail):not(.scene-edit) .detail-content,
+  .layout-content > :not(.video-square):not(.live-page):not(.event-detail):not(.scene-edit) .table-content {
+    height: auto !important;
+    min-height: 0;
+    overflow: visible !important;
+  }
+
+  .layout-content > .tenant_Page:not(.live-page) {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .layout-content > :not(.video-square):not(.live-page):not(.event-detail):not(.scene-edit) > .tenant_content {
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .layout-content > :not(.video-square):not(.live-page):not(.event-detail):not(.scene-edit) > .tenant_content > .tableTenBox {
+    flex: 1 0 auto;
+  }
+
+  .layout-content > :not(.video-square):not(.live-page):not(.event-detail):not(.scene-edit) .paginationBox {
+    height: auto !important;
+    min-height: 52px;
+    padding: 14px 0 8px;
+  }
+
+  .layout-content > :not(.video-square):not(.live-page):not(.event-detail):not(.scene-edit) .police_aside_use {
+    height: auto !important;
+    max-height: 480px;
+  }
+
+  .layout-content > :not(.video-square):not(.live-page):not(.event-detail):not(.scene-edit) .left_menu_panel {
+    height: auto !important;
+    max-height: none !important;
+  }
+
+  .layout-content > :not(.video-square):not(.live-page):not(.event-detail):not(.scene-edit) .protocol-page .device-table {
+    height: auto !important;
+    min-height: 280px;
   }
 }

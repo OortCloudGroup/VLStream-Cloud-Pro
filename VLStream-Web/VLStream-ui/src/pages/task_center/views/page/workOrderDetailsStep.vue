@@ -157,7 +157,7 @@ onMounted(() => {
 </script>
 <style lang="scss" scoped>
 .detailsStep {
-  height: calc(100vh - 60px);
+  height: 100%;
   background-color: var(--common-bg-color);
 
   .headerStep {

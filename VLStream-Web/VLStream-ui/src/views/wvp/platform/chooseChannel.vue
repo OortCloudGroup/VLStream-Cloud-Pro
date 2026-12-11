@@ -423,5 +423,6 @@ onMounted(() => {
   flex: 1;
   background: #fff;
   min-height: 0;
+  overflow: auto;
 }
 </style>
