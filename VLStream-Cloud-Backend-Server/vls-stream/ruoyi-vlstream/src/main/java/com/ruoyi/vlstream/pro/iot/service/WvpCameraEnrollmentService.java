@@ -53,6 +53,102 @@ public class WvpCameraEnrollmentService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> sync(String requestedProtocol, String targetProductId, Map<String, String> forwardHeaders) {
+        return sync(requestedProtocol, targetProductId, null, false, forwardHeaders);
+    }
+
+    public Map<String, Object> discoverCandidates(String requestedProtocol, String targetProductId, Map<String, String> forwardHeaders) {
+        String tenant = ProAuthContext.requireTenantId();
+        String protocol = StringUtils.defaultIfBlank(requestedProtocol, "ALL").trim().toUpperCase(Locale.ROOT);
+        if (!protocol.matches("[A-Z0-9_]{1,20}")) throw new ServiceException("无效的摄像机协议", 400);
+        String cleanTargetProductId = StringUtils.trimToNull(targetProductId);
+        if (cleanTargetProductId != null) {
+            IotProduct targetProduct = products.selectById(cleanTargetProductId);
+            if (targetProduct == null) throw new ServiceException("目标产品不存在", 404);
+            if (!tenant.equals(targetProduct.getTenantId())) throw new ServiceException("无权访问其他租户的产品", 403);
+        }
+        Catalog catalog = new Catalog(tenant, protocol);
+        List<String> upstreamErrors = new ArrayList<>();
+        discoverRemote(catalog, wvpHeaders(tenant, forwardHeaders), upstreamErrors);
+        enrichLocal(catalog);
+        if (catalog.found.isEmpty() && !upstreamErrors.isEmpty()) {
+            throw new ServiceException("无法从设备管理(WVP)拉取摄像机列表: " + String.join("; ", upstreamErrors), 502);
+        }
+
+        Map<String, IotProduct> tenantProducts = new HashMap<>();
+        List<IotProduct> prodRows = products.selectList(new QueryWrapper<IotProduct>()
+                .eq("tenant_id", tenant).eq("del_flag", "0"));
+        if (prodRows != null) {
+            for (IotProduct p : prodRows) {
+                if (p != null && p.getId() != null) tenantProducts.put(p.getId(), p);
+            }
+        }
+        Map<String, IotDevice> tenantDevices = new HashMap<>();
+        List<IotDevice> devRows = devices.selectList(new QueryWrapper<IotDevice>()
+                .eq("tenant_id", tenant).eq("del_flag", "0"));
+        if (devRows != null) {
+            for (IotDevice d : devRows) {
+                if (d != null && d.getDeviceId() != null) tenantDevices.put(d.getDeviceId(), d);
+            }
+        }
+
+        Map<String, Integer> byProtocol = new LinkedHashMap<>();
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Map.Entry<String, ObjectNode> entry : catalog.found.entrySet()) {
+            String id = entry.getKey();
+            ObjectNode row = entry.getValue();
+            IotDevice existing = tenantDevices.get(id);
+            if (existing == null) existing = devices.selectByDeviceIdUnscoped(id);
+            if (existing != null && !tenant.equals(existing.getTenantId())) continue;
+
+            String effectiveProtocol = text(row, "protocol");
+            String currentProductId = existing == null ? null : StringUtils.trimToNull(existing.getProductId());
+            IotProduct boundProd = currentProductId == null ? null : tenantProducts.get(currentProductId);
+            if (boundProd == null && currentProductId != null) {
+                boundProd = products.selectById(currentProductId);
+            }
+            String currentProductName = boundProd != null
+                    ? boundProd.getName()
+                    : (existing != null ? existing.getProductKey() : null);
+            String currentProductKey = existing != null
+                    ? existing.getProductKey()
+                    : (boundProd != null ? boundProd.getProductKey() : null);
+            boolean enrolled = existing != null;
+            boolean alreadyInTarget = enrolled && cleanTargetProductId != null && cleanTargetProductId.equals(currentProductId);
+            String onlineStatus = normalizeOnlineStatus(
+                    text(row, "state"),
+                    existing != null ? StringUtils.defaultIfBlank(existing.getOnlineStatus(), "UNKNOWN") : "UNKNOWN");
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("deviceId", id);
+            item.put("deviceName", StringUtils.left(StringUtils.defaultIfBlank(text(row, "deviceName"), id), 128));
+            item.put("protocol", effectiveProtocol);
+            item.put("rowId", text(row, "id"));
+            item.put("streamUrl", text(row, "streamUrl"));
+            item.put("onlineStatus", onlineStatus);
+            item.put("enrolled", enrolled);
+            item.put("alreadyInTarget", alreadyInTarget);
+            item.put("currentProductId", currentProductId);
+            item.put("currentProductName", currentProductName);
+            item.put("currentProductKey", currentProductKey);
+            items.add(item);
+            byProtocol.merge(effectiveProtocol, 1, Integer::sum);
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("items", items);
+        result.put("total", items.size());
+        result.put("byProtocol", byProtocol);
+        result.put("productId", cleanTargetProductId);
+        if (!upstreamErrors.isEmpty()) result.put("warnings", upstreamErrors);
+        return result;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> sync(String requestedProtocol,
+                                    String targetProductId,
+                                    Collection<String> selectedDeviceIds,
+                                    boolean reassignExisting,
+                                    Map<String, String> forwardHeaders) {
         String tenant = ProAuthContext.requireTenantId();
         String protocol = StringUtils.defaultIfBlank(requestedProtocol, "ALL").trim().toUpperCase(Locale.ROOT);
         if (!protocol.matches("[A-Z0-9_]{1,20}")) throw new ServiceException("无效的摄像机协议", 400);
@@ -64,6 +160,17 @@ public class WvpCameraEnrollmentService {
         } else {
             product = cameraProduct(tenant);
         }
+        Set<String> allowedIds = null;
+        if (selectedDeviceIds != null) {
+            allowedIds = new LinkedHashSet<>();
+            for (String candidateId : selectedDeviceIds) {
+                String trimmed = StringUtils.trimToNull(candidateId);
+                if (trimmed != null) allowedIds.add(trimmed);
+            }
+            if (allowedIds.isEmpty()) {
+                throw new ServiceException("请至少选择一台要导入的摄像机", 400);
+            }
+        }
         Catalog catalog = new Catalog(tenant, protocol);
         List<String> upstreamErrors = new ArrayList<>();
         discoverRemote(catalog, wvpHeaders(tenant, forwardHeaders), upstreamErrors);
@@ -73,9 +180,11 @@ public class WvpCameraEnrollmentService {
         }
         Map<String, Integer> byProtocol = new LinkedHashMap<>();
         int created = 0;
+        int reassigned = 0;
         List<Map<String,Object>> receipts = new ArrayList<>();
         for (Map.Entry<String,ObjectNode> item : catalog.found.entrySet()) {
             String id = item.getKey();
+            if (allowedIds != null && !allowedIds.contains(id)) continue;
             ObjectNode row = item.getValue();
             IotDevice device = devices.selectByDeviceIdUnscoped(id);
             if (device != null && !tenant.equals(device.getTenantId())) continue;
@@ -93,12 +202,15 @@ public class WvpCameraEnrollmentService {
                 device.setRevision(1);
                 device.setCreateTime(new Date());
                 device.setDeviceName(StringUtils.left(StringUtils.defaultIfBlank(text(row,"deviceName"), id),128));
+            } else if (reassignExisting && StringUtils.isNotBlank(targetProductId)
+                    && !product.getId().equals(device.getProductId())) {
+                device.setProductId(product.getId());
+                device.setProductKey(product.getProductKey());
+                device.setModelVersion(Math.max(1, Optional.ofNullable(product.getPublishedVersion()).orElse(1)));
+                reassigned++;
             }
-            String state = text(row, "state").toUpperCase(Locale.ROOT);
-            if (Arrays.asList("TRUE", "1", "ONLINE", "ON").contains(state)) device.setOnlineStatus("ONLINE");
-            else if (Arrays.asList("FALSE", "0", "OFFLINE", "OFF").contains(state)) device.setOnlineStatus("OFFLINE");
-            else if ("UNKNOWN".equals(state)) device.setOnlineStatus("UNKNOWN");
-            else if (fresh) device.setOnlineStatus("UNKNOWN");
+            String nextStatus = normalizeOnlineStatus(text(row, "state"), fresh ? "UNKNOWN" : null);
+            if (nextStatus != null) device.setOnlineStatus(nextStatus);
             String effectiveProtocol = text(row, "protocol");
             ObjectNode ref = parseRefObject(device.getExternalAdapterRefJson());
             boolean sameSource = effectiveProtocol.equals(text(ref, "wvpProtocol"))
@@ -135,11 +247,20 @@ public class WvpCameraEnrollmentService {
         result.put("syncedCount", receipts.size());
         result.put("createdCount", created);
         result.put("updatedCount", receipts.size()-created);
+        result.put("reassignedCount", reassigned);
         result.put("devices",receipts);
         result.put("byProtocol", byProtocol);
         result.put("productId", product.getId());
         if (!upstreamErrors.isEmpty()) result.put("warnings", upstreamErrors);
         return result;
+    }
+
+    private static String normalizeOnlineStatus(String rawState, String fallback) {
+        String state = StringUtils.trimToEmpty(rawState).toUpperCase(Locale.ROOT);
+        if (Arrays.asList("TRUE", "1", "ONLINE", "ON").contains(state)) return "ONLINE";
+        if (Arrays.asList("FALSE", "0", "OFFLINE", "OFF").contains(state)) return "OFFLINE";
+        if ("UNKNOWN".equals(state)) return "UNKNOWN";
+        return fallback;
     }
 
     private IotProduct cameraProduct(String tenant) {

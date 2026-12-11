@@ -166,8 +166,8 @@ public class VlsMqttV3Dispatcher {
         }
 
         if (VlsMqttV3Protocol.ACTION_GATEWAY_SUBDEV_STATUS.equals(action)) {
-            if (!"GATEWAY".equalsIgnoreCase(device.getNodeType())) {
-                return errorReply(envelope, deviceId, 403, "仅网关类型设备允许上报子设备状态");
+            if ("SUB_DEVICE".equalsIgnoreCase(device.getNodeType())) {
+                return errorReply(envelope, deviceId, 403, "子设备不能代理上报下级子设备状态");
             }
             if (data == null) {
                 return errorReply(envelope, deviceId, 400, "缺少子设备状态列表");
@@ -196,8 +196,8 @@ public class VlsMqttV3Dispatcher {
         }
 
         if (VlsMqttV3Protocol.ACTION_GATEWAY_SUBDEV_PROXY.equals(action)) {
-            if (!"GATEWAY".equalsIgnoreCase(device.getNodeType())) {
-                return errorReply(envelope, deviceId, 403, "仅网关类型设备允许代理子设备消息");
+            if ("SUB_DEVICE".equalsIgnoreCase(device.getNodeType())) {
+                return errorReply(envelope, deviceId, 403, "子设备不能代理其他子设备消息");
             }
             if (data == null || StringUtils.isBlank(data.getStr("subDeviceId")) || StringUtils.isBlank(data.getStr("action"))) {
                 return errorReply(envelope, deviceId, 400, "网关代理消息缺少 subDeviceId 或 action");
@@ -228,7 +228,7 @@ public class VlsMqttV3Dispatcher {
         if (sub == null
                 || !StringUtils.equals(gateway.getTenantId(), sub.getTenantId())
                 || !StringUtils.equals(gateway.getDeviceId(), sub.getParentGatewayDeviceId())) {
-            throw new IllegalArgumentException("子设备不属于当前网关或跨租户越权: " + subDeviceId);
+            throw new IllegalArgumentException("子设备不属于当前主设备或跨租户越权: " + subDeviceId);
         }
         return sub;
     }

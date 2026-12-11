@@ -20,8 +20,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -171,9 +173,8 @@ public class IotCommandService {
             String targetDeviceId = device.getDeviceId();
             String outboundAction = action;
             JSONObject outboundData = data;
-            if ("SUB_DEVICE".equalsIgnoreCase(device.getNodeType())
-                    && StringUtils.isNotBlank(device.getParentGatewayDeviceId())) {
-                targetDeviceId = device.getParentGatewayDeviceId();
+            if (StringUtils.isNotBlank(device.getParentGatewayDeviceId())) {
+                targetDeviceId = resolveRootParentDeviceId(device);
                 outboundAction = "gateway.subdev.proxy";
                 JSONObject proxy = new JSONObject();
                 proxy.set("subDeviceId", device.getDeviceId());
@@ -196,5 +197,22 @@ public class IotCommandService {
                     device.getDeviceId(), action, ex.getMessage());
             return false;
         }
+    }
+
+    private String resolveRootParentDeviceId(IotDevice child) {
+        String currentParentId = StringUtils.trimToEmpty(child.getParentGatewayDeviceId());
+        Set<String> visited = new HashSet<String>();
+        visited.add(child.getDeviceId());
+        String rootId = currentParentId;
+        while (StringUtils.isNotBlank(currentParentId) && visited.add(currentParentId)) {
+            rootId = currentParentId;
+            try {
+                IotDevice parent = deviceService.requireOwnedDevice(currentParentId, child.getTenantId());
+                currentParentId = StringUtils.trimToEmpty(parent.getParentGatewayDeviceId());
+            } catch (Exception ignored) {
+                break;
+            }
+        }
+        return rootId;
     }
 }

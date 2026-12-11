@@ -28,6 +28,12 @@ public class IotRuleController {
         return R.data(ruleEngineService.listTriggers(productId));
     }
 
+    @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)
+    @GetMapping("/referenced-triggers")
+    public R<?> listReferencedTriggers(@PathVariable String productId) {
+        return R.data(ruleEngineService.listReferencedTriggers(productId));
+    }
+
     @SaCheckPermission("vls:iot:product:edit")
     @PostMapping("/triggers")
     public R<?> saveTrigger(@PathVariable String productId, @RequestBody IotRuleTrigger body) {

@@ -216,4 +216,100 @@ class ProWvpCameraEnrollmentTest {
                     && device.getExternalAdapterRefJson().contains("rtsp://cam/second")));
         }
     }
+
+    @Test void discoversCandidatesWithBindingStatusAndSkipsForeignTenant() throws Exception {
+        server.createContext(PRIMARY, exchange -> reply(exchange, 200, "{\"data\":{\"total\":4,\"rows\":["
+                + "{\"deviceId\":\"cam-free\",\"deviceName\":\"Unbound Cam\",\"online\":true,\"protocols\":[\"VLSTREAM\"]},"
+                + "{\"deviceId\":\"cam-same\",\"deviceName\":\"Target Cam\",\"online\":false,\"protocols\":[\"RTSP\"]},"
+                + "{\"deviceId\":\"cam-other\",\"deviceName\":\"Other Model Cam\",\"online\":true,\"protocols\":[\"ONVIF\"]},"
+                + "{\"deviceId\":\"cam-foreign\",\"deviceName\":\"Foreign Cam\",\"online\":true,\"protocols\":[\"VLSTREAM\"]}]}}"));
+        server.createContext("/", exchange -> reply(exchange, 200, "{\"rows\":[],\"total\":0}"));
+
+        IotProduct target = new IotProduct();
+        target.setId("active");
+        target.setProductKey("key");
+        target.setName("Active Model");
+        target.setTenantId("tenant-a");
+
+        IotProduct otherProd = new IotProduct();
+        otherProd.setId("other-model");
+        otherProd.setProductKey("OTHER-KEY");
+        otherProd.setName("Previous Camera Model");
+        otherProd.setTenantId("tenant-a");
+        when(products.selectList(any())).thenReturn(Arrays.asList(target, otherProd));
+
+        IotDevice inTarget = new IotDevice();
+        inTarget.setDeviceId("cam-same");
+        inTarget.setTenantId("tenant-a");
+        inTarget.setProductId("active");
+        inTarget.setProductKey("key");
+
+        IotDevice inOther = new IotDevice();
+        inOther.setDeviceId("cam-other");
+        inOther.setTenantId("tenant-a");
+        inOther.setProductId("other-model");
+        inOther.setProductKey("OTHER-KEY");
+
+        IotDevice foreign = new IotDevice();
+        foreign.setDeviceId("cam-foreign");
+        foreign.setTenantId("tenant-b");
+
+        when(devices.selectList(any())).thenReturn(Arrays.asList(inTarget, inOther));
+        when(devices.selectByDeviceIdUnscoped("cam-foreign")).thenReturn(foreign);
+
+        Map<String, Object> result = enrollment.discoverCandidates("ALL", "active", Collections.emptyMap());
+        assertEquals(3, result.get("total"));
+        @SuppressWarnings("unchecked")
+        java.util.List<Map<String, Object>> items = (java.util.List<Map<String, Object>>) result.get("items");
+        Map<String, Map<String, Object>> byId = new HashMap<>();
+        for (Map<String, Object> item : items) byId.put(String.valueOf(item.get("deviceId")), item);
+
+        assertFalse(byId.containsKey("cam-foreign"));
+        assertEquals(Boolean.FALSE, byId.get("cam-free").get("enrolled"));
+        assertEquals(Boolean.FALSE, byId.get("cam-free").get("alreadyInTarget"));
+
+        assertEquals(Boolean.TRUE, byId.get("cam-same").get("enrolled"));
+        assertEquals(Boolean.TRUE, byId.get("cam-same").get("alreadyInTarget"));
+        assertEquals("Active Model", byId.get("cam-same").get("currentProductName"));
+
+        assertEquals(Boolean.TRUE, byId.get("cam-other").get("enrolled"));
+        assertEquals(Boolean.FALSE, byId.get("cam-other").get("alreadyInTarget"));
+        assertEquals("Previous Camera Model", byId.get("cam-other").get("currentProductName"));
+    }
+
+    @Test void importsOnlySelectedDeviceIdsAndSupportsExplicitReassign() {
+        server.createContext(PRIMARY, exchange -> reply(exchange, 200, "{\"data\":{\"total\":3,\"rows\":["
+                + "{\"deviceId\":\"cam-1\",\"deviceName\":\"Cam One\",\"online\":true,\"protocols\":[\"VLSTREAM\"]},"
+                + "{\"deviceId\":\"cam-2\",\"deviceName\":\"Cam Two\",\"online\":true,\"protocols\":[\"VLSTREAM\"]},"
+                + "{\"deviceId\":\"cam-migrate\",\"deviceName\":\"Migrate Cam\",\"online\":true,\"protocols\":[\"RTSP\"]}]}}"));
+        server.createContext("/", exchange -> reply(exchange, 200, "{\"rows\":[],\"total\":0}"));
+
+        IotDevice existingOther = new IotDevice();
+        existingOther.setId("row-migrate");
+        existingOther.setDeviceId("cam-migrate");
+        existingOther.setTenantId("tenant-a");
+        existingOther.setProductId("old-model");
+        existingOther.setProductKey("OLD-KEY");
+        when(devices.selectByDeviceIdUnscoped("cam-migrate")).thenReturn(existingOther);
+
+        assertEquals(Integer.valueOf(400), assertThrows(ServiceException.class,
+                () -> enrollment.sync("ALL", "active", Collections.singletonList("  "), false, Collections.emptyMap())).getCode());
+
+        Map<String, Object> result = enrollment.sync(
+                "ALL",
+                "active",
+                Arrays.asList("cam-1", "cam-migrate"),
+                true,
+                Collections.emptyMap());
+        assertEquals(2, result.get("syncedCount"));
+        assertEquals(1, result.get("createdCount"));
+        assertEquals(1, result.get("reassignedCount"));
+        assertEquals("active", existingOther.getProductId());
+        assertEquals("key", existingOther.getProductKey());
+
+        ArgumentCaptor<IotDevice> inserted = ArgumentCaptor.forClass(IotDevice.class);
+        verify(devices, times(1)).insert(inserted.capture());
+        assertEquals("cam-1", inserted.getValue().getDeviceId());
+        verify(devices, times(1)).updateById(existingOther);
+    }
 }
