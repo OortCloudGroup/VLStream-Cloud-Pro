@@ -40,7 +40,8 @@ public class NewApiBillingClient implements ExternalBillingGateway {
         exactId(body.get("hold_id")); // This boundary never falls back to an available-balance charge.
         exactId(body.get("user_id"));
         ExactQuota.integer(BillingSnapshot.required(body, "charge_quota"), true);
-        if (!"GPU_COMPUTE".equals(text(body, "business_type"))) throw new IllegalArgumentException("Invalid capture business type");
+        String bizType = text(body, "business_type");
+        if (!"GPU_COMPUTE".equals(bizType) && !"VLS_MALL".equals(bizType)) throw new IllegalArgumentException("Invalid capture business type");
         text(body, "merchant_charge_id"); text(body, "usage_session_id"); text(body, "conversion_version");
         return operationReply(post("/api/v1/external-billing/charges", merchantKey(), originalKey, immutableBody), false);
     }

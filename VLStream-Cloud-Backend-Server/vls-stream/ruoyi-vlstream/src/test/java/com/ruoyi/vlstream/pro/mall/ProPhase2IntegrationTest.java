@@ -65,6 +65,43 @@ class ProPhase2IntegrationTest {
         try { exchange.getResponseBody().write(bytes); } finally { exchange.close(); }
     }
 
+    @Test void renewalsAuthorizeChargeAndPersistOnlyOnce() {
+        jdbc.execute("CREATE TABLE renewal(biz varchar primary key,mode varchar,cents bigint,payer varchar,remark varchar)");
+        VlsDeviceEntitlementMapper ents = mock(VlsDeviceEntitlementMapper.class);
+        VlsDeviceEntitlement ent = new VlsDeviceEntitlement();
+        ent.setId("ent-1"); ent.setSkuCode("storage"); ent.setCategory("CLOUD_STORAGE"); ent.setPlanLabel("云存储");
+        Date original = new Date(System.currentTimeMillis() + 1000000L); ent.setExpiresAt(original);
+        when(ents.selectOne(any())).thenReturn(ent);
+        DeviceEntitlementService service = new DeviceEntitlementService(ents, mock(VlsMallPolicyConfigMapper.class), jdbc);
+        VlsServiceCatalogMapper catalog = mock(VlsServiceCatalogMapper.class);
+        VlsSubscriptionOrderMapper orders = mock(VlsSubscriptionOrderMapper.class);
+        MallOortCloudBillingService billing = mock(MallOortCloudBillingService.class);
+        ReflectionTestUtils.setField(service,"catalogMapper",catalog); ReflectionTestUtils.setField(service,"orderMapper",orders);
+        VlsServiceCatalog sku = new VlsServiceCatalog(); sku.setPriceCents(100L); when(catalog.selectOne(any())).thenReturn(sku);
+        AtomicReference<VlsSubscriptionOrder> saved = new AtomicReference<>();
+        when(orders.insert(any())).thenAnswer(invocation -> {
+            VlsSubscriptionOrder row = invocation.getArgument(0); saved.set(row);
+            return jdbc.update("INSERT INTO renewal VALUES(?,?,?,?,?)",row.getBillingBusinessId(),row.getGrantMode(),
+                    row.getAmountCents(),row.getPayerPlatformUserId(),row.getRemark());
+        });
+        assertEquals(400, assertThrows(ServiceException.class, () -> service.renew("ent-1",31,"FREE_TRIAL","bad")).getCode().intValue());
+        assertEquals(403, assertThrows(ServiceException.class, () -> service.renew("ent-1",31,"ADMIN_GRANT","grant")).getCode().intValue());
+        assertEquals(503, assertThrows(ServiceException.class, () -> service.renew("ent-1",31)).getCode().intValue());
+        assertEquals(original, ent.getExpiresAt()); verify(ents,never()).updateById(any());
+        ReflectionTestUtils.setField(service,"mallBillingService",billing);
+        when(billing.charge("paid",200,"VLStream云存储续费:云存储")).thenReturn(new MallOortCloudBillingService.ChargeReceipt("12","11","2","72","v1"));
+        service.renew("ent-1",31,null,"paid");
+        assertEquals("72",jdbc.queryForObject("SELECT payer FROM renewal WHERE biz='paid' AND cents=200",String.class));
+        assertEquals("ACTIVE",ent.getStatus()); assertEquals(original.getTime() + 31 * 86400000L, ent.getExpiresAt().getTime());
+        when(orders.selectOne(any())).thenReturn(saved.get());
+        service.renew("ent-1",31,null,"paid"); verify(ents,times(1)).updateById(any());
+        assertEquals(409,assertThrows(ServiceException.class, () -> service.renew("ent-1",1,null,"paid")).getCode().intValue());
+        when(orders.selectOne(any())).thenReturn(null);
+        ProAuthContext.setTestActor("admin", "admin", true); service.renew("ent-1",30,"ADMIN_GRANT","grant");
+        assertEquals(0L,jdbc.queryForObject("SELECT cents FROM renewal WHERE mode='ADMIN_GRANT'",Long.class).longValue());
+        verify(billing,times(1)).charge(anyString(),anyLong(),anyString());
+    }
+
     @Test void enrollmentMergesTenantSourcesAndRemainsIdempotent() {
         jdbc.execute("CREATE TABLE vls_mqtt_device_stream(id bigint,tenant_id varchar,device_row_id bigint,source_url varchar,is_deleted int,available int,is_default int)");
         jdbc.execute("CREATE TABLE vls_mqtt_device(id bigint,tenant_id varchar,device_id varchar,device_name varchar,online int,is_deleted int)");
@@ -72,9 +109,9 @@ class ProPhase2IntegrationTest {
         jdbc.execute("CREATE TABLE vls_platform_record_source(device_row_id varchar,tenant_id varchar,protocol varchar,stream_id varchar,source_json varchar)");
         jdbc.update("INSERT INTO vls_platform_record_source VALUES('12','tenant-a','VLSTREAM','1',?)", "{\"deviceId\":\"record-only\",\"url\":\"rtsp://camera/test\"}");
         AtomicReference<String> token = new AtomicReference<>();
-        server.createContext("/video/cloud-ai/devices/VLSTREAM", exchange -> {
-            token.set(exchange.getRequestHeaders().getFirst("token"));
-            reply(exchange, "{\"data\":{\"rows\":[{\"deviceId\":\"cam-a\",\"id\":11},{\"deviceId\":\"remote\",\"id\":13},{\"deviceId\":\"wrong\",\"tenantId\":\"tenant-b\"}],\"total\":3}}");
+        server.createContext("/video/device/list", exchange -> {
+            token.set(exchange.getRequestHeaders().getFirst("X-VLStream-Token"));
+            reply(exchange, "{\"data\":{\"rows\":[{\"deviceId\":\"cam-a\",\"id\":11,\"protocol\":\"VLSTREAM\"},{\"deviceId\":\"remote\",\"id\":13,\"protocol\":\"VLSTREAM\"},{\"deviceId\":\"wrong\",\"tenantId\":\"tenant-b\",\"protocol\":\"VLSTREAM\"}],\"total\":3}}");
         });
         IotProductMapper products = mock(IotProductMapper.class);
         IotProduct camera = new IotProduct(); camera.setId("product"); camera.setProductKey("VLS-AI-IPC-A");
@@ -96,8 +133,8 @@ class ProPhase2IntegrationTest {
         assertTrue(saved.get("cam-a").getExternalAdapterRefJson().contains("\"wvpRowId\":\"11\""));
         assertEquals(3, enrollment.sync(null,null,"fixture").get("updatedCount"));
         verify(shadows,times(3)).insert(any());
-        server.removeContext("/video/cloud-ai/devices/VLSTREAM");
-        assertEquals(2, enrollment.sync(null,null,null).get("syncedCount"));
+        server.removeContext("/video/device/list");
+        assertEquals(2, enrollment.sync(null,null,(String) null).get("syncedCount"));
     }
 
     @Test void zlmLifecycleUsesTaskScopedMediaAndPersistsFailures() {

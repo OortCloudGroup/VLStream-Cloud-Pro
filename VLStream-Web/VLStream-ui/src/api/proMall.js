@@ -41,6 +41,11 @@ export const rejectWorkspaceRequest = (id, data = {}) => request({
   data
 })
 
+export const getMallBillingStatus = () => request({
+  url: '/vls/mall/billing/status',
+  method: 'get'
+})
+
 export const getMallCatalog = (category) => request({
   url: '/vls/mall/catalog',
   method: 'get',
@@ -82,11 +87,16 @@ export const updateCloudStorageStatus = (id, status) => request({
   data: { status }
 })
 
-export const renewCloudStorageEntitlement = (id, extraDays = 30) => request({
-  url: `/vls/mall/cloud-storage/entitlements/${encodeURIComponent(id)}/renew`,
-  method: 'post',
-  data: { extraDays }
-})
+export const renewCloudStorageEntitlement = (id, payload = 30) => {
+  const data = typeof payload === 'object' && payload !== null
+    ? payload
+    : { extraDays: payload }
+  return request({
+    url: `/vls/mall/cloud-storage/entitlements/${encodeURIComponent(id)}/renew`,
+    method: 'post',
+    data
+  })
+}
 
 export const getTrafficSummary = () => request({
   url: '/vls/mall/traffic/summary',

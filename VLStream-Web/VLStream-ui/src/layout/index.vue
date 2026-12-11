@@ -648,7 +648,8 @@ const menuRoutesMap = {
             { path: '/gbmanger/wvpLive', meta: { title: '分屏监控', icon: '视频广场' } }
           ]
         },
-        { path: '/custom/device', meta: { title: '自定义', icon: '设备管理' } }
+        { path: '/custom/device', meta: { title: '自定义', icon: '设备管理' } },
+        { path: '/other-devices', meta: { title: '其他设备', icon: '其他设备' } }
       ]
     },
     { path: '/device-models', meta: { title: '设备模型', icon: '设备模型' } },
@@ -1009,6 +1010,7 @@ const getMenuIcon = (iconName) => {
     '云存储': Cloudy,
     '流量套餐': Cpu,
     '智能服务': MagicStick,
+    '其他设备': Cpu,
     '设备模型': Grid,
     '场景联动': Connection,
     '开放平台': Key,

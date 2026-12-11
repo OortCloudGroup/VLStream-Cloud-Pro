@@ -15,6 +15,7 @@ import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -36,6 +37,7 @@ public class SubscriptionOrderService {
     private final VlsServiceCatalogMapper catalogMapper;
     private final VlsSubscriptionOrderMapper orderMapper;
     private final VlsDeviceEntitlementMapper entitlementMapper;
+    @Autowired(required = false) private MallOortCloudBillingService mallBillingService;
 
     public List<VlsServiceCatalog> listCatalog(String category) {
         LambdaQueryWrapper<VlsServiceCatalog> query = new LambdaQueryWrapper<VlsServiceCatalog>();
@@ -81,9 +83,10 @@ public class SubscriptionOrderService {
                 : request.getBillingBusinessId().trim();
 
         VlsSubscriptionOrder existing = orderMapper.selectOne(new LambdaQueryWrapper<VlsSubscriptionOrder>()
-                .eq(VlsSubscriptionOrder::getTenantId, tenantId)
                 .eq(VlsSubscriptionOrder::getBillingBusinessId, billingBizId));
         if (existing != null) {
+            if (!tenantId.equals(existing.getTenantId()) || StringUtils.startsWith(existing.getOrderNo(), "REN-"))
+                throw new ServiceException("计费业务编号已被其他订单使用", 409);
             List<VlsDeviceEntitlement> existingEnts = entitlementMapper.selectList(
                     new LambdaQueryWrapper<VlsDeviceEntitlement>()
                             .eq(VlsDeviceEntitlement::getTenantId, tenantId)
@@ -115,7 +118,12 @@ public class SubscriptionOrderService {
                 : (request.getDurationDays() == null || request.getDurationDays() <= 0 ? 30 : Math.min(request.getDurationDays(), 3650));
 
         long unitPrice = "PAID_OORTCLOUD".equals(grantMode) && sku.getPriceCents() != null ? sku.getPriceCents() : 0L;
-        long totalAmountCents = unitPrice * quantity * Math.max(1, durationDays / 30);
+        long totalAmountCents = Math.multiplyExact(Math.multiplyExact(unitPrice, quantity), Math.max(1, durationDays / 30));
+        MallOortCloudBillingService.ChargeReceipt receipt = null;
+        if ("PAID_OORTCLOUD".equals(grantMode) && totalAmountCents > 0) {
+            if (mallBillingService == null) throw new ServiceException("尚未配置 OortCloud 计费服务，无法执行标准订购扣费", 503);
+            receipt = mallBillingService.charge(billingBizId, totalAmountCents, "VLStream服务商城订购:" + sku.getName());
+        }
 
         Date now = new Date();
         VlsSubscriptionOrder order = new VlsSubscriptionOrder();
@@ -129,9 +137,9 @@ public class SubscriptionOrderService {
         order.setQuantity(quantity);
         order.setDurationDays(durationDays);
         order.setAmountCents(totalAmountCents);
-        order.setPayerPlatformUserId(userId);
+        order.setPayerPlatformUserId(receipt == null ? userId : StringUtils.defaultIfBlank(receipt.getPayerPlatformUserId(), userId));
         order.setStatus("COMPLETED");
-        order.setRemark(request.getRemark());
+        order.setRemark(receipt == null ? request.getRemark() : receipt.remark(request.getRemark()));
         order.setCreateTime(now);
         order.setUpdateTime(now);
         orderMapper.insert(order);
@@ -169,6 +177,10 @@ public class SubscriptionOrderService {
 
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("idempotentReplay", false);
+        if (receipt != null) {
+            result.put("chargeId", receipt.getChargeId());
+            result.put("chargedQuota", receipt.getChargedQuota());
+        }
         result.put("order", order);
         result.put("entitlements", issued);
         return result;

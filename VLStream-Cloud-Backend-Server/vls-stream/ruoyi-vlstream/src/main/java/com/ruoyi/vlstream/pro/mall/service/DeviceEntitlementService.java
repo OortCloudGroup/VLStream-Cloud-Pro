@@ -7,10 +7,15 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.pro.common.ProAuthContext;
 import com.ruoyi.vlstream.pro.mall.entity.VlsDeviceEntitlement;
+import com.ruoyi.vlstream.pro.mall.entity.VlsServiceCatalog;
+import com.ruoyi.vlstream.pro.mall.entity.VlsSubscriptionOrder;
+import com.ruoyi.vlstream.pro.mall.mapper.VlsServiceCatalogMapper;
+import com.ruoyi.vlstream.pro.mall.mapper.VlsSubscriptionOrderMapper;
 import com.ruoyi.vlstream.pro.mall.mapper.VlsDeviceEntitlementMapper;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Manages device cloud-storage entitlements, real storage KPIs, and recording entitlement enforcement.
@@ -38,6 +44,9 @@ public class DeviceEntitlementService {
     );
 
     private final VlsDeviceEntitlementMapper entitlementMapper;
+    @Autowired(required = false) private VlsServiceCatalogMapper catalogMapper;
+    @Autowired(required = false) private VlsSubscriptionOrderMapper orderMapper;
+    @Autowired(required = false) private MallOortCloudBillingService mallBillingService;
     private final VlsMallPolicyConfigMapper policyMapper;
     private final JdbcTemplate jdbcTemplate;
 
@@ -135,10 +144,64 @@ public class DeviceEntitlementService {
 
     @Transactional(rollbackFor = Exception.class)
     public VlsDeviceEntitlement renew(String entitlementId, int extraDays) {
+        return renew(entitlementId, extraDays, "PAID_OORTCLOUD", null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public VlsDeviceEntitlement renew(String entitlementId, int extraDays, String grantMode, String billingBusinessId) {
         String tenantId = ProAuthContext.requireTenantId();
-        VlsDeviceEntitlement ent = requireOwnedEntitlement(entitlementId, tenantId);
+        String userId = ProAuthContext.requireUserId();
+        String mode = StringUtils.upperCase(StringUtils.defaultIfBlank(grantMode, "PAID_OORTCLOUD"));
+        if (!"PAID_OORTCLOUD".equals(mode) && !"ADMIN_GRANT".equals(mode)) throw new ServiceException("不支持的续费模式", 400);
+        if ("ADMIN_GRANT".equals(mode) && !ProAuthContext.isAdmin()) throw new ServiceException("仅租户管理员可执行免费授信续费", 403);
+        VlsDeviceEntitlement ent = requireOwnedEntitlement(entitlementId, tenantId, true);
         int days = Math.max(1, Math.min(extraDays <= 0 ? 30 : extraDays, 3650));
+        String bizId = StringUtils.defaultIfBlank(StringUtils.trim(billingBusinessId), "renew-" + UUID.randomUUID());
+        if (bizId.length() > 128) throw new ServiceException("计费业务编号无效", 400);
+        String target = "entitlement=" + ent.getId();
+        if (orderMapper != null) {
+            VlsSubscriptionOrder existing = orderMapper.selectOne(new LambdaQueryWrapper<VlsSubscriptionOrder>()
+                    .eq(VlsSubscriptionOrder::getBillingBusinessId, bizId));
+            if (existing != null) {
+                if (tenantId.equals(existing.getTenantId()) && mode.equals(existing.getGrantMode())
+                        && Integer.valueOf(days).equals(existing.getDurationDays()) && StringUtils.startsWith(existing.getOrderNo(), "REN-")
+                        && target.equals(StringUtils.substringBefore(existing.getRemark(), ";"))) return ent;
+                throw new ServiceException("计费业务编号已被其他订单使用", 409);
+            }
+        }
+        long amount = 0;
+        MallOortCloudBillingService.ChargeReceipt receipt = null;
+        if ("PAID_OORTCLOUD".equals(mode)) {
+            VlsServiceCatalog sku = catalogMapper == null ? null : catalogMapper.selectOne(new LambdaQueryWrapper<VlsServiceCatalog>()
+                    .eq(VlsServiceCatalog::getSkuCode, ent.getSkuCode()));
+            if (sku == null || sku.getPriceCents() == null || sku.getPriceCents() < 0)
+                throw new ServiceException("无法确认续费套餐价格，续费已中止", 503);
+            amount = Math.multiplyExact(sku.getPriceCents(), (days + 29L) / 30);
+            if (amount > 0) {
+                if (mallBillingService == null) throw new ServiceException("尚未配置 OortCloud 计费服务，无法执行标准订购扣费", 503);
+                receipt = mallBillingService.charge(bizId, amount, "VLStream云存储续费:" + ent.getPlanLabel());
+            }
+        }
         Date now = new Date();
+        if (orderMapper != null) {
+            VlsSubscriptionOrder order = new VlsSubscriptionOrder();
+            order.setId(UUID.randomUUID().toString());
+            order.setOrderNo("REN-" + order.getId());
+            order.setTenantId(tenantId);
+            order.setBillingBusinessId(bizId);
+            order.setSkuCode(ent.getSkuCode());
+            order.setCategory(ent.getCategory());
+            order.setGrantMode(mode);
+            order.setQuantity(1);
+            order.setDurationDays(days);
+            order.setAmountCents(amount);
+            order.setPayerPlatformUserId(receipt == null ? userId : StringUtils.defaultIfBlank(receipt.getPayerPlatformUserId(), userId));
+            order.setRemark(receipt == null ? target : receipt.remark(target));
+            order.setStatus("COMPLETED");
+            order.setCreateTime(now);
+            order.setUpdateTime(now);
+            orderMapper.insert(order);
+        }
         Date base = ent.getExpiresAt() != null && ent.getExpiresAt().after(now) ? ent.getExpiresAt() : now;
         ent.setExpiresAt(Date.from(base.toInstant().plus(days, ChronoUnit.DAYS)));
         ent.setStatus("ACTIVE");
@@ -215,12 +278,18 @@ public class DeviceEntitlementService {
     }
 
     public VlsDeviceEntitlement requireOwnedEntitlement(String entitlementId, String tenantId) {
+        return requireOwnedEntitlement(entitlementId, tenantId, false);
+    }
+
+    private VlsDeviceEntitlement requireOwnedEntitlement(String entitlementId, String tenantId, boolean lock) {
         if (StringUtils.isBlank(entitlementId)) {
             throw new ServiceException("权益 ID 不能为空", 400);
         }
-        VlsDeviceEntitlement ent = entitlementMapper.selectOne(new LambdaQueryWrapper<VlsDeviceEntitlement>()
+        LambdaQueryWrapper<VlsDeviceEntitlement> query = new LambdaQueryWrapper<VlsDeviceEntitlement>()
                 .eq(VlsDeviceEntitlement::getId, entitlementId.trim())
-                .eq(VlsDeviceEntitlement::getTenantId, tenantId));
+                .eq(VlsDeviceEntitlement::getTenantId, tenantId);
+        if (lock) query.last("FOR UPDATE");
+        VlsDeviceEntitlement ent = entitlementMapper.selectOne(query);
         if (ent == null) {
             throw new ServiceException("服务权益不存在或无权操作", 404);
         }

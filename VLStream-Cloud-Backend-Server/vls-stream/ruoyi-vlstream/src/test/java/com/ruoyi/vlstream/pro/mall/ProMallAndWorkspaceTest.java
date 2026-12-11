@@ -1,6 +1,17 @@
 package com.ruoyi.vlstream.pro.mall;
 
 import com.ruoyi.common.exception.ServiceException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.ruoyi.vlstream.pro.mall.service.MallOortCloudBillingService;
+import com.ruoyi.vlstream.test.vlstream.compute.ComputePlatformAuthorization;
+import com.ruoyi.vlstream.test.vlstream.compute.billing.BillingPayer;
+import com.ruoyi.vlstream.test.vlstream.compute.billing.ExternalBillingGateway.Result;
+import com.ruoyi.vlstream.test.vlstream.compute.billing.ExternalBillingGateway.Status;
+import com.ruoyi.vlstream.test.vlstream.compute.billing.ExternalBillingProperties;
+import com.ruoyi.vlstream.test.vlstream.compute.billing.NewApiBillingClient;
+import org.mockito.InOrder;
+import org.springframework.test.util.ReflectionTestUtils;
 import com.ruoyi.common.helper.TenantContextHolder;
 import com.ruoyi.vlstream.pro.common.ProAuthContext;
 import com.ruoyi.vlstream.pro.mall.entity.VlsDeviceEntitlement;
@@ -90,6 +101,96 @@ class ProMallAndWorkspaceTest {
     void tearDown() {
         TenantContextHolder.clear();
         ProAuthContext.clearTestActor();
+    }
+
+    private final ObjectMapper json = new ObjectMapper();
+    private final NewApiBillingClient wallet = mock(NewApiBillingClient.class);
+    private final ComputePlatformAuthorization authorization = mock(ComputePlatformAuthorization.class);
+    private final MallOortCloudBillingService billing = new MallOortCloudBillingService();
+
+    private Result ok(ObjectNode data) { return new Result(Status.SUCCEEDED, "", data); }
+
+    private SubscriptionOrderService.CreateOrderRequest paidRequest() {
+        VlsServiceCatalog sku = new VlsServiceCatalog();
+        sku.setSkuCode("storage"); sku.setStatus("ACTIVE"); sku.setName("云存储"); sku.setPriceCents(101L);
+        when(catalogMapper.selectOne(any())).thenReturn(sku);
+        SubscriptionOrderService.CreateOrderRequest request = new SubscriptionOrderService.CreateOrderRequest();
+        request.setSkuCode("storage"); request.setGrantMode("PAID_OORTCLOUD"); request.setBillingBusinessId("sale-1");
+        return request;
+    }
+
+    private void configureWallet() {
+        ExternalBillingProperties props = new ExternalBillingProperties();
+        props.setBaseUrl("https://wallet.invalid"); props.setMerchantId("mall"); props.setApiKey("test-secret");
+        ReflectionTestUtils.setField(billing, "billingProperties", props);
+        ReflectionTestUtils.setField(billing, "billingGateway", wallet);
+        ReflectionTestUtils.setField(billing, "platformAuthorization", authorization);
+        ReflectionTestUtils.setField(orderService, "mallBillingService", billing);
+        ComputePlatformAuthorization.Context actor = new ComputePlatformAuthorization.Context();
+        actor.setAuthorized(true); actor.setVlsTenantId("tenant-server"); actor.setVlsUserId("user-server-99"); actor.setPlatformUserId("sso");
+        when(authorization.resolveBillingPayer(wallet)).thenReturn(BillingPayer.fromVerifiedSelf(actor, json.createObjectNode().put("id", 72)));
+        when(wallet.supportsAtomicCapture()).thenReturn(true);
+        ObjectNode config = json.createObjectNode().put("conversion_version", "v1").put("settlement_currency", "CNY");
+        config.putObject("quota_per_currency_unit").put("numerator", "3").put("denominator", "2");
+        when(wallet.config()).thenReturn(json.createObjectNode().put("success", true).set("data", config));
+        when(wallet.balance("72")).thenReturn(ok(json.createObjectNode().put("available_quota", "2")));
+        when(wallet.createHold(anyString(), anyString())).thenReturn(ok(json.createObjectNode().put("hold_id", 11)));
+        when(wallet.capture(anyString(), anyString())).thenReturn(ok(json.createObjectNode().put("charge_id", 12).put("charged_quota", "2")));
+    }
+
+    @Test void unconfiguredPaidOrderFailsBeforeIssuance() {
+        SubscriptionOrderService.CreateOrderRequest request = paidRequest();
+        assertEquals(503, orderError(request));
+        ReflectionTestUtils.setField(orderService, "mallBillingService", billing);
+        assertEquals(false, billing.getBillingStatus().get("configured"));
+        assertEquals("0", billing.charge("free", 0, "free").getChargedQuota());
+        assertEquals(503, orderError(request));
+        verify(orderMapper, never()).insert(any()); verify(entitlementMapper, never()).insert(any());
+    }
+
+    private int orderError(SubscriptionOrderService.CreateOrderRequest request) {
+        return assertThrows(ServiceException.class, () -> orderService.createOrder(request)).getCode();
+    }
+
+    @Test void paidOrderCapturesRoundedQuotaForVerifiedPayerBeforeIssuance() throws Exception {
+        configureWallet();
+        Map<String, Object> status = billing.getBillingStatus();
+        assertEquals(Arrays.asList("configured", "reason", "merchantId"), new ArrayList<>(status.keySet()));
+        assertEquals(true, status.get("configured")); assertFalse(status.toString().contains("test-secret"));
+        Map<String, Object> result = orderService.createOrder(paidRequest());
+        ArgumentCaptor<String> hold = ArgumentCaptor.forClass(String.class), capture = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<VlsSubscriptionOrder> order = ArgumentCaptor.forClass(VlsSubscriptionOrder.class);
+        InOrder flow = inOrder(authorization, wallet, orderMapper, entitlementMapper);
+        flow.verify(authorization).resolveBillingPayer(wallet); flow.verify(wallet).config(); flow.verify(wallet).balance("72");
+        flow.verify(wallet).createHold(anyString(), hold.capture()); flow.verify(wallet).capture(anyString(), capture.capture());
+        flow.verify(orderMapper).insert(order.capture()); flow.verify(entitlementMapper).insert(any());
+        assertEquals("2", json.readTree(hold.getValue()).path("hold_quota").asText());
+        com.fasterxml.jackson.databind.JsonNode body = json.readTree(capture.getValue());
+        assertEquals("VLS_MALL", body.path("business_type").asText()); assertEquals("sale-1", body.path("usage_session_id").asText());
+        assertEquals("11", body.path("hold_id").asText()); assertEquals("72", body.path("user_id").asText());
+        assertEquals("2", body.path("charge_quota").asText()); assertEquals("v1", body.path("conversion_version").asText());
+        assertEquals("72", order.getValue().getPayerPlatformUserId()); assertTrue(order.getValue().getRemark().contains("chargeId=12"));
+        assertEquals("12", result.get("chargeId")); assertEquals("2", result.get("chargedQuota"));
+    }
+
+    @Test void paymentRequiresIdentityAuthorizationAndSufficientBalance() {
+        configureWallet(); SubscriptionOrderService.CreateOrderRequest request = paidRequest();
+        when(wallet.balance("72")).thenReturn(ok(json.createObjectNode().put("available_quota", "1")),
+                Result.of(Status.NOT_AUTHORIZED), Result.of(Status.UNKNOWN));
+        assertEquals(402, orderError(request)); assertEquals(403, orderError(request)); assertEquals(502, orderError(request));
+        when(authorization.resolveBillingPayer(wallet)).thenReturn(null);
+        assertEquals(401, orderError(request));
+        verify(wallet, never()).createHold(anyString(), anyString()); verify(orderMapper, never()).insert(any());
+    }
+
+    @Test void captureRejectionAndTransportFailureAttemptReleaseWithoutIssuance() {
+        configureWallet(); SubscriptionOrderService.CreateOrderRequest request = paidRequest();
+        when(wallet.capture(anyString(), anyString())).thenReturn(Result.of(Status.REJECTED)).thenThrow(new IllegalStateException());
+        when(wallet.releaseHold(eq("11"), anyString(), anyString())).thenReturn(Result.of(Status.SUCCEEDED), Result.of(Status.UNKNOWN));
+        assertTrue(assertThrows(ServiceException.class, () -> orderService.createOrder(request)).getMessage().contains("已释放冻结额度"));
+        assertTrue(assertThrows(ServiceException.class, () -> orderService.createOrder(request)).getMessage().contains("释放未确认"));
+        verify(wallet, times(2)).releaseHold(eq("11"), anyString(), anyString());
+        verify(orderMapper, never()).insert(any()); verify(entitlementMapper, never()).insert(any());
     }
 
     @Test

@@ -69,7 +69,8 @@ public class CloudStorageMallController {
 
     @PostMapping("/entitlements/{id}/renew")
     public R<?> renew(@PathVariable String id, @RequestBody(required = false) RenewRequest body) {
-        return R.data(entitlementService.renew(id, body == null || body.getExtraDays() == null ? 30 : body.getExtraDays()));
+        return R.data(entitlementService.renew(id, body == null || body.getExtraDays() == null ? 30 : body.getExtraDays(),
+                body == null ? null : body.getGrantMode(), body == null ? null : body.getBillingBusinessId()));
     }
 
     @Data
@@ -87,5 +88,7 @@ public class CloudStorageMallController {
     @Data
     public static class RenewRequest {
         private Integer extraDays;
+        private String grantMode;
+        private String billingBusinessId;
     }
 }

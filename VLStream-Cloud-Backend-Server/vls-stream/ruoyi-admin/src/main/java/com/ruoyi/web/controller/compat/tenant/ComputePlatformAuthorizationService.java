@@ -102,6 +102,12 @@ public class ComputePlatformAuthorizationService implements ComputePlatformAutho
         VerifiedSelf identity=verifiedSelf(actor);
         return client.catalogDefinitions(parsers, deployment.getBaseUrl(), identity.proof, identity.gatewayHeaders);
     }
+    @Override
+    public com.ruoyi.vlstream.test.vlstream.compute.billing.BillingPayer resolveBillingPayer(
+            com.ruoyi.vlstream.test.vlstream.compute.billing.NewApiBillingClient billing) {
+        return billingPayer(billing);
+    }
+
     /** Same request, same independently verified SSO proof; never accepts a client payer id. */
     public com.ruoyi.vlstream.test.vlstream.compute.billing.BillingPayer billingPayer(
             com.ruoyi.vlstream.test.vlstream.compute.billing.NewApiBillingClient billing) {

@@ -47,14 +47,28 @@
       </div>
     </div>
 
-    <div class="pro-surface policy-strip">
-      <el-switch :model-value="Number(policy?.enforceRecordingEntitlement || 0)" :active-value="1" :inactive-value="0" :active-text="$tp('录像权益强制门禁')" :disabled="!policy || policyBusy" @change="savePolicy('enforceRecordingEntitlement', $event)" />
-      <el-switch :model-value="Number(policy?.enforceRetentionLimit || 0)" :active-value="1" :inactive-value="0" :active-text="$tp('录像保留天数上限校验')" :disabled="!policy || policyBusy" @change="savePolicy('enforceRetentionLimit', $event)" />
-      <el-button v-if="!policy && !policyBusy" link @click="loadPolicy">{{ $tp('刷新') }}</el-button>
-      <el-button @click="openArchive">{{ $tp('OSS 录像归档记录') }}</el-button>
-    </div>
-    <el-drawer v-model="archiveVisible" :title="$tp('OSS 录像归档记录')" size="min(920px, 95vw)" append-to-body>
-      <div class="pro-toolbar"><el-button type="primary" :loading="archiveBusy" @click="archiveAction(true)">{{ $tp('扫描并归档 OSS') }}</el-button><el-button :disabled="archiveBusy" @click="archiveAction(false)">{{ $tp('刷新') }}</el-button></div>
+    <el-drawer v-model="strategyVisible" :title="$tp('云存储策略与 OSS 归档')" size="min(920px, 95vw)" append-to-body>
+      <div class="pro-surface strategy-policy-box">
+        <div class="strategy-section-head">
+          <strong>{{ $tp('平台录像门禁策略') }}</strong>
+          <span class="pro-sub-text">{{ $tp('开启后将校验设备云存储套餐权益与最大保留天数，未购套餐将拦截保存操作。') }}</span>
+        </div>
+        <div class="strategy-switch-row">
+          <el-switch :model-value="Number(policy?.enforceRecordingEntitlement || 0)" :active-value="1" :inactive-value="0" :active-text="$tp('录像权益强制门禁')" :disabled="!policy || policyBusy" @change="savePolicy('enforceRecordingEntitlement', $event)" />
+          <el-switch :model-value="Number(policy?.enforceRetentionLimit || 0)" :active-value="1" :inactive-value="0" :active-text="$tp('录像保留天数上限校验')" :disabled="!policy || policyBusy" @change="savePolicy('enforceRetentionLimit', $event)" />
+          <el-button v-if="!policy && !policyBusy" link @click="loadPolicy">{{ $tp('刷新') }}</el-button>
+        </div>
+      </div>
+
+      <div class="pro-toolbar" style="margin-top: 14px">
+        <div class="pro-toolbar-left">
+          <strong style="font-size: 14px; color: #1f2329;">{{ $tp('OSS 录像归档记录') }}</strong>
+        </div>
+        <div class="pro-toolbar-right">
+          <el-button type="primary" :loading="archiveBusy" @click="archiveAction(true)">{{ $tp('扫描并归档 OSS') }}</el-button>
+          <el-button :disabled="archiveBusy" @click="archiveAction(false)">{{ $tp('刷新') }}</el-button>
+        </div>
+      </div>
       <el-table :data="archiveLogs" v-loading="archiveBusy" class="pro-table">
         <el-table-column prop="deviceId" :label="$tp('设备编号')" min-width="125" show-overflow-tooltip />
         <el-table-column prop="ossObjectKey" :label="$tp('OSS 对象键')" min-width="125" show-overflow-tooltip />
@@ -103,6 +117,10 @@
             >
               <template #prefix><el-icon><Search /></el-icon></template>
             </el-input>
+            <el-button class="pro-btn-soft" @click="openStrategyDrawer">
+              <el-icon><Setting /></el-icon>
+              <span>{{ $tp('策略与归档') }}</span>
+            </el-button>
             <el-button class="pro-icon-btn" :title="$tp('刷新')" @click="loadAll">
               <el-icon><RefreshRight /></el-icon>
             </el-button>
@@ -163,7 +181,7 @@
                 <el-button link type="primary" size="small" @click="openBindDialog(row)">
                   {{ $tp('绑定设备') }}
                 </el-button>
-                <el-button link type="primary" size="small" @click="handleRenew(row)">
+                <el-button link type="primary" size="small" @click="openRenewDialog(row)">
                   {{ $tp('续费') }}
                 </el-button>
                 <el-button
@@ -213,15 +231,27 @@
       <el-form label-width="100px">
         <el-form-item :label="$tp('选择套餐')">
           <el-select v-model="subscribeDialog.skuCode" style="width: 100%">
-            <el-option v-for="sku in catalog" :key="sku.skuCode" :label="sku.name" :value="sku.skuCode" />
+            <el-option v-for="sku in catalog" :key="sku.skuCode" :label="`${sku.name} · ¥${formatYuan(sku.priceCents)}`" :value="sku.skuCode" />
           </el-select>
         </el-form-item>
         <el-form-item :label="$tp('开通方式')">
           <el-radio-group v-model="subscribeDialog.grantMode">
             <el-radio value="FREE_TRIAL">{{ $tp('免费试用') }}</el-radio>
-            <el-radio value="PAID_OORTCLOUD">{{ $tp('标准订购') }}</el-radio>
+            <el-radio value="PAID_OORTCLOUD">{{ $tp('标准订购 (OortCloud 扣费)') }}</el-radio>
             <el-radio value="ADMIN_GRANT">{{ $tp('管理员授信') }}</el-radio>
           </el-radio-group>
+        </el-form-item>
+        <el-alert
+          v-if="subscribeDialog.grantMode === 'PAID_OORTCLOUD' && !billingStatus.configured"
+          type="warning"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 12px"
+          :title="$tp('尚未配置 OortCloud 计费商户凭据')"
+          :description="`${billingStatus.reason || $tp('请先在后端配置计费参数')}。${$tp('点击确认开通将被真实计费门禁拦截；如需测试流程可改选免费试用或管理员授信。')}`"
+        />
+        <el-form-item v-if="subscribeDialog.grantMode === 'PAID_OORTCLOUD'" :label="$tp('预计扣费')">
+          <strong style="color: #2468f2;">¥{{ subscribeEstimateYuan }}</strong>
         </el-form-item>
         <el-form-item :label="$tp('绑定设备')">
           <el-select v-model="subscribeDialog.deviceId" clearable filterable :placeholder="$tp('可选：立即绑定一台设备')" style="width: 100%">
@@ -263,6 +293,50 @@
         <el-button class="pro-btn-confirm" :loading="bindDialog.saving" @click="submitBind">{{ $tp('保存绑定') }}</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="renewDialog.visible"
+      :title="$tp('续费云存储套餐')"
+      width="500px"
+      class="pro-dialog"
+      append-to-body
+    >
+      <el-form label-width="100px">
+        <el-form-item :label="$tp('当前套餐')">
+          <span>{{ renewDialog.planLabel || renewDialog.skuCode }} ({{ renewDialog.licenseCode }})</span>
+        </el-form-item>
+        <el-form-item :label="$tp('续费时长')">
+          <el-select v-model="renewDialog.extraDays" style="width: 100%">
+            <el-option :label="$tp('30 天 (1 个月)')" :value="30" />
+            <el-option :label="$tp('90 天 (1 季度)')" :value="90" />
+            <el-option :label="$tp('180 天 (半年)')" :value="180" />
+            <el-option :label="$tp('365 天 (1 年)')" :value="365" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="$tp('续费方式')">
+          <el-radio-group v-model="renewDialog.grantMode">
+            <el-radio value="PAID_OORTCLOUD">{{ $tp('标准订购 (OortCloud 扣费)') }}</el-radio>
+            <el-radio value="ADMIN_GRANT">{{ $tp('管理员授信') }}</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-alert
+          v-if="renewDialog.grantMode === 'PAID_OORTCLOUD' && !billingStatus.configured"
+          type="warning"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 12px"
+          :title="$tp('尚未配置 OortCloud 计费商户凭据')"
+          :description="`${billingStatus.reason || $tp('请先配置计费参数')}。${$tp('当前选择标准订购将被计费网关拦截；有管理权限也可选择管理员授信。')}`"
+        />
+        <el-form-item v-if="renewDialog.grantMode === 'PAID_OORTCLOUD'" :label="$tp('预计扣费')">
+          <strong style="color: #2468f2;">¥{{ renewEstimateYuan }}</strong>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button class="pro-btn-cancel" @click="renewDialog.visible = false">{{ $tp('取消') }}</el-button>
+        <el-button class="pro-btn-confirm" :loading="renewDialog.saving" @click="submitRenew">{{ $tp('确认续费') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -270,7 +344,7 @@
 import '@/assets/style/pro-design.scss'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { CircleCheck, Cloudy, Monitor, Plus, RefreshRight, Search, VideoCamera, Warning } from '@element-plus/icons-vue'
+import { CircleCheck, Cloudy, Monitor, Plus, RefreshRight, Search, Setting, VideoCamera, Warning } from '@element-plus/icons-vue'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
 import {
   bindCloudStorageDevice,
@@ -281,6 +355,7 @@ import {
   updateCloudStorageGatePolicy,
   getCloudStorageArchiveLogs,
   runCloudStorageArchive,
+  getMallBillingStatus,
   getMallCatalog,
   renewCloudStorageEntitlement,
   updateCloudStorageStatus
@@ -324,6 +399,40 @@ const bindDialog = reactive({
   deviceId: '',
   deviceName: '',
   regionName: ''
+})
+
+const renewDialog = reactive({
+  visible: false,
+  saving: false,
+  entitlementId: '',
+  skuCode: '',
+  planLabel: '',
+  licenseCode: '',
+  extraDays: 30,
+  grantMode: 'PAID_OORTCLOUD'
+})
+
+const billingStatus = ref({
+  configured: false,
+  reason: '',
+  merchantId: ''
+})
+
+function formatYuan(priceCents) {
+  return (Number(priceCents || 0) / 100).toFixed(2)
+}
+
+const subscribeEstimateYuan = computed(() => {
+  const sku = catalog.value.find(item => item.skuCode === subscribeDialog.skuCode)
+  const unit = Number(sku?.priceCents || 0)
+  return formatYuan(unit * Number(subscribeDialog.quantity || 1))
+})
+
+const renewEstimateYuan = computed(() => {
+  const sku = catalog.value.find(item => item.skuCode === renewDialog.skuCode)
+  const unit = Number(sku?.priceCents || 0)
+  const months = Math.max(1, Math.ceil(Number(renewDialog.extraDays || 30) / 30))
+  return formatYuan(unit * months)
 })
 
 const pagedRows = computed(() => {
@@ -403,12 +512,25 @@ async function loadAll() {
   await Promise.allSettled([loadSummary(), loadList()])
 }
 
-async function openSubscribeDialog() {
+async function ensureCatalogLoaded() {
   if (!catalog.value.length) {
     const res = await getMallCatalog('CLOUD_STORAGE')
     catalog.value = Array.isArray(res?.data) ? res.data : []
     if (catalog.value.length) subscribeDialog.skuCode = catalog.value[0].skuCode
   }
+}
+
+async function loadBillingStatus() {
+  try {
+    const res = await getMallBillingStatus()
+    if (res?.data) billingStatus.value = res.data
+  } catch {
+    billingStatus.value = { configured: false, reason: '' }
+  }
+}
+
+async function openSubscribeDialog() {
+  await Promise.allSettled([ensureCatalogLoaded(), loadBillingStatus()])
   subscribeDialog.visible = true
 }
 
@@ -462,10 +584,30 @@ async function submitBind() {
   }
 }
 
-async function handleRenew(row) {
-  await renewCloudStorageEntitlement(row.id, 30)
-  ElMessage.success(tp('已续费 30 天'))
-  await loadAll()
+async function openRenewDialog(row) {
+  renewDialog.entitlementId = row.id
+  renewDialog.skuCode = row.skuCode || ''
+  renewDialog.planLabel = row.planLabel || row.skuCode || ''
+  renewDialog.licenseCode = row.licenseCode || ''
+  renewDialog.extraDays = 30
+  renewDialog.grantMode = 'PAID_OORTCLOUD'
+  await Promise.allSettled([ensureCatalogLoaded(), loadBillingStatus()])
+  renewDialog.visible = true
+}
+
+async function submitRenew() {
+  renewDialog.saving = true
+  try {
+    await renewCloudStorageEntitlement(renewDialog.entitlementId, {
+      extraDays: renewDialog.extraDays,
+      grantMode: renewDialog.grantMode
+    })
+    ElMessage.success(`${tp('已续费')} ${renewDialog.extraDays} ${tp('天')}`)
+    renewDialog.visible = false
+    await loadAll()
+  } finally {
+    renewDialog.saving = false
+  }
 }
 
 async function handleToggleStatus(row, next) {
@@ -495,11 +637,12 @@ async function savePolicy(key, value) {
     policy.value = res?.data || next
   } finally { policyBusy.value = false }
 }
-const archiveVisible = ref(false)
+const strategyVisible = ref(false)
 const archiveBusy = ref(false)
 const archiveLogs = ref([])
-function openArchive() {
-  archiveVisible.value = true
+function openStrategyDrawer() {
+  strategyVisible.value = true
+  void loadPolicy()
   void archiveAction(false)
 }
 async function archiveAction(run) {
@@ -512,6 +655,8 @@ async function archiveAction(run) {
 }
 
 onMounted(async () => {
+  void loadBillingStatus()
+  void ensureCatalogLoaded()
   void loadPolicy()
   void loadAll()
   try {
@@ -523,8 +668,9 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.policy-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 12px 18px; }
-.policy-strip > .el-button:last-child { margin-inline-start: auto; }
+.strategy-policy-box { padding: 14px 16px; }
+.strategy-section-head { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; font-size: 13px; color: #1f2329; }
+.strategy-switch-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
 .device-row-cell {
   display: flex;
   align-items: center;
