@@ -8,14 +8,10 @@
             <span>{{ $tp('新建模型') }}</span>
           </el-button>
 
-          <el-button class="pro-btn-soft" :loading="syncingCameras" @click="syncCameras">
-            <el-icon><VideoCamera /></el-icon>
-            <span>{{ $tp('一键同步 WVP 摄像机') }}</span>
-          </el-button>
           <div class="pro-pill-group">
             <button type="button" class="pro-pill-item" @click="openTemplateDialog">
               <el-icon><Grid /></el-icon>
-              <span>{{ $tp('元件库') }}</span>
+              <span>{{ $tp('物模型库') }}</span>
             </button>
             <span class="pro-pill-divider" />
             <button
@@ -36,8 +32,8 @@
             style="width: 140px"
             @change="handleFilterChange"
           >
-            <el-option :label="$tp('直连设备')" value="DIRECT" />
-            <el-option :label="$tp('网关设备')" value="GATEWAY" />
+            <el-option :label="$tp('联网主设备')" value="DIRECT" />
+            <el-option :label="$tp('网关主设备')" value="GATEWAY" />
             <el-option :label="$tp('子设备')" value="SUB_DEVICE" />
           </el-select>
         </div>
@@ -138,7 +134,7 @@
           <template #default="{ row }">
             <div class="pro-row-actions">
               <el-button link type="primary" size="small" @click="handleSaveAsTemplate(row.product)">
-                {{ $tp('另存为元件库元件') }}
+                {{ $tp('另存为物模型库模板') }}
               </el-button>
               <el-button link type="primary" :title="$tp('编辑')" @click="goEditor(row.product.id)">
                 <el-icon><EditPen /></el-icon>
@@ -224,8 +220,8 @@
         <div v-show="createDialog.showAdvanced" class="pro-advanced-box">
           <el-form-item :label="$tp('节点类型')">
             <el-select v-model="createDialog.form.nodeType" style="width: 100%" @change="changeNodeType">
-              <el-option :label="$tp('直连设备')" value="DIRECT" />
-              <el-option :label="$tp('网关设备')" value="GATEWAY" />
+              <el-option :label="$tp('联网主设备')" value="DIRECT" />
+              <el-option :label="$tp('网关主设备')" value="GATEWAY" />
               <el-option :label="$tp('子设备')" value="SUB_DEVICE" />
             </el-select>
           </el-form-item>
@@ -258,7 +254,7 @@
     <!-- Template Library Dialog -->
     <el-dialog
       v-model="templateDialog.visible"
-      :title="$tp('官方与租户元件库')"
+      :title="$tp('官方与租户物模型库')"
       width="780px"
       class="pro-dialog"
       append-to-body
@@ -290,10 +286,18 @@
       class="pro-drawer"
     >
       <div class="pro-toolbar">
-        <div class="pro-toolbar-left">
+        <div class="pro-toolbar-left" style="flex-wrap: wrap; gap: 8px;">
           <el-button class="pro-btn-primary" @click="openRegisterDevice()">
             <el-icon><Plus /></el-icon>
             <span>{{ $tp('注册设备') }}</span>
+          </el-button>
+          <el-button
+            v-if="deviceDrawer.product?.nodeType !== 'SUB_DEVICE'"
+            class="pro-btn-soft"
+            @click="openCameraImportDialog"
+          >
+            <el-icon><VideoCamera /></el-icon>
+            <span>{{ $tp('导入已有摄像机') }}</span>
           </el-button>
         </div>
         <div class="pro-toolbar-right">
@@ -313,13 +317,13 @@
             </span>
           </template>
         </el-table-column>
-        <el-table-column prop="parentGatewayDeviceId" :label="$tp('所属网关')" width="150" show-overflow-tooltip>
+        <el-table-column prop="parentGatewayDeviceId" :label="$tp('所属主设备')" width="150" show-overflow-tooltip>
           <template #default="{ row }">{{ row.parentGatewayDeviceId || '-' }}</template>
         </el-table-column>
-        <el-table-column :label="$tp('操作')" :width="deviceDrawer.product?.nodeType === 'GATEWAY' ? 245 : 170" align="right">
+        <el-table-column :label="$tp('操作')" :width="deviceDrawer.product?.nodeType !== 'SUB_DEVICE' ? 235 : 170" align="right">
           <template #default="{ row }">
             <div class="pro-row-actions">
-              <el-button v-if="deviceDrawer.product?.nodeType === 'GATEWAY'" link type="primary" @click="openRegisterDevice(row.deviceId)">{{ $tp('添加子设备') }}</el-button>
+              <el-button v-if="deviceDrawer.product?.nodeType !== 'SUB_DEVICE'" link type="primary" @click="openSubManager(row)">{{ $tp('子设备') }}</el-button>
               <el-button link type="primary" size="small" @click="goDeviceDetail(row.deviceId)">
                 {{ $tp('详情面板') }}
               </el-button>
@@ -344,19 +348,19 @@
               <el-option v-for="item in deviceDrawer.childProducts" :key="item.id" :label="item.name" :value="item.id" />
             </el-select>
           </el-form-item>
-          <el-form-item v-if="deviceDrawer.childMode" :label="$tp('所属网关')">{{ deviceDrawer.form.parentGatewayDeviceId }}</el-form-item>
+          <el-form-item v-if="deviceDrawer.childMode" :label="$tp('所属主设备')">{{ deviceDrawer.form.parentGatewayDeviceId }}</el-form-item>
           <el-form-item :label="$tp('设备名称')" required>
             <el-input v-model="deviceDrawer.form.deviceName" />
           </el-form-item>
           <el-form-item :label="$tp('设备ID (可选)')">
             <el-input v-model="deviceDrawer.form.deviceId" :placeholder="$tp('留空将自动生成唯一 deviceId')" />
           </el-form-item>
-          <el-form-item v-if="deviceDrawer.product?.nodeType === 'SUB_DEVICE'" :label="$tp('所属网关ID')">
-            <el-select v-model="deviceDrawer.form.parentGatewayDeviceId" clearable style="width: 100%">
+          <el-form-item v-if="deviceDrawer.product?.nodeType === 'SUB_DEVICE'" :label="$tp('所属主设备')">
+            <el-select v-model="deviceDrawer.form.parentGatewayDeviceId" clearable filterable style="width: 100%">
               <el-option
                 v-for="gw in gatewayOptions"
                 :key="gw.deviceId"
-                :label="`${gw.deviceName} (${gw.deviceId})`"
+                :label="`${gw.deviceName} (${gw.deviceId}) · ${$tp(formatNodeType(gw.nodeType))}`"
                 :value="gw.deviceId"
               />
             </el-select>
@@ -371,12 +375,137 @@
         </template>
       </el-dialog>
     </el-drawer>
+
+    <SubDeviceManagerDrawer
+      v-model="subManager.visible"
+      :parent-device="subManager.parentDevice"
+      @changed="loadDrawerDevices"
+    />
+
+    <!-- Selective Camera Import Picker Dialog (Single or Multi-Select) -->
+    <el-dialog
+      v-model="cameraImportDialog.visible"
+      :title="`${$tp('导入已有摄像机')} · ${deviceDrawer.product?.name || ''}`"
+      width="min(920px, 95vw)"
+      class="pro-dialog"
+      append-to-body
+      destroy-on-close
+    >
+      <div class="camera-import-toolbar">
+        <div class="camera-import-filters">
+          <el-select v-model="cameraImportDialog.protocol" style="width: 150px" @change="loadCameraCandidates">
+            <el-option :label="$tp('全部协议')" value="ALL" />
+            <el-option label="VLStream" value="VLSTREAM" />
+            <el-option :label="$tp('国标 GB28181')" value="GB28181" />
+            <el-option label="RTSP" value="RTSP" />
+            <el-option label="ONVIF" value="ONVIF" />
+            <el-option label="ISUP" value="ISUP" />
+            <el-option label="EHome" value="EHOME" />
+            <el-option :label="$tp('自定义')" value="CUSTOM" />
+          </el-select>
+          <el-input
+            v-model="cameraImportDialog.keyword"
+            class="pro-search-pill"
+            clearable
+            style="width: 240px"
+            :placeholder="$tp('搜索摄像机名称 / 编号')"
+          >
+            <template #prefix>
+              <el-icon><Search /></el-icon>
+            </template>
+          </el-input>
+          <el-button class="pro-icon-btn" :loading="cameraImportDialog.loading" :title="$tp('刷新')" @click="loadCameraCandidates">
+            <el-icon><RefreshRight /></el-icon>
+          </el-button>
+        </div>
+
+        <div class="camera-import-summary">
+          <span class="pro-status-pill is-blue">
+            {{ $tp('已选') }} {{ cameraImportDialog.selected.length }} {{ $tp('台') }}
+          </span>
+          <span v-if="migratingSelection.length > 0" class="pro-status-pill is-amber">
+            {{ $tp('含') }} {{ migratingSelection.length }} {{ $tp('台迁移') }}
+          </span>
+        </div>
+      </div>
+
+      <el-alert
+        v-if="cameraImportDialog.loadError"
+        :title="cameraImportDialog.loadError"
+        type="error"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 10px"
+      />
+
+      <el-table
+        ref="cameraImportTableRef"
+        v-loading="cameraImportDialog.loading"
+        :data="filteredCameraCandidates"
+        row-key="deviceId"
+        max-height="420"
+        class="pro-table"
+        @selection-change="onCameraSelectionChange"
+      >
+        <el-table-column type="selection" width="48" :selectable="row => !row.alreadyInTarget" :reserve-selection="true" />
+        <el-table-column :label="$tp('摄像机名称 / 编号')" min-width="230" show-overflow-tooltip>
+          <template #default="{ row }">
+            <div class="pro-two-line">
+              <strong class="pro-primary-text">{{ row.deviceName || row.deviceId }}</strong>
+              <span class="pro-sub-text">{{ row.deviceId }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$tp('协议')" width="115">
+          <template #default="{ row }">
+            <span class="pro-status-pill is-blue">{{ row.protocol || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$tp('在线状态')" width="100">
+          <template #default="{ row }">
+            <span
+              class="pro-status-pill"
+              :class="row.onlineStatus === 'ONLINE' ? 'is-green' : (row.onlineStatus === 'OFFLINE' ? 'is-gray' : 'is-amber')"
+            >
+              {{ $tp(formatOnlineStatus(row.onlineStatus)) }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$tp('当前绑定模型')" min-width="210" show-overflow-tooltip>
+          <template #default="{ row }">
+            <div v-if="row.alreadyInTarget" class="binding-cell">
+              <span class="pro-status-pill is-green">{{ $tp('已绑定当前模型') }}</span>
+            </div>
+            <div v-else-if="row.enrolled" class="binding-cell">
+              <span class="pro-status-pill is-amber">{{ $tp('已绑其他模型') }}</span>
+              <span class="binding-model-name">{{ row.currentProductName || row.currentProductKey || row.currentProductId }}</span>
+            </div>
+            <span v-else class="pro-status-pill is-gray">{{ $tp('未绑定') }}</span>
+          </template>
+        </el-table-column>
+        <template #empty>
+          <span class="pro-sub-text">{{ $tp('暂无可导入的视频摄像机') }}</span>
+        </template>
+      </el-table>
+
+      <template #footer>
+        <el-button class="pro-btn-cancel" @click="cameraImportDialog.visible = false">{{ $tp('取消') }}</el-button>
+        <el-button
+          class="pro-btn-confirm"
+          :disabled="!cameraImportDialog.selected.length"
+          :loading="cameraImportDialog.submitting"
+          @click="confirmCameraImport"
+        >
+          {{ $tp('确认导入') }} ({{ cameraImportDialog.selected.length }})
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import '@/assets/style/pro-design.scss'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -406,10 +535,12 @@ import {
   listIotProducts,
   listIotTemplates,
   listIotTraits,
+  listWvpCameraCandidates,
   registerIotDevice,
   syncWvpCameras,
   saveIotProductAsTemplate
 } from '@/api/proIot'
+import { invalidateSubDeviceIndex } from '@/utils/subDeviceIndexStore'
 import {
   PROTOCOL_OPTIONS,
   formatNodeType,
@@ -417,6 +548,7 @@ import {
   formatProtocol
 } from '@/utils/proLabels'
 import CommonExpressions from '@/components/commonExpressions.vue'
+import SubDeviceManagerDrawer from '@/components/SubDeviceManagerDrawer.vue'
 import { translatePhrase as tp } from '@/i18n'
 
 defineOptions({ name: 'DeviceModelsCatalog' })
@@ -474,9 +606,9 @@ const createDialog = reactive({
 })
 
 const nodeGuidance = {
-    DIRECT: '直连设备可直接通过 MQTT / 国标 / RTSP 等协议直连平台上报数据与音视频流。',
-    GATEWAY: '网关设备作为边缘聚合节点直连云端，并可在设备台账/详情页中下挂并代理多个子设备。',
-    SUB_DEVICE: '子设备不独立直连云端，需通过所属网关设备代理通信；创建具体子设备时必须绑定一台网关。'
+    DIRECT: '联网主设备可直接通过 MQTT / 国标 / RTSP 等协议直连云端，且同样可下挂智能开关、传感器等子设备。',
+    GATEWAY: '网关主设备作为边缘聚合节点直连云端，可统筹管理大量子设备并与子设备共同参与 3 级主从级联。',
+    SUB_DEVICE: '子设备不独立直连云端，需挂载到任意联网主设备（含直连摄像头）或网关主设备名下，由主设备代理通信。'
 }
 const createProtocols = computed(() => createDialog.form.nodeType === 'DIRECT' ? PROTOCOL_OPTIONS :
   [...PROTOCOL_OPTIONS.filter(option => ['VLS_MQTT_V3', 'TCP_RAW', 'HTTP_JSON'].includes(option.value)), { value: 'MODBUS', label: 'Modbus' }])
@@ -484,17 +616,109 @@ function changeNodeType() {
   createDialog.showAdvanced = true
   if (!createProtocols.value.some(option => option.value === createDialog.form.protocolType)) createDialog.form.protocolType = 'VLS_MQTT_V3'
 }
-const syncingCameras = ref(false)
-async function syncCameras() {
-  syncingCameras.value = true
+const cameraImportTableRef = ref(null)
+const cameraImportDialog = reactive({
+  visible: false,
+  loading: false,
+  submitting: false,
+  protocol: 'ALL',
+  keyword: '',
+  loadError: '',
+  candidates: [],
+  selected: []
+})
+
+const filteredCameraCandidates = computed(() => {
+  const kw = String(cameraImportDialog.keyword || '').trim().toLowerCase()
+  if (!kw) return cameraImportDialog.candidates
+  return cameraImportDialog.candidates.filter(item => {
+    const name = String(item?.deviceName || '').toLowerCase()
+    const id = String(item?.deviceId || '').toLowerCase()
+    const proto = String(item?.protocol || '').toLowerCase()
+    const prod = String(item?.currentProductName || '').toLowerCase()
+    return name.includes(kw) || id.includes(kw) || proto.includes(kw) || prod.includes(kw)
+  })
+})
+
+const migratingSelection = computed(() =>
+  cameraImportDialog.selected.filter(item => item?.enrolled && !item?.alreadyInTarget)
+)
+
+async function openCameraImportDialog() {
+  if (!deviceDrawer.product?.id) return
+  cameraImportDialog.protocol = 'ALL'
+  cameraImportDialog.keyword = ''
+  cameraImportDialog.loadError = ''
+  cameraImportDialog.candidates = []
+  cameraImportDialog.selected = []
+  cameraImportDialog.visible = true
+  await nextTick()
+  cameraImportTableRef.value?.clearSelection()
+  await loadCameraCandidates()
+}
+
+async function loadCameraCandidates() {
+  if (!deviceDrawer.product?.id) return
+  cameraImportDialog.loading = true
+  cameraImportDialog.loadError = ''
   try {
-    const { data } = await syncWvpCameras()
-    const created = data.created ?? data.createdCount
-    const updated = data.updated ?? data.updatedCount
-    const total = data.synced ?? data.syncedCount ?? (created != null && updated != null ? Number(created) + Number(updated) : '—')
-    ElMessage.success(`${tp('已同步')}: ${total} · ${tp('新增')}: ${created ?? '—'} · ${tp('更新')}: ${updated ?? '—'}`)
-    await loadProducts()
-  } finally { syncingCameras.value = false }
+    const res = await listWvpCameraCandidates({
+      protocol: cameraImportDialog.protocol,
+      productId: deviceDrawer.product.id
+    })
+    cameraImportDialog.candidates = Array.isArray(res?.data?.items) ? res.data.items : []
+  } catch (err) {
+    cameraImportDialog.loadError = err?.response?.data?.msg || err?.message || tp('加载可选摄像机失败')
+  } finally {
+    cameraImportDialog.loading = false
+  }
+}
+
+function onCameraSelectionChange(rows) {
+  cameraImportDialog.selected = Array.isArray(rows) ? rows : []
+}
+
+async function confirmCameraImport() {
+  if (!deviceDrawer.product?.id || !cameraImportDialog.selected.length) return
+  const migrating = migratingSelection.value
+  if (migrating.length > 0) {
+    const previewNames = migrating
+      .slice(0, 3)
+      .map(d => `${d.deviceName || d.deviceId}（${d.currentProductName || d.currentProductKey || tp('其他模型')}）`)
+      .join('、')
+    const suffix = migrating.length > 3 ? ` ${tp('等')}` : ''
+    try {
+      await ElMessageBox.confirm(
+        `${tp('所选设备中有')} ${migrating.length} ${tp('台已绑定在其他设备模型下')}：${previewNames}${suffix}。${tp('确认导入后将把它们的归属模型迁移至当前模型')}「${deviceDrawer.product.name}」，${tp('是否继续？')}`,
+        tp('确认迁移模型归属'),
+        { type: 'warning' }
+      )
+    } catch {
+      return
+    }
+  }
+
+  cameraImportDialog.submitting = true
+  try {
+    const deviceIds = cameraImportDialog.selected.map(d => d.deviceId).filter(Boolean)
+    const { data } = await syncWvpCameras({
+      protocol: 'ALL',
+      productId: deviceDrawer.product.id,
+      deviceIds,
+      reassignExisting: migrating.length > 0
+    })
+    invalidateSubDeviceIndex()
+    const created = data?.created ?? data?.createdCount ?? 0
+    const reassigned = data?.reassigned ?? data?.reassignedCount ?? 0
+    const total = data?.synced ?? data?.syncedCount ?? (Number(created) + Number(data?.updatedCount ?? 0))
+    ElMessage.success(`${tp('已导入')}: ${total} · ${tp('新增')}: ${created} · ${tp('迁移')}: ${reassigned}`)
+    cameraImportDialog.visible = false
+    cameraImportDialog.selected = []
+    cameraImportTableRef.value?.clearSelection()
+    await Promise.all([loadDrawerDevices(), loadProducts()])
+  } finally {
+    cameraImportDialog.submitting = false
+  }
 }
 
 const templateDialog = reactive({
@@ -502,6 +726,22 @@ const templateDialog = reactive({
   loading: false,
   items: []
 })
+
+const subManager = reactive({
+  visible: false,
+  parentDevice: {}
+})
+
+function openSubManager(row) {
+  if (!row?.deviceId) return
+  subManager.parentDevice = {
+    deviceId: row.deviceId,
+    deviceName: row.deviceName || row.deviceId,
+    protocol: '',
+    ensured: true
+  }
+  subManager.visible = true
+}
 
 const deviceDrawer = reactive({
   visible: false,
@@ -602,7 +842,7 @@ async function submitCreate() {
     createDialog.visible = false
     await loadProducts()
     if (res?.data?.id) {
-      goEditor(res.data.id)
+      goEditor(res.data.id, { tab: 'tsl', autoAiTsl: '1' })
     }
   } finally {
     createDialog.saving = false
@@ -632,7 +872,7 @@ async function handleCloneTemplate(tpl) {
 
 async function handleSaveAsTemplate(product) {
   await saveIotProductAsTemplate(product.id)
-  ElMessage.success(tp('已另存为元件库模板'))
+  ElMessage.success(tp('已另存为物模型库模板'))
 }
 
 async function handleDelete(product) {
@@ -655,8 +895,11 @@ async function handleBatchDelete() {
   await loadProducts()
 }
 
-function goEditor(id) {
-  router.push(`/device-models/${encodeURIComponent(id)}/edit`)
+function goEditor(id, query) {
+  router.push({
+    path: `/device-models/${encodeURIComponent(id)}/edit`,
+    ...(query ? { query } : {})
+  })
 }
 
 function goDeviceDetail(deviceId) {
@@ -689,8 +932,10 @@ async function openRegisterDevice(parentGatewayDeviceId = '') {
     deviceDrawer.childProducts = (data || []).map(item => item?.product || item).filter(item => item?.nodeType === 'SUB_DEVICE')
   }
   if (deviceDrawer.product?.nodeType === 'SUB_DEVICE') {
-    const res = await listIotDevices({ nodeType: 'GATEWAY' })
-    gatewayOptions.value = Array.isArray(res?.data) ? res.data : []
+    const res = await listIotDevices()
+    const rows = Array.isArray(res?.data) ? res.data : []
+    rows.sort((a, b) => (a.nodeType === 'SUB_DEVICE' ? 1 : 0) - (b.nodeType === 'SUB_DEVICE' ? 1 : 0))
+    gatewayOptions.value = rows
   }
   deviceDrawer.registerVisible = true
 }
@@ -701,7 +946,7 @@ async function submitRegisterDevice() {
     return
   }
   if (deviceDrawer.childMode && !deviceDrawer.childProductId) return ElMessage.warning(tp('请选择子设备模型'))
-  if (deviceDrawer.product.nodeType === 'SUB_DEVICE' && !deviceDrawer.form.parentGatewayDeviceId) return ElMessage.warning(tp('请选择所属网关'))
+  if (deviceDrawer.product.nodeType === 'SUB_DEVICE' && !deviceDrawer.form.parentGatewayDeviceId) return ElMessage.warning(tp('请选择所属主设备'))
   deviceDrawer.saving = true
   try {
     await registerIotDevice({
@@ -800,5 +1045,38 @@ onMounted(async () => {
   background: #eef4ff;
   color: #2468f2;
   padding: 2px 10px;
+}
+
+.camera-import-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.camera-import-filters,
+.camera-import-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.binding-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.binding-model-name {
+  font-size: 12px;
+  color: #475569;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 145px;
 }
 </style>

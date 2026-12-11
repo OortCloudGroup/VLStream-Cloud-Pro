@@ -34,7 +34,7 @@
         </button>
       </div>
 
-      <!-- TAB 1: 元件详情 -->
+      <!-- TAB 1: 详情 -->
       <div v-show="activeTab === 'info'" class="tab-panel">
         <el-form label-width="110px" class="info-form">
           <el-form-item :label="$tp('介绍图')">
@@ -77,7 +77,7 @@
             </div>
           </el-form-item>
 
-          <el-form-item :label="$tp('元件名称')" required>
+          <el-form-item :label="$tp('物模型名称')" required>
             <el-input
               v-model="product.name"
               :placeholder="$tp('请输入模型名称')"
@@ -93,8 +93,8 @@
                 style="width: 180px"
               />
               <el-select v-model="product.nodeType" :placeholder="$tp('节点类型')" style="width: 150px">
-                <el-option :label="$tp('直连设备')" value="DIRECT" />
-                <el-option :label="$tp('网关设备')" value="GATEWAY" />
+                <el-option :label="$tp('联网主设备')" value="DIRECT" />
+                <el-option :label="$tp('网关主设备')" value="GATEWAY" />
                 <el-option :label="$tp('子设备')" value="SUB_DEVICE" />
               </el-select>
               <el-select v-model="product.protocolType" :placeholder="$tp('接入协议')" style="width: 170px">
@@ -233,6 +233,58 @@
               <el-icon><Plus /></el-icon>
               <span>{{ $tp('新增属性') }}</span>
             </el-button>
+            <el-popover
+              v-model:visible="aiTslPopoverVisible"
+              placement="bottom-start"
+              :width="400"
+              trigger="click"
+              popper-class="ai-tsl-popover"
+            >
+              <template #reference>
+                <button
+                  type="button"
+                  class="pro-btn-ai-magic"
+                  :disabled="aiGeneratingTsl"
+                >
+                  <el-icon v-if="aiGeneratingTsl" class="is-loading"><Loading /></el-icon>
+                  <oort-svg-icon v-else width="14" height="14" name="ai" />
+                  <span>{{ aiGeneratingTsl ? $tp('生成中') : $tp('AI 一键生成字段') }}</span>
+                </button>
+              </template>
+              <div class="ai-tsl-pop-body">
+                <div class="ai-tsl-pop-head">
+                  <oort-svg-icon width="16" height="16" name="ai" />
+                  <span>{{ $tp('AI 一键生成物模型') }}</span>
+                </div>
+                <p class="ai-tsl-pop-desc">
+                  {{ $tp('根据设备名称、协议、预置能力与介绍自动生成全套主表属性、告警事件与控制指令，写入后可随时微调或删除不需要的字段。') }}
+                </p>
+                <div class="ai-tsl-pop-field">
+                  <label>{{ $tp('补充说明（选填）') }}</label>
+                  <el-input
+                    v-model="aiTslForm.userHint"
+                    type="textarea"
+                    :rows="3"
+                    maxlength="300"
+                    show-word-limit
+                    :placeholder="$tp('例如：这是配电柜红外测温传感器，需要A/B/C三相温度、报警阈值下发与本地蜂鸣器开关')"
+                  />
+                </div>
+                <div class="ai-tsl-pop-field">
+                  <label>{{ $tp('写入模式') }}</label>
+                  <el-radio-group v-model="aiTslForm.mode" size="small">
+                    <el-radio-button value="MERGE">{{ $tp('增量补全（推荐）') }}</el-radio-button>
+                    <el-radio-button value="REPLACE">{{ $tp('覆盖重建') }}</el-radio-button>
+                  </el-radio-group>
+                </div>
+                <div class="ai-tsl-pop-actions">
+                  <el-button size="small" class="pro-btn-cancel" @click="aiTslPopoverVisible = false">{{ $tp('取消') }}</el-button>
+                  <el-button size="small" class="pro-btn-confirm" :loading="aiGeneratingTsl" @click="submitManualAiTsl">
+                    {{ $tp('立即生成并写入草稿') }}
+                  </el-button>
+                </div>
+              </div>
+            </el-popover>
             <div class="pro-pill-group">
               <button type="button" class="pro-pill-item" @click="openEventDialog()">
                 {{ $tp('新增事件') }}
@@ -273,6 +325,46 @@
             <el-button class="pro-icon-btn" :title="$tp('刷新')" @click="loadAll">
               <el-icon><RefreshRight /></el-icon>
             </el-button>
+          </div>
+        </div>
+
+        <div v-if="aiGeneratingTsl" class="ai-tsl-banner is-loading-state">
+          <div class="ai-tsl-banner-main">
+            <el-icon class="is-loading"><Loading /></el-icon>
+            <span>{{ $tp('OortCloud AI 正在生成全套物模型字段（属性 / 事件 / 控制指令）…') }}</span>
+          </div>
+        </div>
+        <div v-else-if="aiTslError" class="ai-tsl-banner is-error-state">
+          <div class="ai-tsl-banner-main">
+            <span class="ai-banner-dot is-warn" />
+            <span>{{ $tp('生成失败') }}：{{ aiTslError }}</span>
+          </div>
+          <div class="ai-tsl-banner-actions">
+            <el-button link type="primary" size="small" @click="runAiGenerateTsl({ mode: 'MERGE', userHint: aiTslForm.userHint, auto: false })">
+              {{ $tp('重试生成') }}
+            </el-button>
+            <button type="button" class="ai-banner-close" aria-label="close" @click="aiTslError = ''">×</button>
+          </div>
+        </div>
+        <div v-else-if="aiTslFeedback" class="ai-tsl-banner is-success-state">
+          <div class="ai-tsl-banner-main">
+            <span class="ai-banner-dot is-ok" />
+            <div class="ai-tsl-banner-copy">
+              <div class="ai-tsl-banner-title">
+                <strong>{{ $tp('AI 已自动生成物模型字段') }}</strong>
+                <span class="ai-count-chip">+{{ aiTslFeedback.addedProperties }} {{ $tp('属性') }}</span>
+                <span class="ai-count-chip">+{{ aiTslFeedback.addedEvents }} {{ $tp('事件') }}</span>
+                <span class="ai-count-chip">+{{ aiTslFeedback.addedServices }} {{ $tp('控制指令') }}</span>
+                <span v-if="aiTslFeedback.summary" class="ai-summary-inline">· {{ aiTslFeedback.summary }}</span>
+              </div>
+              <div class="ai-tsl-banner-sub">{{ $tp('提示：直接勾选多余字段点顶部「删除」或行尾删除即可微调。') }}</div>
+            </div>
+          </div>
+          <div class="ai-tsl-banner-actions">
+            <el-button v-if="aiTslUndoSnapshot" link type="warning" size="small" @click="undoAiGenerateTsl">
+              {{ $tp('撤销本次 AI 生成') }}
+            </el-button>
+            <button type="button" class="ai-banner-close" aria-label="close" @click="aiTslFeedback = null">×</button>
           </div>
         </div>
 
@@ -498,26 +590,101 @@
 
       <!-- TAB 5: 业务 (主设备/子设备 + 记录/文件/音视频 + From/To/Feed/doc) -->
       <div v-show="activeTab === 'biz'" class="tab-panel">
-        <!-- Top Device Selector Chips -->
-        <div class="pro-device-chips">
-          <button
-            type="button"
-            class="pro-device-chip"
-            :class="{ 'is-active': activeBizDeviceId === '' }"
-            @click="selectBizDevice('')"
-          >
-            {{ $tp('主设备') }}
-          </button>
-          <button
-            v-for="dev in productDevices"
-            :key="dev.deviceId"
-            type="button"
-            class="pro-device-chip"
-            :class="{ 'is-active': activeBizDeviceId === dev.deviceId }"
-            @click="selectBizDevice(dev.deviceId)"
-          >
-            {{ dev.deviceName }} ({{ dev.deviceId }})
-          </button>
+        <!-- Top Scope & Sub-Device Selector Bar -->
+        <div class="biz-scope-bar">
+          <div class="biz-scope-row">
+            <div class="biz-scope-main">
+              <button
+                type="button"
+                class="biz-scope-pill"
+                :class="{ 'is-active': activeBizDeviceId === '' }"
+                @click="selectBizDevice('')"
+              >
+                <span>{{ $tp('模型通用规则') }}</span>
+                <span class="biz-count-badge">{{ mainProductDevices.length }} {{ $tp('台') }}</span>
+              </button>
+              <span class="biz-scope-divider" aria-hidden="true" />
+              <el-select
+                v-model="selectedMainDeviceId"
+                size="small"
+                filterable
+                clearable
+                class="biz-main-select"
+                :placeholder="mainProductDevices.length ? `${$tp('按主设备实例调试 / 查看子设备')} (${mainProductDevices.length})` : $tp('暂无已登记主设备')"
+              >
+                <el-option
+                  v-for="dev in mainProductDevices"
+                  :key="dev.deviceId"
+                  :label="`${dev.deviceName || dev.deviceId} (${dev.deviceId})`"
+                  :value="dev.deviceId"
+                >
+                  <div class="biz-opt-row">
+                    <span
+                      class="biz-status-dot"
+                      :class="dev.onlineStatus === 'ONLINE' ? 'is-online' : 'is-offline'"
+                    />
+                    <span class="biz-opt-name">{{ dev.deviceName || dev.deviceId }}</span>
+                    <span class="biz-opt-id">({{ dev.deviceId }})</span>
+                    <span v-if="subCountByParent[dev.deviceId]" class="biz-opt-sub">
+                      {{ subCountByParent[dev.deviceId] }} {{ $tp('子设备') }}
+                    </span>
+                  </div>
+                </el-option>
+              </el-select>
+            </div>
+            <div class="biz-scope-subs">
+              <span class="biz-subs-label">{{ $tp('挂载子设备') }}</span>
+              <button
+                v-for="sub in visibleAttachedSubDevices"
+                :key="`sub-${sub.deviceId}`"
+                type="button"
+                class="pro-device-chip is-sub-chip"
+                :class="{ 'is-active': activeBizDeviceId === sub.deviceId }"
+                @click="selectBizDevice(sub.deviceId)"
+              >
+                <span class="sub-chip-prefix">{{ $tp('子设备') }}:</span>
+                <span>{{ sub.deviceName }} ({{ sub.deviceId }})</span>
+              </button>
+              <button
+                v-if="hiddenSubDeviceCount > 0"
+                type="button"
+                class="pro-device-chip is-sub-overflow"
+                @click="handleOpenAddSubDevice"
+              >
+                +{{ hiddenSubDeviceCount }}
+              </button>
+              <span v-if="visibleAttachedSubDevices.length === 0" class="biz-empty-sub">
+                {{ $tp('暂无挂载子设备') }}
+              </span>
+              <button
+                type="button"
+                class="pro-device-chip is-add-sub"
+                @click="handleOpenAddSubDevice"
+              >
+                <el-icon><Plus /></el-icon>
+                <span>{{ $tp('添加子设备') }}</span>
+              </button>
+            </div>
+          </div>
+          <div class="biz-scope-caption">
+            <span
+              class="biz-caption-dot"
+              :class="isActiveBizSubDevice ? 'is-sub' : (activeBizDeviceId ? 'is-device' : 'is-blueprint')"
+            />
+            <span v-if="activeBizDeviceId === ''">
+              {{ $tp('当前为模型通用蓝图：解析规则、触发器与存储配置对本模型下全部') }}
+              <strong>{{ mainProductDevices.length }}</strong>
+              {{ $tp('台主设备统一生效；选右侧真机可单独调试或管理其子设备。') }}
+            </span>
+            <span v-else-if="isActiveBizSubDevice">
+              {{ $tp('当前聚焦子设备') }}：<strong>{{ activeBizDeviceLabel }}</strong>
+              （{{ $tp('所属主设备') }}：{{ activeSubParentLabel }}）
+            </span>
+            <span v-else>
+              {{ $tp('当前聚焦真机') }}：<strong>{{ activeBizDeviceLabel }}</strong>
+              （{{ $tp('Feed 模拟上报与「添加子设备」将直接作用于此台设备，模型规则仍对同款通用') }}）
+            </span>
+          </div>
         </div>
 
         <!-- Business Channel Underline Tabs -->
@@ -1220,17 +1387,65 @@
                   </div>
                   <el-table :data="linkageTriggers" class="pro-table">
                     <el-table-column prop="name" :label="$tp('触发器名称')" min-width="150" />
-                    <el-table-column prop="identifier" :label="$tp('监控字段')" width="130" />
-                    <el-table-column prop="linkageTargetDeviceId" :label="$tp('目标设备ID')" min-width="160" />
-                    <el-table-column prop="linkageServiceIdentifier" :label="$tp('联动指令')" width="140" />
-                    <el-table-column :label="$tp('操作')" width="90" align="right">
+                    <el-table-column prop="identifier" :label="$tp('监控字段')" width="120" />
+                    <el-table-column :label="$tp('目标设备')" min-width="180">
                       <template #default="{ row }">
+                        <div class="pro-two-line">
+                          <span class="pro-primary-text">{{ resolveTenantDeviceName(row.linkageTargetDeviceId) }}</span>
+                          <span class="pro-sub-text">{{ row.linkageTargetDeviceId }}</span>
+                        </div>
+                      </template>
+                    </el-table-column>
+                    <el-table-column prop="linkageServiceIdentifier" :label="$tp('联动指令')" width="145" />
+                    <el-table-column :label="$tp('操作')" width="120" align="right">
+                      <template #default="{ row }">
+                        <el-button link type="primary" @click="openTriggerDialog(true, row)">
+                          <el-icon><EditPen /></el-icon>
+                        </el-button>
                         <el-button link type="danger" @click="removeTrigger(row.id)">
                           <el-icon><Delete /></el-icon>
                         </el-button>
                       </template>
                     </el-table-column>
                   </el-table>
+
+                  <div class="m2m-ref-panel">
+                    <div class="m2m-ref-head">
+                      <div class="pro-section-title">{{ $tp('被其他模型联动引用（只读）') }}</div>
+                      <span class="hint-caption">{{ $tp('实时展示其他设备模型向当前模型旗下设备下发 M2M 联动指令的引用关系') }}</span>
+                    </div>
+                    <el-table v-if="referencedTriggers.length" :data="referencedTriggers" class="pro-table" size="small">
+                      <el-table-column :label="$tp('来源模型')" min-width="160">
+                        <template #default="{ row }">
+                          <el-button link type="primary" @click="router.push(`/device-models/${encodeURIComponent(row.sourceProductId)}/edit`)">
+                            {{ row.sourceProductName || row.sourceProductId }}
+                          </el-button>
+                        </template>
+                      </el-table-column>
+                      <el-table-column prop="name" :label="$tp('联动规则名称')" min-width="140" />
+                      <el-table-column :label="$tp('触发条件')" min-width="140">
+                        <template #default="{ row }">
+                          <code>{{ row.identifier }} {{ row.conditionOp }} {{ row.thresholdX }}</code>
+                        </template>
+                      </el-table-column>
+                      <el-table-column :label="$tp('被控本模型设备')" min-width="160">
+                        <template #default="{ row }">
+                          <span>{{ row.linkageTargetDeviceName || row.linkageTargetDeviceId }}</span>
+                        </template>
+                      </el-table-column>
+                      <el-table-column prop="linkageServiceIdentifier" :label="$tp('下发指令')" width="130" />
+                      <el-table-column :label="$tp('状态')" width="84">
+                        <template #default="{ row }">
+                          <span class="pro-status-pill" :class="Number(row.enabled) !== 0 ? 'is-green' : 'is-gray'">
+                            {{ Number(row.enabled) !== 0 ? $tp('启用中') : $tp('已停用') }}
+                          </span>
+                        </template>
+                      </el-table-column>
+                    </el-table>
+                    <div v-else class="hint-caption" style="padding: 10px 0">
+                      {{ $tp('暂无其他设备模型跨模型引用本模型下发指令') }}
+                    </div>
+                  </div>
                 </template>
 
                 <!-- MQ Forward -->
@@ -1328,6 +1543,85 @@
                     </el-table-column>
                   </el-table>
                 </template>
+
+                <!-- Northbound AppKey Pool & Model Open API -->
+                <template v-else-if="toSubTab === 'northbound'">
+                  <div class="pro-toolbar">
+                    <div class="pro-toolbar-left">
+                      <div class="pro-section-title">{{ $tp('北向开放 (AppKey)') }}</div>
+                    </div>
+                    <div class="pro-toolbar-right">
+                      <el-button class="pro-btn-soft" @click="router.push('/iot-open-platform')">
+                        <el-icon><Key /></el-icon>
+                        <span>{{ $tp('前往开放平台 HMAC 联调台') }}</span>
+                      </el-button>
+                      <el-button class="pro-btn-primary" @click="openNorthboundDialog()">
+                        <el-icon><Plus /></el-icon>
+                        <span>{{ $tp('创建北向凭证') }}</span>
+                      </el-button>
+                    </div>
+                  </div>
+
+                  <div class="notice-banner" style="margin-bottom: 12px">
+                    {{ $tp('租户级 AppKey / AppSecret 北向凭证池可在多个设备模型间按需订阅共享；密钥落库采用 AES 密文存储并默认脱敏显示。') }}
+                  </div>
+
+                  <el-table :data="northboundApps" class="pro-table">
+                    <el-table-column :label="$tp('应用名称')" min-width="150">
+                      <template #default="{ row }">
+                        <div class="pro-two-line">
+                          <span class="pro-primary-text">{{ row.appName }}</span>
+                          <span class="pro-sub-text">{{ row.description || '-' }}</span>
+                        </div>
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="AppKey" min-width="175">
+                      <template #default="{ row }">
+                        <div class="nb-key-row">
+                          <code>{{ row.appKey }}</code>
+                          <el-button link type="primary" size="small" @click="copyText(row.appKey)">{{ $tp('复制') }}</el-button>
+                        </div>
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="AppSecret" width="130">
+                      <template #default="{ row }">
+                        <code>{{ row.appSecretMasked || 'sk_••••••••' }}</code>
+                      </template>
+                    </el-table-column>
+                    <el-table-column :label="$tp('订阅当前模型')" width="118" align="center">
+                      <template #default="{ row }">
+                        <el-switch
+                          :model-value="Boolean(row.subscribedToProduct)"
+                          @change="val => handleToggleNorthboundSub(row, val)"
+                        />
+                      </template>
+                    </el-table-column>
+                    <el-table-column :label="$tp('Webhook 回调')" min-width="180" show-overflow-tooltip>
+                      <template #default="{ row }">{{ row.webhookUrl || '-' }}</template>
+                    </el-table-column>
+                    <el-table-column :label="$tp('操作')" width="205" align="right">
+                      <template #default="{ row }">
+                        <el-button link type="warning" size="small" @click="handleRotateNorthboundSecret(row)">
+                          {{ $tp('轮换密钥') }}
+                        </el-button>
+                        <el-button link type="primary" size="small" @click="openNorthboundDialog(row)">
+                          <el-icon><EditPen /></el-icon>
+                        </el-button>
+                        <el-button link type="danger" size="small" @click="handleDeleteNorthboundApp(row.id)">
+                          <el-icon><Delete /></el-icon>
+                        </el-button>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+
+                  <div class="ddl-preview-box" style="margin-top: 14px">
+                    <div class="ddl-preview-header">
+                      <span class="hint-caption">{{ $tp('当前模型北向 HMAC-SHA256 Open API 对接示例') }}</span>
+                      <el-button size="small" link type="primary" @click="copyText(northboundCurlPreview)">{{ $tp('复制 cURL') }}</el-button>
+                    </div>
+                    <pre class="ddl-code">{{ northboundCurlPreview }}</pre>
+                  </div>
+                </template>
               </template>
 
               <!-- record -> Feed -->
@@ -1336,7 +1630,7 @@
                   <div class="pro-toolbar-left">
                     <span class="pro-section-title">{{ $tp('静态数据(JSON)') }}</span>
                     <el-select v-model="feedForm.deviceId" clearable :placeholder="$tp('仅校验格式（不写入设备数据）')" style="width: 240px">
-                      <el-option v-for="d in productDevices" :key="d.deviceId" :label="`${d.deviceName} (${d.deviceId})`" :value="d.deviceId" />
+                      <el-option v-for="d in bizSelectableDevices" :key="d.deviceId" :label="`${d.deviceName} (${d.deviceId})`" :value="d.deviceId" />
                     </el-select>
                   </div>
                   <div class="pro-toolbar-right">
@@ -1941,8 +2235,43 @@
           </el-radio-group>
         </el-form-item>
         <template v-if="triggerDialog.linkage">
-          <el-form-item :label="$tp('目标设备ID')"><el-input v-model="triggerDialog.form.linkageTargetDeviceId" /></el-form-item>
-          <el-form-item :label="$tp('联动指令')"><el-input v-model="triggerDialog.form.linkageServiceIdentifier" /></el-form-item>
+          <el-form-item :label="$tp('目标设备ID')">
+            <el-select
+              v-model="triggerDialog.form.linkageTargetDeviceId"
+              filterable
+              allow-create
+              default-first-option
+              clearable
+              style="width: 100%"
+              :placeholder="$tp('选择或输入跨模型联动目标设备')"
+              @change="onLinkageTargetChange"
+            >
+              <el-option
+                v-for="dev in linkageDeviceOptions"
+                :key="dev.deviceId"
+                :label="`${dev.deviceName} (${dev.deviceId}) · ${$tp(formatNodeType(dev.nodeType))}`"
+                :value="dev.deviceId"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="$tp('联动指令')">
+            <el-select
+              v-model="triggerDialog.form.linkageServiceIdentifier"
+              filterable
+              allow-create
+              default-first-option
+              clearable
+              style="width: 100%"
+              :placeholder="$tp('选择或输入目标设备服务指令')"
+            >
+              <el-option
+                v-for="svc in targetDeviceServiceOptions"
+                :key="svc.identifier"
+                :label="`${svc.name} (${svc.identifier})`"
+                :value="svc.identifier"
+              />
+            </el-select>
+          </el-form-item>
         </template>
       </el-form>
       <template #footer>
@@ -2639,12 +2968,122 @@
         <el-button class="pro-btn-primary" @click="copySqlText(ddlPreviewDialog.sql)">{{ $tp('复制建表 SQL') }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- Northbound App Create / Edit Dialog -->
+    <el-dialog
+      v-model="northboundDialog.visible"
+      :title="northboundDialog.form.id ? $tp('编辑北向凭证') : $tp('创建北向凭证')"
+      width="520px"
+      class="pro-dialog"
+      append-to-body
+    >
+      <el-form label-width="115px">
+        <el-form-item :label="$tp('应用名称')" required>
+          <el-input v-model="northboundDialog.form.appName" :placeholder="$tp('例如：智慧楼宇第三方系统')" />
+        </el-form-item>
+        <el-form-item :label="$tp('Webhook 回调')">
+          <el-input v-model="northboundDialog.form.webhookUrl" :placeholder="$tp('可选：https://example.com/hook（拒绝内网/回环）')" />
+        </el-form-item>
+        <el-form-item :label="$tp('订阅当前模型')">
+          <el-switch v-model="northboundDialog.subscribeCurrent" />
+        </el-form-item>
+        <el-form-item :label="$tp('备注说明')">
+          <el-input v-model="northboundDialog.form.description" :placeholder="$tp('可选：外部集成用途说明')" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button class="pro-btn-cancel" @click="northboundDialog.visible = false">{{ $tp('取消') }}</el-button>
+        <el-button class="pro-btn-confirm" :loading="northboundDialog.saving" @click="submitNorthboundApp">{{ $tp('确定') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- Northbound One-Time Secret Reveal Modal -->
+    <el-dialog
+      v-model="nbSecretModal.visible"
+      :title="$tp('请妥善保存北向应用密钥（仅显示一次）')"
+      width="520px"
+      class="pro-dialog"
+      append-to-body
+    >
+      <el-alert
+        type="warning"
+        :closable="false"
+        style="margin-bottom: 12px"
+        :title="$tp('关闭此窗口后仅展示脱敏密文；若遗失可通过“轮换密钥”重新签发。')"
+      />
+      <div class="nb-secret-box">
+        <div class="nb-secret-row">
+          <span>AppKey</span>
+          <code>{{ nbSecretModal.appKey }}</code>
+          <el-button link type="primary" @click="copyText(nbSecretModal.appKey)">{{ $tp('复制') }}</el-button>
+        </div>
+        <div class="nb-secret-row">
+          <span>AppSecret</span>
+          <code>{{ nbSecretModal.plainAppSecret }}</code>
+          <el-button link type="primary" @click="copyText(nbSecretModal.plainAppSecret)">{{ $tp('复制') }}</el-button>
+        </div>
+      </div>
+      <template #footer>
+        <el-button class="pro-btn-primary" @click="nbSecretModal.visible = false">{{ $tp('我已保存密钥') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <SubDeviceManagerDrawer
+      v-model="subDeviceDrawer.visible"
+      :parent-device="subDeviceDrawer.parentDevice"
+      @changed="refreshBizDevices"
+    />
+
+    <el-dialog
+      v-model="subParentDialog.visible"
+      :title="subParentDialog.mode === 'pick' ? $tp('选择挂载主设备') : $tp('先登记一台主设备')"
+      width="480px"
+      class="pro-dialog"
+      append-to-body
+    >
+      <template v-if="subParentDialog.mode === 'pick'">
+        <p style="margin: 0 0 12px; color: #475569; font-size: 13px;">
+          {{ $tp('当前模型下有多台主设备，请先选择要挂载子设备的主设备：') }}
+        </p>
+        <el-form label-width="96px">
+          <el-form-item :label="$tp('所属主设备')" required>
+            <el-select v-model="subParentDialog.selectedDeviceId" filterable style="width: 100%" :placeholder="$tp('请选择主设备')">
+              <el-option
+                v-for="dev in mainProductDevices"
+                :key="dev.deviceId"
+                :label="`${dev.deviceName} (${dev.deviceId})`"
+                :value="dev.deviceId"
+              />
+            </el-select>
+          </el-form-item>
+        </el-form>
+      </template>
+      <template v-else>
+        <p style="margin: 0 0 12px; color: #475569; font-size: 13px;">
+          {{ $tp('当前模型下还没有已登记的主设备，请先登记一台主设备，再为其添加子设备：') }}
+        </p>
+        <el-form label-width="96px">
+          <el-form-item :label="$tp('主设备名称')" required>
+            <el-input v-model.trim="subParentDialog.form.deviceName" :placeholder="$tp('例如：1号大门网关 / 边缘AI摄像机')" />
+          </el-form-item>
+          <el-form-item :label="$tp('主设备编号')">
+            <el-input v-model.trim="subParentDialog.form.deviceId" :placeholder="$tp('可选，留空自动生成')" />
+          </el-form-item>
+        </el-form>
+      </template>
+      <template #footer>
+        <el-button class="pro-btn-cancel" @click="subParentDialog.visible = false">{{ $tp('取消') }}</el-button>
+        <el-button class="pro-btn-confirm" :loading="subParentDialog.saving" @click="confirmSubParentDialog">
+          {{ subParentDialog.mode === 'pick' ? $tp('确定') : $tp('下一步：管理子设备') }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import '@/assets/style/pro-design.scss'
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -2660,6 +3099,7 @@ import {
   EditPen,
   FolderOpened,
   Grid,
+  Key,
   Loading,
   Monitor,
   Odometer,
@@ -2681,8 +3121,11 @@ import {
   deleteIotRoute,
   deleteIotSchedule,
   deleteIotTrigger,
+  deleteNorthboundApp,
+  createNorthboundApp,
   dryRunIotCodec,
   generateIotModelDescriptionWithOortCloud,
+  generateIotTslWithOortCloud,
   getIotIntegrationDoc,
   getIotProductTsl,
   getIotVideoIntegration,
@@ -2690,13 +3133,19 @@ import {
   listIotCodecs,
   listIotDevices,
   listIotGateways,
+  listIotReferencedTriggers,
   listIotRoutes,
+  listNorthboundApps,
+  rotateNorthboundAppSecret,
+  toggleNorthboundAppSubscription,
+  updateNorthboundApp,
   listIotScheduleLogs,
   listIotSchedules,
   listIotTraits,
   listIotTriggers,
   pollIotGatewayNow,
   publishIotProductTsl,
+  registerIotDevice,
   runIotScheduleNow,
   saveIotCodec,
   saveIotGateway,
@@ -2728,12 +3177,14 @@ import {
   formatGatewayProtocol,
   formatGatewayStatus,
   formatMqType,
+  formatNodeType,
   formatNotifyChannel,
   formatProtocol,
   formatTraitLabel,
   normalizeProtocolValue
 } from '@/utils/proLabels'
 import CommonExpressions from '@/components/commonExpressions.vue'
+import SubDeviceManagerDrawer from '@/components/SubDeviceManagerDrawer.vue'
 import { translatePhrase as tp } from '@/i18n'
 
 defineOptions({ name: 'DeviceModelEditor' })
@@ -2743,7 +3194,7 @@ const router = useRouter()
 const productId = computed(() => String(route.params.id || ''))
 
 const editorTabs = [
-  { key: 'info', label: '元件详情' },
+  { key: 'info', label: '详情' },
   { key: 'tsl', label: '创建主表' },
   { key: 'shadow', label: '创建状态表' },
   { key: 'control', label: '控制面板' },
@@ -2763,7 +3214,8 @@ const recordToTabs = [
   { key: 'file', label: '文件' },
   { key: 'triggers', label: '触发器' },
   { key: 'schedules', label: '定时任务' },
-  { key: 'm2m', label: 'M2M' }
+  { key: 'm2m', label: 'M2M' },
+  { key: 'northbound', label: '北向开放 (AppKey)' }
 ]
 
 const cycleOptions = [
@@ -2781,7 +3233,7 @@ const iconPresets = [
   { key: 'icon:switch', label: '智能开关', comp: SwitchButton },
   { key: 'icon:cpu', label: '边缘算力盒', comp: Cpu },
   { key: 'icon:monitor', label: '终端大屏', comp: Monitor },
-  { key: 'icon:grid', label: '通用元件', comp: Grid }
+  { key: 'icon:grid', label: '通用物模型', comp: Grid }
 ]
 
 const loading = ref(false)
@@ -2816,6 +3268,124 @@ const propKeyword = ref('')
 const selectedPropRows = ref([])
 
 const productDevices = ref([])
+const allTenantDevices = ref([])
+const productDeviceIdSet = computed(() => new Set(productDevices.value.map(d => d.deviceId).filter(Boolean)))
+const mainProductDevices = computed(() =>
+  productDevices.value.filter(d => !d.parentGatewayDeviceId || !productDeviceIdSet.value.has(d.parentGatewayDeviceId))
+)
+const attachedSubDevices = computed(() =>
+  allTenantDevices.value.filter(d => d.deviceId && d.parentGatewayDeviceId && productDeviceIdSet.value.has(d.parentGatewayDeviceId))
+)
+const bizSelectableDevices = computed(() => {
+  const seen = new Set()
+  const merged = []
+  for (const item of [...mainProductDevices.value, ...attachedSubDevices.value]) {
+    if (!item?.deviceId || seen.has(item.deviceId)) continue
+    seen.add(item.deviceId)
+    merged.push(item)
+  }
+  return merged
+})
+const subCountByParent = computed(() => {
+  const counts = {}
+  for (const sub of attachedSubDevices.value) {
+    const pid = String(sub.parentGatewayDeviceId || '').trim()
+    if (pid) counts[pid] = (counts[pid] || 0) + 1
+  }
+  return counts
+})
+const activeParentMainId = computed(() => {
+  const currentId = String(activeBizDeviceId.value || '').trim()
+  if (!currentId) return ''
+  if (mainProductDevices.value.some(d => d.deviceId === currentId)) return currentId
+  const sub = attachedSubDevices.value.find(d => d.deviceId === currentId)
+  return sub?.parentGatewayDeviceId || ''
+})
+const selectedMainDeviceId = computed({
+  get: () => activeParentMainId.value,
+  set: val => selectBizDevice(val || '')
+})
+const activeBizDeviceObj = computed(() => {
+  const currentId = String(activeBizDeviceId.value || '').trim()
+  if (!currentId) return null
+  return bizSelectableDevices.value.find(d => d.deviceId === currentId) || null
+})
+const isActiveBizSubDevice = computed(() => {
+  const currentId = String(activeBizDeviceId.value || '').trim()
+  return Boolean(currentId && attachedSubDevices.value.some(d => d.deviceId === currentId))
+})
+const activeBizDeviceLabel = computed(() => {
+  const dev = activeBizDeviceObj.value
+  if (!dev) return activeBizDeviceId.value
+  return `${dev.deviceName || dev.deviceId} (${dev.deviceId})`
+})
+const activeSubParentLabel = computed(() => {
+  const pid = activeParentMainId.value
+  if (!pid) return '-'
+  const parent = mainProductDevices.value.find(d => d.deviceId === pid)
+  return parent ? `${parent.deviceName || parent.deviceId} (${parent.deviceId})` : pid
+})
+const scopedAttachedSubDevices = computed(() => {
+  const pid = activeParentMainId.value
+  if (!pid) return attachedSubDevices.value
+  return attachedSubDevices.value.filter(s => s.parentGatewayDeviceId === pid)
+})
+const visibleAttachedSubDevices = computed(() => (
+  activeParentMainId.value ? scopedAttachedSubDevices.value : scopedAttachedSubDevices.value.slice(0, 4)
+))
+const hiddenSubDeviceCount = computed(() => (
+  activeParentMainId.value ? 0 : Math.max(0, scopedAttachedSubDevices.value.length - 4)
+))
+const subDeviceDrawer = reactive({ visible: false, parentDevice: {} })
+const subParentDialog = reactive({
+  visible: false,
+  mode: 'pick',
+  selectedDeviceId: '',
+  saving: false,
+  form: { deviceName: '', deviceId: '' }
+})
+const referencedTriggers = ref([])
+const northboundApps = ref([])
+const targetModelServicesCache = reactive({})
+const northboundDialog = reactive({
+  visible: false,
+  saving: false,
+  subscribeCurrent: true,
+  form: { id: '', appName: '', webhookUrl: '', description: '' }
+})
+const nbSecretModal = reactive({ visible: false, appKey: '', plainAppSecret: '' })
+
+const linkageDeviceOptions = computed(() => {
+  const list = [...allTenantDevices.value]
+  list.sort((a, b) => (a.productId === productId.value ? 1 : 0) - (b.productId === productId.value ? 1 : 0))
+  return list
+})
+
+const targetDeviceServiceOptions = computed(() => {
+  const devId = String(triggerDialog.form.linkageTargetDeviceId || '').trim()
+  if (!devId) return tsl.value?.services || []
+  const dev = allTenantDevices.value.find(d => d.deviceId === devId)
+  if (!dev?.productId) return tsl.value?.services || []
+  return targetModelServicesCache[dev.productId] || []
+})
+
+const northboundCurlPreview = computed(() => {
+  const activeKey = northboundApps.value[0]?.appKey || '<YOUR_APP_KEY>'
+  const devId = productDevices.value[0]?.deviceId || '<DEVICE_ID>'
+  return [
+    `# 查询当前模型设备列表 (${product.value?.name || productId.value})`,
+    `curl -sS "http://127.0.0.1:8080/open/v1/iot/devices?productId=${productId.value}" \\`,
+    `  -H "X-Vls-App-Key: ${activeKey}" \\`,
+    `  -H "X-Vls-Timestamp: $(date +%s%3N)" \\`,
+    `  -H "X-Vls-Nonce: $(uuidgen)" \\`,
+    `  -H "X-Vls-Signature: <HMAC_SHA256_SIGNATURE>"`,
+    ``,
+    `# 读取设备影子与下发控制指令`,
+    `curl -sS "http://127.0.0.1:8080/open/v1/iot/devices/${devId}/shadow"`,
+    `curl -sS -X POST "http://127.0.0.1:8080/open/v1/iot/devices/${devId}/commands" \\`,
+    `  -H "Content-Type: application/json" -d '{"serviceIdentifier":"toggle_relay","params":{"state":true}}'`
+  ].join('\n')
+})
 const codecs = ref([])
 const gateways = ref([])
 const gatewayProtocolFilter = ref('ALL')
@@ -3215,6 +3785,94 @@ function selectBizDevice(deviceId) {
   feedForm.deviceId = deviceId
 }
 
+function openSubDeviceDrawerFor(dev) {
+  if (!dev?.deviceId) return
+  subDeviceDrawer.parentDevice = {
+    deviceId: dev.deviceId,
+    deviceName: dev.deviceName || dev.deviceId,
+    ensured: true
+  }
+  subDeviceDrawer.visible = true
+}
+
+function handleOpenAddSubDevice() {
+  const currentId = String(activeBizDeviceId.value || '').trim()
+  if (currentId) {
+    const activeMain = mainProductDevices.value.find(d => d.deviceId === currentId)
+    if (activeMain) {
+      openSubDeviceDrawerFor(activeMain)
+      return
+    }
+    const activeSub = attachedSubDevices.value.find(d => d.deviceId === currentId)
+    if (activeSub) {
+      const parentMain = mainProductDevices.value.find(d => d.deviceId === activeSub.parentGatewayDeviceId)
+      openSubDeviceDrawerFor(parentMain || activeSub)
+      return
+    }
+  }
+  if (mainProductDevices.value.length === 1) {
+    openSubDeviceDrawerFor(mainProductDevices.value[0])
+    return
+  }
+  if (mainProductDevices.value.length > 1) {
+    subParentDialog.mode = 'pick'
+    subParentDialog.selectedDeviceId = mainProductDevices.value[0].deviceId
+    subParentDialog.visible = true
+    return
+  }
+  subParentDialog.mode = 'create_parent'
+  subParentDialog.form.deviceName = ''
+  subParentDialog.form.deviceId = ''
+  subParentDialog.visible = true
+}
+
+async function confirmSubParentDialog() {
+  if (subParentDialog.mode === 'pick') {
+    const target = mainProductDevices.value.find(d => d.deviceId === subParentDialog.selectedDeviceId)
+    if (!target) {
+      ElMessage.warning(tp('请选择所属主设备'))
+      return
+    }
+    subParentDialog.visible = false
+    openSubDeviceDrawerFor(target)
+    return
+  }
+  const deviceName = String(subParentDialog.form.deviceName || '').trim()
+  if (!deviceName) {
+    ElMessage.warning(tp('请输入主设备名称'))
+    return
+  }
+  subParentDialog.saving = true
+  try {
+    const res = await registerIotDevice({
+      productId: productId.value,
+      nodeType: product.value.nodeType === 'GATEWAY' ? 'GATEWAY' : 'DIRECT',
+      deviceName,
+      deviceId: String(subParentDialog.form.deviceId || '').trim() || undefined
+    })
+    ElMessage.success(tp('已创建主设备'))
+    await refreshBizDevices()
+    subParentDialog.visible = false
+    const created = res?.data || mainProductDevices.value.find(d => d.deviceName === deviceName) || mainProductDevices.value[0]
+    if (created) openSubDeviceDrawerFor(created)
+  } finally {
+    subParentDialog.saving = false
+  }
+}
+
+async function refreshBizDevices() {
+  const [devRes, allDevRes] = await Promise.allSettled([
+    listIotDevices({ productId: productId.value }),
+    listIotDevices()
+  ])
+  if (devRes.status === 'fulfilled') productDevices.value = devRes.value?.data || []
+  if (allDevRes.status === 'fulfilled') allTenantDevices.value = allDevRes.value?.data || []
+  if (activeBizDeviceId.value && !bizSelectableDevices.value.some(d => d.deviceId === activeBizDeviceId.value)) {
+    activeBizDeviceId.value = ''
+    feedForm.deviceId = ''
+  }
+}
+
 function switchBizChannel(ch) {
   bizChannel.value = ch
   selectedProtocol.value = ch === 'file' ? 'oss_signed' : (ch === 'av' ? 'av_vlstream' : 'mqtt')
@@ -3305,7 +3963,7 @@ function handleAiPickIcon() {
   }
   product.value.iconUrl = picked
   const preset = iconPresets.find(i => i.key === picked)
-  ElMessage.success(`${tp('AI 已推荐并应用图标')}：${tp(preset?.label || '通用元件')}`)
+  ElMessage.success(`${tp('AI 已推荐并应用图标')}：${tp(preset?.label || '通用物模型')}`)
 }
 
 function appendDetailSnippet(snippet) {
@@ -3556,15 +4214,18 @@ async function copyText(txt) {
 async function loadAll() {
   loading.value = true
   try {
-    const [tslRes, traitsRes, devRes, codecRes, gwRes, trigRes, schedRes, routeRes, docRes, avRes] = await Promise.allSettled([
+    const [tslRes, traitsRes, devRes, allDevRes, codecRes, gwRes, trigRes, refTrigRes, schedRes, routeRes, nbRes, docRes, avRes] = await Promise.allSettled([
       getIotProductTsl(productId.value),
       listIotTraits(),
       listIotDevices({ productId: productId.value }),
+      listIotDevices(),
       listIotCodecs(productId.value),
       listIotGateways(productId.value),
       listIotTriggers(productId.value),
+      listIotReferencedTriggers(productId.value),
       listIotSchedules(productId.value),
       listIotRoutes(productId.value),
+      listNorthboundApps({ productId: productId.value }),
       getIotIntegrationDoc(productId.value),
       getIotVideoIntegration(productId.value)
     ])
@@ -3579,40 +4240,18 @@ async function loadAll() {
       }
       tsl.value = tslRes.value.data.tsl || { properties: [], events: [], services: [] }
       selectedTraits.value = Array.isArray(tslRes.value.data.traitCodes) ? tslRes.value.data.traitCodes : []
-      const sample = {}
-      for (const p of tsl.value.properties || []) {
-        if (p.dataType === 'BOOL') {
-          sample[p.identifier] = true
-        } else if (p.dataType === 'STRING') {
-          sample[p.identifier] = 'ok'
-        } else if (p.dataType === 'JSON') {
-          sample[p.identifier] = {}
-        } else if (p.dataType === 'ENUM') {
-          const enumKeys = Object.keys(p.specs?.enumMap || {})
-          sample[p.identifier] = enumKeys.length ? enumKeys[0] : 'default'
-        } else {
-          const min = p.specs?.min !== undefined && p.specs?.min !== null && p.specs?.min !== '' ? Number(p.specs.min) : null
-          const max = p.specs?.max !== undefined && p.specs?.max !== null && p.specs?.max !== '' ? Number(p.specs.max) : null
-          let val = 25
-          if (min !== null && max !== null) {
-            if (val < min || val > max) val = Math.round(((min + max) / 2) * 10) / 10
-          } else if (min !== null && val < min) {
-            val = min
-          } else if (max !== null && val > max) {
-            val = max
-          }
-          sample[p.identifier] = val
-        }
-      }
-      feedForm.jsonText = JSON.stringify(sample, null, 2)
+      rebuildFeedSampleJson()
     }
     if (traitsRes.status === 'fulfilled') allTraits.value = traitsRes.value?.data || []
     if (devRes.status === 'fulfilled') productDevices.value = devRes.value?.data || []
+    if (allDevRes.status === 'fulfilled') allTenantDevices.value = allDevRes.value?.data || []
     if (codecRes.status === 'fulfilled') codecs.value = codecRes.value?.data || []
     if (gwRes.status === 'fulfilled') gateways.value = gwRes.value?.data || []
     if (trigRes.status === 'fulfilled') triggers.value = trigRes.value?.data || []
+    if (refTrigRes.status === 'fulfilled') referencedTriggers.value = Array.isArray(refTrigRes.value?.data) ? refTrigRes.value.data : []
     if (schedRes.status === 'fulfilled') schedules.value = schedRes.value?.data || []
     if (routeRes.status === 'fulfilled') routes.value = routeRes.value?.data || []
+    if (nbRes.status === 'fulfilled') northboundApps.value = Array.isArray(nbRes.value?.data) ? nbRes.value.data : []
     if (docRes.status === 'fulfilled') integrationDoc.value = docRes.value?.data || null
     if (avRes.status === 'fulfilled') videoIntegration.value = avRes.value?.data || null
   } finally {
@@ -3627,6 +4266,146 @@ async function saveProductInfo() {
 }
 
 const aiGeneratingSummary = ref(false)
+const aiGeneratingTsl = ref(false)
+const aiTslPopoverVisible = ref(false)
+const aiTslForm = reactive({
+  userHint: '',
+  mode: 'MERGE'
+})
+const aiTslFeedback = ref(null)
+const aiTslError = ref('')
+const aiTslUndoSnapshot = ref(null)
+const autoAiTslTriggeredIds = new Set()
+
+function rebuildFeedSampleJson() {
+  const sample = {}
+  for (const p of tsl.value?.properties || []) {
+    if (p.dataType === 'BOOL') {
+      sample[p.identifier] = true
+    } else if (p.dataType === 'STRING') {
+      sample[p.identifier] = 'ok'
+    } else if (p.dataType === 'JSON') {
+      sample[p.identifier] = {}
+    } else if (p.dataType === 'ENUM') {
+      const enumKeys = Object.keys(p.specs?.enumMap || {})
+      sample[p.identifier] = enumKeys.length ? enumKeys[0] : 'default'
+    } else {
+      const min = p.specs?.min !== undefined && p.specs?.min !== null && p.specs?.min !== '' ? Number(p.specs.min) : null
+      const max = p.specs?.max !== undefined && p.specs?.max !== null && p.specs?.max !== '' ? Number(p.specs.max) : null
+      let val = 25
+      if (min !== null && max !== null) {
+        if (val < min || val > max) val = Math.round(((min + max) / 2) * 10) / 10
+      } else if (min !== null && val < min) {
+        val = min
+      } else if (max !== null && val > max) {
+        val = max
+      }
+      sample[p.identifier] = val
+    }
+  }
+  feedForm.jsonText = JSON.stringify(sample, null, 2)
+}
+
+async function runAiGenerateTsl({ mode = 'MERGE', userHint = '', auto = false } = {}) {
+  const modelName = String(product.value?.name || '').trim()
+  if (!modelName) {
+    if (!auto) ElMessage.warning(tp('请输入设备模型名称'))
+    return
+  }
+  aiGeneratingTsl.value = true
+  aiTslError.value = ''
+  try {
+    const previousSnapshot = {
+      properties: JSON.parse(JSON.stringify(tsl.value?.properties || [])),
+      events: JSON.parse(JSON.stringify(tsl.value?.events || [])),
+      services: JSON.parse(JSON.stringify(tsl.value?.services || []))
+    }
+    const res = await generateIotTslWithOortCloud({
+      productId: productId.value,
+      name: modelName,
+      vendor: product.value?.vendor,
+      nodeType: product.value?.nodeType,
+      protocolType: product.value?.protocolType,
+      traitCodes: selectedTraits.value,
+      description: product.value?.description,
+      detailHtml: product.value?.detailHtml,
+      userHint: String(userHint || '').trim() || undefined,
+      existingTslJson: JSON.stringify(tsl.value || { properties: [], events: [], services: [] }),
+      mode
+    })
+    const data = res?.data || {}
+    if (data.tsl) {
+      aiTslUndoSnapshot.value = previousSnapshot
+      tsl.value = data.tsl
+      rebuildFeedSampleJson()
+      await saveIotProductTsl(productId.value, {
+        tslJson: JSON.stringify(tsl.value),
+        traitCodes: selectedTraits.value
+      })
+      const counts = {
+        addedProperties: Number(data.addedProperties || 0),
+        addedEvents: Number(data.addedEvents || 0),
+        addedServices: Number(data.addedServices || 0),
+        skippedDuplicates: Number(data.skippedDuplicates || 0)
+      }
+      aiTslFeedback.value = {
+        mode,
+        summary: data.summary || '',
+        ...counts
+      }
+      if (!auto) {
+        ElMessage.success(
+          `${tp('AI 已自动生成物模型字段')} (+${counts.addedProperties} ${tp('属性')} / +${counts.addedEvents} ${tp('事件')} / +${counts.addedServices} ${tp('控制指令')})`
+        )
+      }
+    }
+  } catch (err) {
+    const msg = String(err?.message || '')
+    const friendly = msg.includes('OortCloud')
+      ? tp('请先点击右上角 OortCloud 完成登录授权，或在「大模型管理」中授权 OortCloud')
+      : (msg || tp('生成失败'))
+    aiTslError.value = friendly
+    if (!auto) ElMessage.warning(friendly)
+  } finally {
+    aiGeneratingTsl.value = false
+  }
+}
+
+async function submitManualAiTsl() {
+  aiTslPopoverVisible.value = false
+  await runAiGenerateTsl({
+    mode: aiTslForm.mode,
+    userHint: aiTslForm.userHint,
+    auto: false
+  })
+}
+
+async function undoAiGenerateTsl() {
+  if (!aiTslUndoSnapshot.value) return
+  tsl.value = JSON.parse(JSON.stringify(aiTslUndoSnapshot.value))
+  rebuildFeedSampleJson()
+  await saveIotProductTsl(productId.value, {
+    tslJson: JSON.stringify(tsl.value),
+    traitCodes: selectedTraits.value
+  })
+  aiTslUndoSnapshot.value = null
+  aiTslFeedback.value = null
+  ElMessage.success(tp('已撤销本次 AI 生成并恢复原有主表'))
+}
+
+async function triggerAutoAiTslIfNeeded(forceFromCreate = false) {
+  if (loading.value || aiGeneratingTsl.value) return
+  const pid = String(product.value?.id || productId.value || '').trim()
+  const modelName = String(product.value?.name || '').trim()
+  if (!pid || !modelName || autoAiTslTriggeredIds.has(pid)) return
+  const isEmptyTsl =
+    !(tsl.value?.properties?.length) &&
+    !(tsl.value?.events?.length) &&
+    !(tsl.value?.services?.length)
+  if (!forceFromCreate && !isEmptyTsl) return
+  autoAiTslTriggeredIds.add(pid)
+  await runAiGenerateTsl({ mode: 'MERGE', auto: true })
+}
 
 async function handleGenerateDetailSummary() {
   const modelName = String(product.value?.name || '').trim()
@@ -3757,6 +4536,100 @@ function applyAlarmTemplatePreset(val) {
   }
 }
 
+function resolveTenantDeviceName(devId) {
+  const found = allTenantDevices.value.find(d => d.deviceId === devId)
+  return found?.deviceName || devId || '-'
+}
+
+async function onLinkageTargetChange(targetDeviceId) {
+  const dev = allTenantDevices.value.find(d => d.deviceId === targetDeviceId)
+  const prodId = dev?.productId
+  if (!prodId) return
+  if (!targetModelServicesCache[prodId]) {
+    try {
+      const res = await getIotProductTsl(prodId)
+      const svcs = res?.data?.tsl?.services
+      targetModelServicesCache[prodId] = Array.isArray(svcs) ? svcs : []
+    } catch {
+      targetModelServicesCache[prodId] = []
+    }
+  }
+  const available = targetModelServicesCache[prodId]
+  if (available.length && !available.some(s => s.identifier === triggerDialog.form.linkageServiceIdentifier)) {
+    triggerDialog.form.linkageServiceIdentifier = available[0].identifier
+  }
+}
+
+function openNorthboundDialog(row = null) {
+  northboundDialog.subscribeCurrent = row ? Boolean(row.subscribedToProduct) : true
+  northboundDialog.form = row
+    ? {
+        id: row.id,
+        appName: row.appName || '',
+        webhookUrl: row.webhookUrl || '',
+        description: row.description || ''
+      }
+    : { id: '', appName: '', webhookUrl: '', description: '' }
+  northboundDialog.visible = true
+}
+
+async function submitNorthboundApp() {
+  if (!String(northboundDialog.form.appName || '').trim()) {
+    ElMessage.warning(tp('请输入应用名称'))
+    return
+  }
+  northboundDialog.saving = true
+  try {
+    if (northboundDialog.form.id) {
+      await updateNorthboundApp(northboundDialog.form.id, {
+        appName: northboundDialog.form.appName.trim(),
+        webhookUrl: northboundDialog.form.webhookUrl?.trim() || '',
+        description: northboundDialog.form.description?.trim() || ''
+      })
+      await toggleNorthboundAppSubscription(northboundDialog.form.id, productId.value, northboundDialog.subscribeCurrent)
+      ElMessage.success(tp('北向凭证已更新'))
+    } else {
+      const res = await createNorthboundApp({
+        appName: northboundDialog.form.appName.trim(),
+        webhookUrl: northboundDialog.form.webhookUrl?.trim() || '',
+        description: northboundDialog.form.description?.trim() || '',
+        subscribedProductIds: northboundDialog.subscribeCurrent ? [productId.value] : []
+      })
+      const created = res?.data || {}
+      nbSecretModal.appKey = created.appKey || ''
+      nbSecretModal.plainAppSecret = created.plainAppSecret || ''
+      nbSecretModal.visible = true
+      ElMessage.success(tp('北向凭证已创建'))
+    }
+    northboundDialog.visible = false
+    const listRes = await listNorthboundApps({ productId: productId.value })
+    northboundApps.value = Array.isArray(listRes?.data) ? listRes.data : []
+  } finally {
+    northboundDialog.saving = false
+  }
+}
+
+async function handleToggleNorthboundSub(row, subscribed) {
+  await toggleNorthboundAppSubscription(row.id, productId.value, Boolean(subscribed))
+  row.subscribedToProduct = Boolean(subscribed)
+  ElMessage.success(subscribed ? tp('已启用当前模型北向订阅') : tp('已取消当前模型北向订阅'))
+}
+
+async function handleRotateNorthboundSecret(row) {
+  const res = await rotateNorthboundAppSecret(row.id)
+  const rotated = res?.data || {}
+  nbSecretModal.appKey = rotated.appKey || row.appKey
+  nbSecretModal.plainAppSecret = rotated.plainAppSecret || ''
+  nbSecretModal.visible = true
+  ElMessage.success(tp('密钥轮换成功'))
+}
+
+async function handleDeleteNorthboundApp(id) {
+  await deleteNorthboundApp(id)
+  northboundApps.value = northboundApps.value.filter(item => item.id !== id)
+  ElMessage.success(tp('北向凭证已删除'))
+}
+
 function openTriggerDialog(enableLinkage = false, row = null) {
   const isEdit = row && row.id
   triggerDialog.linkage = isEdit ? Number(row.linkageEnabled) === 1 : Boolean(enableLinkage)
@@ -3792,6 +4665,9 @@ function openTriggerDialog(enableLinkage = false, row = null) {
         linkageTargetDeviceId: '',
         linkageServiceIdentifier: ''
       }
+  if (triggerDialog.form.linkageTargetDeviceId) {
+    void onLinkageTargetChange(triggerDialog.form.linkageTargetDeviceId)
+  }
   triggerDialog.visible = true
 }
 
@@ -4886,8 +5762,37 @@ async function submitRestream() {
 }
 
 
+watch(activeTab, tab => {
+  if (tab === 'tsl') {
+    void triggerAutoAiTslIfNeeded(false)
+  }
+})
+
+watch(productId, () => {
+  aiTslFeedback.value = null
+  aiTslError.value = ''
+  aiTslUndoSnapshot.value = null
+})
+
 onMounted(() => {
-  void loadAll()
+  const qTab = String(route.query?.tab || '')
+  if (['info', 'tsl', 'shadow', 'control', 'biz'].includes(qTab)) {
+    activeTab.value = qTab
+  }
+  const autoFromCreate = route.query?.autoAiTsl === '1'
+  if (autoFromCreate) {
+    const nextQuery = { ...route.query }
+    delete nextQuery.autoAiTsl
+    router.replace({ path: route.path, query: nextQuery })
+  }
+  void loadAll().then(() => {
+    if (autoFromCreate) {
+      activeTab.value = 'tsl'
+      void triggerAutoAiTslIfNeeded(true)
+    } else if (activeTab.value === 'tsl') {
+      void triggerAutoAiTslIfNeeded(false)
+    }
+  })
 })
 
 onBeforeUnmount(() => {
@@ -5595,5 +6500,468 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.m2m-ref-panel {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px dashed #cbd5e1;
+}
+
+.m2m-ref-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.nb-key-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nb-key-row code,
+.nb-secret-row code {
+  background: #f1f5f9;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  color: #0f172a;
+}
+
+.nb-secret-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.nb-secret-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.nb-secret-row span {
+  width: 78px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.pro-device-chip.is-sub-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #f8fbff;
+  border-color: #d5e4ff;
+  color: #334155;
+}
+
+.pro-device-chip.is-sub-chip:hover {
+  background: #edf4ff;
+  border-color: #93b8ff;
+  color: #1d4ed8;
+}
+
+.pro-device-chip.is-sub-chip.is-active,
+.pro-device-chip.is-sub-chip.is-active:hover {
+  background: #2468f2;
+  border-color: #2468f2;
+  color: #ffffff;
+  font-weight: 500;
+  box-shadow: 0 2px 8px rgba(36, 104, 242, 0.24);
+}
+
+.pro-device-chip.is-sub-chip .sub-chip-prefix {
+  color: #2468f2;
+  font-weight: 500;
+}
+
+.pro-device-chip.is-sub-chip.is-active .sub-chip-prefix,
+.pro-device-chip.is-sub-chip.is-active:hover .sub-chip-prefix {
+  color: #ffffff;
+}
+
+.pro-device-chip.is-add-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-style: dashed;
+  border-color: #2468f2;
+  background: #f5f9ff;
+  color: #2468f2;
+  font-weight: 500;
+}
+
+.pro-device-chip.is-add-sub:hover {
+  background: #e8f0fe;
+  border-color: #1d54c8;
+  color: #1d54c8;
+}
+
+.biz-scope-bar {
+  background: linear-gradient(180deg, #fafcff 0%, #f5f8fd 100%);
+  border: 1px solid #e4ebf6;
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+}
+
+.biz-scope-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.biz-scope-main,
+.biz-scope-subs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.biz-scope-pill {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 7px;
+  border: 1px solid #dbe4f2;
+  background: #ffffff;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.biz-scope-pill:hover {
+  border-color: #2468f2;
+  color: #2468f2;
+}
+
+.biz-scope-pill.is-active,
+.biz-scope-pill.is-active:hover {
+  background: #2468f2;
+  border-color: #2468f2;
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(36, 104, 242, 0.22);
+}
+
+.biz-count-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #eef3fb;
+  color: #2468f2;
+}
+
+.biz-scope-pill.is-active .biz-count-badge {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.biz-scope-divider {
+  width: 1px;
+  height: 18px;
+  background: #dce4f0;
+}
+
+.biz-main-select {
+  width: 280px;
+  max-width: 100%;
+}
+
+.biz-opt-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+}
+
+.biz-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.biz-status-dot.is-online {
+  background: #10b981;
+}
+
+.biz-status-dot.is-offline {
+  background: #94a3b8;
+}
+
+.biz-opt-name {
+  font-size: 13px;
+  color: #1e293b;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.biz-opt-id {
+  font-size: 12px;
+  color: #94a3b8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.biz-opt-sub {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #eef3fb;
+  color: #2468f2;
+  flex-shrink: 0;
+}
+
+.biz-subs-label {
+  font-size: 12px;
+  color: #64748b;
+  font-weight: 500;
+}
+
+.biz-empty-sub {
+  font-size: 12px;
+  color: #94a3b8;
+  padding: 0 4px;
+}
+
+.pro-device-chip.is-sub-overflow {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
+  padding: 0 10px;
+  font-weight: 500;
+}
+
+.pro-device-chip.is-sub-overflow:hover {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+  color: #1e293b;
+}
+
+.biz-scope-caption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed #e2e8f0;
+  font-size: 12px;
+  color: #475569;
+  line-height: 1.45;
+}
+
+.biz-caption-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.biz-caption-dot.is-blueprint {
+  background: #2468f2;
+}
+
+.biz-caption-dot.is-device {
+  background: #10b981;
+}
+
+.biz-caption-dot.is-sub {
+  background: #8b5cf6;
+}
+
+.pro-btn-ai-magic {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 7px;
+  border: 1px solid #c7d7fe;
+  background: linear-gradient(135deg, #eef4ff 0%, #f3efff 100%);
+  color: #2468f2;
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.pro-btn-ai-magic:hover:not(:disabled) {
+  border-color: #2468f2;
+  background: linear-gradient(135deg, #e2ecff 0%, #ebe5ff 100%);
+  box-shadow: 0 2px 8px rgba(36, 104, 242, 0.16);
+}
+
+.pro-btn-ai-magic:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.ai-tsl-pop-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ai-tsl-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.ai-tsl-pop-desc {
+  margin: 0;
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.5;
+}
+
+.ai-tsl-pop-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-tsl-pop-field > label {
+  font-size: 12px;
+  font-weight: 500;
+  color: #334155;
+}
+
+.ai-tsl-pop-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.ai-tsl-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 9px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ai-tsl-banner.is-loading-state {
+  background: linear-gradient(90deg, #eff5ff 0%, #f5f3ff 50%, #eff5ff 100%);
+  border: 1px solid #d5e3fe;
+  color: #2468f2;
+}
+
+.ai-tsl-banner.is-success-state {
+  background: #f5f9ff;
+  border: 1px solid #d7e4fd;
+  color: #1e293b;
+}
+
+.ai-tsl-banner.is-error-state {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+}
+
+.ai-tsl-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ai-banner-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ai-banner-dot.is-ok {
+  background: #10b981;
+}
+
+.ai-banner-dot.is-warn {
+  background: #f59e0b;
+}
+
+.ai-tsl-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ai-tsl-banner-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ai-count-chip {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #e6efff;
+  color: #2468f2;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ai-summary-inline {
+  color: #475569;
+}
+
+.ai-tsl-banner-sub {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.ai-tsl-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ai-banner-close {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.ai-banner-close:hover {
+  color: #475569;
 }
 </style>

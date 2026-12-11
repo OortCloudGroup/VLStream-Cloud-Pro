@@ -457,16 +457,9 @@ export const simulateIotFeed = (productId, data) => request({
   data
 })
 
-export const generateIotModelDescription = (data) => request({
-  url: '/vls/iot/products/ai/generate-description',
-  method: 'post',
-  data,
-  timeout: 90000
-})
-
-export async function generateIotModelDescriptionWithOortCloud(data) {
+async function withOortCloudRetry(callApi) {
   try {
-    return await generateIotModelDescription(data)
+    return await callApi()
   } catch (err) {
     const msg = String(err?.message || '')
     if (!msg.includes('OortCloud')) {
@@ -476,7 +469,7 @@ export async function generateIotModelDescriptionWithOortCloud(data) {
       const tenantMode = getPlatformAccessToken() ? 'multi' : 'single'
       const synced = await syncLlmAuthorization(tenantMode, { automatic: true })
       if (synced?.authorized) {
-        return await generateIotModelDescription(data)
+        return await callApi()
       }
     } catch {
       // Fall through and let caller guide the user to authorize OortCloud.
@@ -484,6 +477,26 @@ export async function generateIotModelDescriptionWithOortCloud(data) {
     throw err
   }
 }
+
+export const generateIotModelDescription = (data) => request({
+  url: '/vls/iot/products/ai/generate-description',
+  method: 'post',
+  data,
+  timeout: 90000
+})
+
+export const generateIotModelDescriptionWithOortCloud = (data) =>
+  withOortCloudRetry(() => generateIotModelDescription(data))
+
+export const generateIotTsl = (data) => request({
+  url: '/vls/iot/products/ai/generate-tsl',
+  method: 'post',
+  data,
+  timeout: 90000
+})
+
+export const generateIotTslWithOortCloud = (data) =>
+  withOortCloudRetry(() => generateIotTsl(data))
 
 export const listNorthboundApps = (params = {}) => request({
   url: '/vls/iot/northbound-apps',
