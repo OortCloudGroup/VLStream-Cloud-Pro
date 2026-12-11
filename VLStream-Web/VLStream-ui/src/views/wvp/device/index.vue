@@ -99,6 +99,7 @@
             <div class="new_table_svg_group" v-if="checkPermi(['wvp:device:channels'])" @click="showChannelList(scope.row)">
               <span>{{ $tp('通道') }}</span>
             </div>
+            <SubDeviceActionButton variant="table-group" :device-id="scope.row.deviceId" :device-name="scope.row.name || scope.row.deviceId" protocol="GB28181" :row-id="scope.row.id || scope.row.deviceId" />
             <div class="new_table_svg_group" v-if="checkPermi(['wvp:device:edit'])" @click="handleUpdate(scope.row)">
               <span>{{ $tp('修改') }}</span>
             </div>
@@ -267,6 +268,7 @@
 import GbHelpDialog from '@/components/GbHelpDialog.vue'
 import { EditPen, QuestionFilled } from '@element-plus/icons-vue'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
+import SubDeviceActionButton from '@/components/SubDeviceActionButton.vue'
 import {checkPermi} from "@/utils/wvpPermission";
 import MapLocation from "@/components/MapLocation/index.vue";
 import {

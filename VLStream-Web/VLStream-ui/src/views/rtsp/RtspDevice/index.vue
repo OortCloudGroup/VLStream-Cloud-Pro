@@ -74,6 +74,7 @@
         <template #default="scope">
           <div class="operateAppBox flexRowAC" @click.stop>
             <PlatformRecordingActions protocol="RTSP" :row-id="scope.row.id" />
+            <SubDeviceActionButton variant="table-group" :device-id="scope.row.streamId || `rtsp-${scope.row.id}`" :device-name="scope.row.name || scope.row.ip || String(scope.row.id)" protocol="RTSP" :row-id="scope.row.id" :stream-url="scope.row.url || ''" />
             <div class="new_table_svg_group" @click="handleView(scope.row)" v-hasPermi="['rtsp:RtspDevice:view']">
               <span>{{ $tp('播放') }}</span>
             </div>
@@ -324,6 +325,7 @@ import { translatePhrase as uiText } from '@/i18n'
 
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
 import PlatformRecordingActions from '@/components/PlatformRecordingActions.vue'
+import SubDeviceActionButton from '@/components/SubDeviceActionButton.vue'
 import {
   addDetection,
   addRtspDevice,

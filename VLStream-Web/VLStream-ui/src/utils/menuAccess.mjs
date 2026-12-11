@@ -18,6 +18,7 @@ const existingPermissions = {
   '/service-mall/cloud-storage': 'vls:mall:cloud-storage',
   '/service-mall/traffic-plan': 'vls:mall:traffic',
   '/service-mall/smart-services': 'vls:mall:smart-service',
+  '/other-devices': 'vls:iot:device:list',
   '/device-models': 'vls:iot:product:list',
   '/iot-scene-linkage': 'vls:iot:linkage:list',
   '/iot-open-platform': 'vls:iot:openapi:list'
@@ -25,7 +26,7 @@ const existingPermissions = {
 
 export const pagePaths = [
   '/service-mall/cloud-storage', '/service-mall/traffic-plan', '/service-mall/smart-services',
-  '/device-models', '/iot-scene-linkage', '/iot-open-platform',
+  '/other-devices', '/device-models', '/iot-scene-linkage', '/iot-open-platform',
   '/cloud-algorithm-config',
   '/video-square', '/video-playback', '/device-management', '/vlstream/device',
   '/isup/isupDevice', '/ehome/device', '/rtsp/rtspDevice', '/onvif/cameraManage',
@@ -67,7 +68,7 @@ const routeAliases = {
   '/device-ai-event': ['/device-management'],
   '/camera-settings': ['/device-management'],
   '/device-models/:id/edit': ['/device-models'],
-  '/iot-devices/:deviceId': ['/device-models', ...devicePages],
+  '/iot-devices/:deviceId': ['/other-devices', '/device-models', ...devicePages],
   '/dahua/dahuaDevice': devicePages,
   '/channel/list/index/:deviceId/:parentChannelId?': ['/gbmanger/device'],
   '/channel/gbRecordDetail/index/:deviceId/:channelId': ['/gbmanger/device'],

@@ -122,6 +122,11 @@
 
       <el-dialog v-model="detailVisible" class="locale-dialog locale-dialog--wide" :title="$tp('设备详情')" destroy-on-close>
         <div v-loading="detailLoading">
+          <el-tabs v-if="detailSubDevices.length > 0" v-model="detailActiveTab" class="detail-device-tabs">
+            <el-tab-pane :label="$tp('主设备')" name="main" />
+            <el-tab-pane :label="`${$tp('子设备')} (${detailSubDevices.length})`" name="sub" />
+          </el-tabs>
+          <div v-show="detailSubDevices.length === 0 || detailActiveTab === 'main'">
         <el-descriptions v-if="detailDevice" :column="2" border>
           <el-descriptions-item :label="$tp('设备名称')">{{ detailDevice.deviceName || '-' }}</el-descriptions-item>
           <el-descriptions-item :label="$tp('设备 ID')">{{ detailDevice.deviceId || '-' }}</el-descriptions-item>
@@ -211,6 +216,14 @@
             <template #default="{ row }">{{ row.sourceUrl || row.url || $tp('未上报') }}</template>
           </el-table-column>
         </el-table>
+          </div>
+          <SubDeviceDetailPanel
+            v-if="detailSubDevices.length > 0 && detailActiveTab === 'sub'"
+            :parent-device-id="detailParentIotId"
+            :sub-devices="detailSubDevices"
+            @updated="refreshDetailSubDevices"
+            @navigate="detailVisible = false"
+          />
         </div>
       </el-dialog>
       <DeviceModelDrawer v-model="modelDeployVisible" :device="detailDevice"
@@ -279,7 +292,9 @@ import { Search } from '@element-plus/icons-vue'
 import CameraRtcPlayer from '@/components/CameraRtcPlayer.vue'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
 import PlatformRecordingActions from '@/components/PlatformRecordingActions.vue'
+import SubDeviceDetailPanel from '@/components/SubDeviceDetailPanel.vue'
 import RtcPlayer from '@/components/rtcPlayer/index.vue'
+import { fetchTenantSubDeviceIndex, findSubDevicesForRow } from '@/utils/subDeviceIndexStore'
 import { capabilityText, deviceBootTimeText, deviceOnlineDurationText, deviceLocationText, formatDeviceTime, modelStatusText, parseSnapshot } from '@/utils/deviceStateDisplay'
 import { parseCameraRtcConfig } from '@/utils/oplayer'
 import { queryDeviceModels, deleteDeviceModel } from '@/api/deviceModels'
@@ -338,6 +353,9 @@ watch(detailVisible, (visible) => {
 onBeforeUnmount(() => clearInterval(detailClockTimer))
 const detailLoading = ref(false)
 const detailStreams = ref([])
+const detailActiveTab = ref('main')
+const detailSubDevices = ref([])
+const detailParentIotId = ref('')
 const firmwareDetail = ref(null)
 const deployingFirmware = ref(false)
 const cancellingTask = ref(false)
@@ -549,6 +567,34 @@ function reset() {
 function handleSelectionChange(selection) { classificationDeviceKeys.value = selection.map(item => String(item.id)) }
 function handleClassificationFilter(filter) { Object.assign(query, filter, { pageNum: 1 }); loadDevices() }
 
+async function loadDetailSubDevices(device, session, { force = true } = {}) {
+  if (!device) return
+  try {
+    const index = await fetchTenantSubDeviceIndex({ force })
+    if (!modelSessionCurrent(session)) return
+    const matched = findSubDevicesForRow(index, {
+      deviceId: device.deviceId,
+      protocol: 'VLSTREAM',
+      rowId: device.id
+    })
+    detailParentIotId.value = matched.parentIotDeviceId
+    detailSubDevices.value = matched.subDevices
+    if (matched.subDevices.length === 0) {
+      detailActiveTab.value = 'main'
+    }
+  } catch {
+    if (!modelSessionCurrent(session)) return
+    detailParentIotId.value = ''
+    detailSubDevices.value = []
+    detailActiveTab.value = 'main'
+  }
+}
+
+function refreshDetailSubDevices() {
+  if (!currentDevice.value) return
+  void loadDetailSubDevices(currentDevice.value, modelSession, { force: true })
+}
+
 async function openDetail(device) {
   const session = ++modelSession
   detailIdentity = captureComputeIdentity()
@@ -558,6 +604,9 @@ async function openDetail(device) {
   modelBusy.value = ''
   modelDeployVisible.value = false
   currentDevice.value = device
+  detailActiveTab.value = 'main'
+  detailSubDevices.value = []
+  detailParentIotId.value = ''
   remoteManagementVisible.value = false
   remoteManagementStatus.value = null
   firmwareDetail.value = null
@@ -565,6 +614,7 @@ async function openDetail(device) {
   firmwareVisible.value = false
   detailVisible.value = true
   detailLoading.value = true
+  void loadDetailSubDevices(device, session, { force: true })
   try {
     const [streamsResult, detailResult] = await Promise.all([
       getMqttDeviceStreams(device.id),
@@ -871,6 +921,9 @@ onBeforeUnmount(() => { modelSession++; clearInterval(modelPollTimer) })
 .remote-management-note { flex: 1; width: 0; min-width: 0; color: var(--el-text-color-secondary); font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .enrollment-details { margin-top: 16px; }
 .snapshot-note { color: #909399; font-size: 12px; }
+.detail-device-tabs { margin: -8px 0 14px; }
+.detail-device-tabs :deep(.el-tabs__header) { margin: 0; }
+.detail-device-tabs :deep(.el-tabs__content) { display: none; }
 h4 { margin: 18px 0 10px; }
 @media (max-width: 1200px) { .filters { width: 100%; } .filters .el-input { flex: 1; width: auto; } }
 </style>

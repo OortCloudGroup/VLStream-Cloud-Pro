@@ -1,90 +1,815 @@
 <template>
-    <div class="network-scroll" tabindex="0" role="region" :aria-label="$tp('设备连接拓扑')">
-        <svg class="network" :viewBox="`0 0 ${graph.width} ${graph.height}`"
-            :style="{ minWidth: graph.width * 0.80 + 'px', maxWidth: graph.width * 1.22 + 'px', minHeight: graph.height * 0.80 + 'px' }"
-            :aria-label="$tp('设备连接拓扑')">
+  <div class="topo-root" :class="{ 'is-legacy': useLegacyMode }">
+    <!-- Unified All-Device Real-Time Topology Mode -->
+    <template v-if="!useLegacyMode">
+      <div class="topo-toolbar">
+        <div class="topo-toolbar-left">
+          <div class="topo-kpi-chips">
+            <span class="topo-kpi-chip">
+              <strong>{{ summary.total }}</strong> {{ $tp('全部节点') }}
+            </span>
+            <span class="topo-kpi-chip is-green">
+              <i class="dot" /><strong>{{ summary.online }}</strong> {{ $tp('在线') }}
+            </span>
+            <span class="topo-kpi-chip is-blue">
+              <strong>{{ summary.videoCount }}</strong> {{ $tp('视频主设备') }}
+            </span>
+            <span class="topo-kpi-chip is-indigo">
+              <strong>{{ summary.iotMainCount }}</strong> {{ $tp('IoT 主设备') }}
+            </span>
+            <span class="topo-kpi-chip is-amber">
+              <strong>{{ summary.subDeviceCount }}</strong> {{ $tp('子设备') }}
+            </span>
+          </div>
+
+          <div class="topo-filter-group">
+            <button
+              v-for="cat in categoryOptions"
+              :key="cat.value"
+              type="button"
+              class="topo-pill"
+              :class="{ 'is-active': filterCategory === cat.value }"
+              @click="filterCategory = cat.value"
+            >
+              {{ $tp(cat.label) }}
+            </button>
+          </div>
+        </div>
+
+        <div class="topo-toolbar-right">
+          <el-select v-model="filterOnline" size="small" style="width: 96px">
+            <el-option :label="$tp('全部状态')" value="ALL" />
+            <el-option :label="$tp('仅在线')" value="ONLINE" />
+            <el-option :label="$tp('仅离线')" value="OFFLINE" />
+          </el-select>
+
+          <el-input
+            v-model="searchKeyword"
+            size="small"
+            clearable
+            style="width: 195px"
+            :placeholder="$tp('搜索设备突出显示链路')"
+          >
+            <template #prefix>
+              <el-icon><Search /></el-icon>
+            </template>
+          </el-input>
+
+          <div class="topo-zoom-group">
+            <button type="button" class="topo-icon-btn" :title="$tp('缩小')" @click="adjustZoom(-0.15)">−</button>
+            <span class="topo-zoom-pct">{{ Math.round(zoom * 100) }}%</span>
+            <button type="button" class="topo-icon-btn" :title="$tp('放大')" @click="adjustZoom(0.15)">+</button>
+            <button type="button" class="topo-icon-btn" :title="$tp('重置视角')" @click="resetView">⌖</button>
+            <button
+              v-if="collapsedIds.length"
+              type="button"
+              class="topo-pill"
+              @click="collapsedIds = []"
+            >
+              {{ $tp('展开全部') }}
+            </button>
+            <button type="button" class="topo-icon-btn" :title="$tp('刷新实时图谱')" @click="emit('refresh')">↻</button>
+          </div>
+        </div>
+      </div>
+
+      <div
+        ref="viewportRef"
+        v-loading="iotLoading"
+        class="topo-viewport"
+        @mousedown="startPan"
+        @mousemove="onPan"
+        @mouseup="endPan"
+        @mouseleave="endPan"
+        @wheel.prevent="onWheelZoom"
+      >
+        <!-- Column Layer Guides -->
+        <div class="topo-stage-wrap" :style="stageTransformStyle">
+          <div class="topo-column-headers">
+            <span v-for="(colTitle, idx) in layout.columns" :key="idx" class="topo-col-pill">
+              {{ $tp(colTitle) }}
+            </span>
+          </div>
+
+          <svg
+            class="topo-svg"
+            :width="layout.width"
+            :height="layout.height"
+            :viewBox="`0 0 ${layout.width} ${layout.height}`"
+          >
             <defs>
-                <marker :id="arrowId" markerWidth="11" markerHeight="10" refX="10" refY="5" orient="auto" markerUnits="userSpaceOnUse">
-                    <path d="M0 1 9 5 0 9 2.7 5Z" fill="var(--wire)" />
-                </marker>
-                <symbol id="sq-eq-camera" viewBox="0 0 48 42">
-                    <path fill="#dce8ee" d="m2 11 24-5 18 6-5 10-26 3-10-6z"/>
-                    <path fill="#9badbd" d="m3 18 10 4 27-4-2 6-25 3-10-6z"/>
-                    <path fill="#456376" d="m28 15 15-3-4 10-12 2z"/><ellipse cx="35" cy="18" rx="4" ry="3.5" fill="#93c8df"/>
-                    <ellipse cx="35" cy="18" rx="2.8" ry="2.4" fill="#294b65"/><circle cx="36" cy="17.4" r=".8" fill="#def5ff"/>
-                    <path d="m16 26-2 6-7 2m0-4v8" fill="none" stroke="#788fa0" stroke-width="3"/>
-                </symbol>
-                <symbol id="sq-eq-dome" viewBox="0 0 48 42">
-                    <path fill="#dee7ec" d="M6 17a18 12 0 0 1 36 0l-2 4H8z"/><path fill="#7d96a8" d="M9 19h30c0 9-6 15-15 15S9 27 9 19z"/>
-                    <ellipse fill="#405b6e" cx="26" cy="24" rx="8" ry="7"/><circle cx="27" cy="23" r="3" fill="#97cbe3"/>
-                </symbol>
-                <symbol id="sq-eq-switch" viewBox="0 0 48 42">
-                    <path fill="#c3d4dd" d="m3 16 10-8 33 3-8 10z"/><path fill="#647f91" d="m3 16 35 5v12L3 27z"/><path fill="#9aafbb" d="m38 21 8-10v12l-8 10z"/>
-                    <path d="m8 21 24 3" fill="none" stroke="#d9edf7" stroke-width="3" stroke-dasharray="4 2"/>
-                    <path d="m17 11 10 1m-9 1 10 1" stroke="#8a9fae" stroke-width=".9"/><circle cx="35" cy="28" r="1.3" fill="#7de6ab"/>
-                </symbol>
-                <symbol id="sq-eq-server" viewBox="0 0 48 42">
-                    <path fill="#d3dfe6" d="m10 7 11-5 17 5-10 5z"/><path fill="#96acb9" d="m28 12 10-5v28l-10 5z"/><path fill="#607b8e" d="m10 7 18 5v28l-18-6z"/>
-                    <path d="m13 14 12 3m-12 4 12 3m-12 4 12 3" stroke="#d5e6ef" stroke-width="2.5"/>
-                </symbol>
-                <symbol id="sq-eq-storage" viewBox="0 0 48 42">
-                    <path fill="#8ca9b8" d="M8 10h32v21c0 9-32 9-32 0z"/><ellipse cx="24" cy="10" rx="16" ry="5.5" fill="#d5e4eb"/>
-                    <path d="M9 17c4 6 25 6 30 0M9 24c4 6 25 6 30 0" fill="none" stroke="#e7f2f6" stroke-width="2"/>
-                </symbol>
-                <symbol id="sq-eq-display" viewBox="0 0 48 42">
-                    <rect x="3" y="5" width="41" height="27" rx="2" fill="#667f90"/><rect x="6" y="8" width="35" height="20" rx="1" fill="#b4d6e6"/>
-                    <path d="m7 25 8-7 6 2 9-9 10 9v7H7z" fill="#78a9bf"/>
-                    <path d="M24 8v20M6 18h35" stroke="#5c8298" stroke-width=".9"/><path d="M24 32v4m-10 1h20" stroke="#849ba9" stroke-width="3"/>
-                </symbol>
-                <symbol id="sq-eq-cloud" viewBox="0 0 48 42"><path d="M13 32C1 32 1 17 13 17c1-14 21-14 23-1 13 1 12 16 2 16z" fill="#d4ebf5" stroke="#75adc7" stroke-width="2.5"/></symbol>
-                <symbol id="sq-eq-mobile" viewBox="0 0 48 42"><rect x="14" y="2" width="21" height="38" rx="4" fill="#647b88"/><rect x="16" y="6" width="17" height="27" rx="1" fill="#b4d6e6"/><circle cx="25" cy="36" r="1.6" fill="#e1e9ef"/></symbol>
-                <symbol id="sq-eq-drone" viewBox="0 0 48 42"><path d="m9 12 30 14m-30 0 30-14" stroke="#829aab" stroke-width="4"/><path d="M1 11h17m12 0h17M1 26h17m12 0h17" stroke="#435f70" stroke-width="2"/><ellipse cx="24" cy="19" rx="10" ry="6" fill="#c6d7e0"/><circle cx="24" cy="25" r="4" fill="#597d90"/></symbol>
-                <symbol id="sq-eq-sensor" viewBox="0 0 48 42"><rect x="10" y="8" width="28" height="26" rx="5" fill="#b5cad7"/><circle cx="24" cy="21" r="8" fill="#647f91"/><circle cx="24" cy="21" r="3" fill="#c9ecf7"/></symbol>
+              <marker :id="arrowId" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 1 2 L 8 5 L 1 8 z" fill="currentColor" />
+              </marker>
             </defs>
-            <g v-for="(d, index) in graph.edges" :key="scene.edges[index].from + ':' + scene.edges[index].to"
-                class="connection" :class="{ traced: scene.edges[index].from === selected || scene.edges[index].to === selected }"
-                fill="none" aria-hidden="true">
-                <path class="wire" :d="d" :marker-end="`url(#${arrowId})`" />
-                <path v-if="index < 8 || scene.edges[index].from === selected || scene.edges[index].to === selected"
-                    class="signal" :style="{ animationDelay: (index % 4) * 95 + 'ms' }" :d="d" pathLength="100" />
+
+            <!-- Edges -->
+            <g
+              v-for="edge in layout.edges"
+              :key="edge.id"
+              class="u-edge"
+              :class="{
+                'is-online': edge.online,
+                'is-highlighted': edge.highlighted,
+                'is-dimmed': hasSearchHighlight && !edge.highlighted
+              }"
+            >
+              <path :d="edge.path" fill="none" class="u-wire" :marker-end="`url(#${arrowId})`" />
+              <path v-if="edge.online" :d="edge.path" fill="none" class="u-pulse" />
             </g>
-            <g v-for="node in graph.nodes" :key="node.id" :transform="`translate(${node.x} ${node.y})`">
-                <foreignObject width="204" height="65" overflow="visible">
-                    <component :is="deviceMap.has(node.deviceId) && !sample ? 'button' : 'div'" class="equipment"
-                        :class="{ selected: selected === node.id }" :aria-pressed="deviceMap.has(node.deviceId) && !sample ? selected === node.id : undefined"
-                        @click="select(node)">
-                        <span class="equipment-icon">
-                            <VideoSquareVector v-if="node.shapes" :shapes="node.shapes" width="45" height="42" />
-                            <svg v-else width="45" height="42" aria-hidden="true"><use :href="'#sq-eq-' + node.kind" width="45" height="42" /></svg>
-                        </span>
-                        <span class="caption"><strong :title="node.label">{{ sample ? $tp(node.label) : node.label }}</strong>
-                            <small v-if="deviceMap.has(node.deviceId)" class="live"><i :class="deviceMap.get(node.deviceId).status" />{{ deviceMap.get(node.deviceId).deviceName }}</small>
-                            <small v-else>{{ $tp(node.deviceId ? '设备不在当前目录' : kinds[node.kind]) }}<template
-                                v-if="!sample && !node.deviceId && cameraKinds.includes(node.kind)"> · {{ $tp('示意点位') }}</template></small>
-                        </span>
-                    </component>
-                </foreignObject>
-            </g>
-        </svg>
+
+            <!-- Nodes -->
+            <foreignObject
+              v-for="node in layout.nodes"
+              :key="node.id"
+              :x="node.x"
+              :y="node.y"
+              :width="node.width"
+              :height="node.height"
+            >
+              <div
+                xmlns="http://www.w3.org/1999/xhtml"
+                class="u-node-card"
+                :class="[
+                  `kind-${node.kind}`,
+                  `cat-${String(node.category || 'other').toLowerCase()}`,
+                  {
+                    'is-selected': selected && (selected === node.deviceId || selected === node.id),
+                    'is-highlighted': node.highlighted,
+                    'is-matched': node.matched,
+                    'is-dimmed': hasSearchHighlight && !node.highlighted
+                  }
+                ]"
+                @click.stop="handleNodeClick(node)"
+              >
+                <div class="u-node-icon">
+                  <el-icon :size="18">
+                    <component :is="resolveNodeIcon(node)" />
+                  </el-icon>
+                </div>
+
+                <div class="u-node-body">
+                  <div class="u-node-title-row">
+                    <strong class="u-node-title" :title="node.deviceName">{{ node.deviceName }}</strong>
+                    <span v-if="node.kind === 'device' && node.depth > 1" class="u-depth-chip">
+                      L{{ node.depth }}
+                    </span>
+                  </div>
+
+                  <div class="u-node-sub-row">
+                    <template v-if="node.kind === 'device'">
+                      <span class="u-status-dot" :class="node.onlineStatus" />
+                      <span class="u-status-label">{{ formatNodeStatus(node) }}</span>
+                      <span v-if="formatTelemetrySnippet(node)" class="u-telemetry-badge">
+                        {{ formatTelemetrySnippet(node) }}
+                      </span>
+                    </template>
+                    <template v-else>
+                      <span class="u-hub-sub">{{ node.subtitle }}</span>
+                    </template>
+                  </div>
+                </div>
+
+                <button
+                  v-if="node.kind === 'device' && node.subDeviceCount > 0"
+                  type="button"
+                  class="u-collapse-btn"
+                  :title="node.collapsed ? $tp('展开子设备') : $tp('折叠子设备')"
+                  @click.stop="toggleCollapse(node.deviceId)"
+                >
+                  {{ node.collapsed ? `+${node.subDeviceCount}` : `▾ ${node.subDeviceCount}` }}
+                </button>
+              </div>
+            </foreignObject>
+          </svg>
+        </div>
+      </div>
+    </template>
+
+    <!-- Legacy AI-Generated Topology View (100% backward compatible with existing tests & scenes) -->
+    <div v-else ref="legacyViewport" class="network-scroll" tabindex="0">
+      <svg class="network" :viewBox="`0 0 ${legacyGraph.width} ${legacyGraph.height}`" :style="{ '--scene-accent': scene.accent }">
+        <defs>
+          <marker :id="arrowId" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 1 2 L 8 5 L 1 8 z" fill="var(--wire)" />
+          </marker>
+        </defs>
+        <g v-for="edge in legacyEdges" :key="edge.id" class="connection" :class="{ traced: selected && (edge.from === selected || edge.to === selected) }">
+          <path :d="edge.path" fill="none" class="wire" :marker-end="`url(#${arrowId})`" />
+          <path :d="edge.path" fill="none" class="signal" pathLength="100" />
+        </g>
+        <foreignObject v-for="node in legacyGraph.nodes" :key="node.id" :x="node.x" :y="node.y" :width="node.width" :height="node.height">
+          <component :is="!sample && deviceMap.has(node.deviceId) ? 'button' : 'div'"
+            :type="!sample && deviceMap.has(node.deviceId) ? 'button' : undefined"
+            class="equipment" :class="{ selected: selected === node.id, camera: cameraKinds.includes(node.kind) }"
+            :aria-label="!sample && deviceMap.has(node.deviceId) ? `${node.label}，${$tp('打开视频画面')}` : undefined"
+            @click="selectLegacy(node)">
+            <span class="equipment-icon" aria-hidden="true">
+              <VideoCamera v-if="node.kind === 'camera' || node.kind === 'dome' || node.kind === 'drone' || node.kind === 'mobile'" />
+              <Share v-else-if="node.kind === 'switch'" />
+              <Monitor v-else-if="node.kind === 'display'" />
+              <Odometer v-else-if="node.kind === 'sensor'" />
+              <Connection v-else-if="node.kind === 'cloud'" />
+              <Cpu v-else />
+            </span>
+            <span class="caption">
+              <strong>{{ sample ? translatePhrase(node.label) : node.label }}</strong>
+              <small v-if="!sample && deviceMap.has(node.deviceId)" class="live"><i :class="deviceMap.get(node.deviceId).status" />{{ statusText(deviceMap.get(node.deviceId).status) }}</small>
+              <small v-else>{{ $tp(kinds[node.kind] || '设备') }}</small>
+            </span>
+          </component>
+        </foreignObject>
+      </svg>
     </div>
+  </div>
 </template>
 
 <script setup>
-import { computed, useId } from 'vue'
+import { computed, reactive, ref, useId } from 'vue'
+import {
+  Connection,
+  Cpu,
+  Monitor,
+  Odometer,
+  Search,
+  Share,
+  SwitchButton,
+  VideoCamera
+} from '@element-plus/icons-vue'
+import { translatePhrase } from '@/i18n'
 import { topologyLayout } from '@/utils/videoSquareScenes.mjs'
-import VideoSquareVector from './VideoSquareVector.vue'
-const props = defineProps({ scene: { type: Object, required: true }, deviceMap: { type: Map, required: true }, sample: Boolean, selected: String })
-const emit = defineEmits(['select'])
-const graph = computed(() => topologyLayout(props.scene))
+
+const statusText = status => translatePhrase(status === 'ONLINE' ? '在线' : status === 'OFFLINE' ? '离线' : '未知')
+import {
+  filterAndHighlightUnifiedGraph,
+  layoutUnifiedTopology
+} from '@/utils/unifiedDeviceGraph.mjs'
+
+defineOptions({ name: 'VideoSquareTopology' })
+
+const props = defineProps({
+  scene: { type: Object, default: () => ({ nodes: [], edges: [] }) },
+  deviceMap: { type: Map, default: () => new Map() },
+  unifiedGraph: { type: Object, default: null },
+  iotLoading: { type: Boolean, default: false },
+  forceLegacy: { type: Boolean, default: false },
+  sample: Boolean,
+  selected: String
+})
+
+const emit = defineEmits(['select', 'open-iot', 'refresh'])
+
 const arrowId = 'square-arrow-' + useId()
 const kinds = { camera: '摄像机', dome: '球机', drone: '无人机', mobile: '移动终端', switch: '交换机', server: '服务器', storage: '存储', cloud: '云平台', display: '显示终端', sensor: '传感器' }
 const cameraKinds = ['camera', 'dome', 'drone', 'mobile']
-function select(node) {
-    if (!props.sample && props.deviceMap.has(node.deviceId)) emit('select', { ...node, key: node.id })
+
+const useLegacyMode = computed(() => {
+  if (props.sample || props.forceLegacy) return true
+  if (props.unifiedGraph && Array.isArray(props.unifiedGraph.nodes)) return false
+  return true
+})
+
+// Unified real-time topology controls
+const filterCategory = ref('ALL')
+const filterOnline = ref('ALL')
+const searchKeyword = ref('')
+const collapsedIds = ref([])
+const zoom = ref(1)
+const pan = reactive({ x: 0, y: 0, dragging: false, startX: 0, startY: 0, origX: 0, origY: 0 })
+
+const categoryOptions = [
+  { label: '全部', value: 'ALL' },
+  { label: '视频设备', value: 'VIDEO' },
+  { label: 'IoT 主设备', value: 'IOT_MAIN' },
+  { label: '子设备', value: 'SUB_DEVICE' },
+  { label: '传感器', value: 'SENSOR' },
+  { label: '开关/控制', value: 'SWITCH' },
+  { label: '梯控', value: 'ELEVATOR' }
+]
+
+const summary = computed(() => ({
+  total: props.unifiedGraph?.summary?.total ?? 0,
+  online: props.unifiedGraph?.summary?.online ?? 0,
+  videoCount: props.unifiedGraph?.summary?.videoCount ?? 0,
+  iotMainCount: props.unifiedGraph?.summary?.iotMainCount ?? 0,
+  subDeviceCount: props.unifiedGraph?.summary?.subDeviceCount ?? 0
+}))
+
+const filteredUnified = computed(() => filterAndHighlightUnifiedGraph(props.unifiedGraph || { nodes: [], edges: [] }, {
+  category: filterCategory.value,
+  onlineStatus: filterOnline.value,
+  keyword: searchKeyword.value,
+  collapsedIds: collapsedIds.value
+}))
+
+const hasSearchHighlight = computed(() => filteredUnified.value.highlightedIds.size > 0)
+
+const layout = computed(() => layoutUnifiedTopology(filteredUnified.value))
+
+const stageTransformStyle = computed(() => ({
+  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom.value})`,
+  transformOrigin: '0 0'
+}))
+
+function resolveNodeIcon(node) {
+  if (node.kind === 'core') return Cpu
+  if (node.kind === 'hub') return Connection
+  if (node.isVideoDevice || node.category === 'VIDEO') return VideoCamera
+  if (node.category === 'SWITCH') return SwitchButton
+  if (node.category === 'ELEVATOR') return Monitor
+  if (node.category === 'GATEWAY') return Connection
+  if (node.category === 'SENSOR') return Odometer
+  return Share
+}
+
+function formatNodeStatus(node) {
+  const statusMap = { ONLINE: '在线', OFFLINE: '离线', UNKNOWN: '未知' }
+  const statusTxt = translatePhrase(statusMap[node.onlineStatus] || '未知')
+  const proto = node.protocolType || ''
+  return proto ? `${statusTxt} · ${proto}` : statusTxt
+}
+
+function formatTelemetrySnippet(node) {
+  const rep = node.shadowReported
+  if (!rep || typeof rep !== 'object') return ''
+  if (rep.temperature != null) return `${rep.temperature}°C`
+  if (rep.humidity != null) return `${rep.humidity}%RH`
+  if (typeof rep.power_switch === 'boolean') return rep.power_switch ? 'ON' : 'OFF'
+  if (typeof rep.alarm_state === 'boolean') return rep.alarm_state ? 'ALARM' : 'IDLE'
+  const keys = Object.keys(rep)
+  if (!keys.length) return ''
+  const firstKey = keys[0]
+  const val = rep[firstKey]
+  if (typeof val === 'number' || typeof val === 'boolean' || typeof val === 'string') {
+    return `${firstKey}:${String(val).slice(0, 10)}`
+  }
+  return ''
+}
+
+function toggleCollapse(deviceId) {
+  if (!deviceId) return
+  collapsedIds.value = collapsedIds.value.includes(deviceId)
+    ? collapsedIds.value.filter(id => id !== deviceId)
+    : [...collapsedIds.value, deviceId]
+}
+
+function handleNodeClick(node) {
+  if (!node || node.kind !== 'device') return
+  if (node.isVideoDevice && (node.videoDevice || props.deviceMap.has(node.deviceId))) {
+    const dev = node.videoDevice || props.deviceMap.get(node.deviceId)
+    emit('select', { ...node, key: node.deviceId, label: node.deviceName, deviceId: dev.id || node.deviceId, videoDevice: dev })
+    return
+  }
+  emit('open-iot', node)
+}
+
+function adjustZoom(delta) {
+  zoom.value = Math.max(0.45, Math.min(1.85, Math.round((zoom.value + delta) * 100) / 100))
+}
+
+function resetView() {
+  zoom.value = 1
+  pan.x = 0
+  pan.y = 0
+}
+
+function startPan(e) {
+  if (e.button !== 0 || e.target.closest('.u-node-card')) return
+  pan.dragging = true
+  pan.startX = e.clientX
+  pan.startY = e.clientY
+  pan.origX = pan.x
+  pan.origY = pan.y
+}
+
+function onPan(e) {
+  if (!pan.dragging) return
+  pan.x = pan.origX + (e.clientX - pan.startX)
+  pan.y = pan.origY + (e.clientY - pan.startY)
+}
+
+function endPan() {
+  pan.dragging = false
+}
+
+function onWheelZoom(e) {
+  const step = e.deltaY < 0 ? 0.08 : -0.08
+  adjustZoom(step)
+}
+
+// Legacy AI-scene layout computation
+const legacyGraph = computed(() => topologyLayout(props.scene || { nodes: [], edges: [] }))
+const legacyEdges = computed(() => (props.scene?.edges || []).map((edge, idx) => ({
+  id: `${edge.from}-${edge.to}-${idx}`,
+  from: edge.from,
+  to: edge.to,
+  path: legacyGraph.value.edges[idx] || ''
+})))
+
+function selectLegacy(node) {
+  if (!props.sample && props.deviceMap.has(node.deviceId)) emit('select', { ...node, key: node.id })
 }
 </script>
 
 <style scoped>
+.topo-root {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+
+.topo-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--sw-border, #d9e2ee);
+  background: var(--sw-surface, rgba(255, 255, 255, 0.92));
+  backdrop-filter: blur(10px);
+  flex-wrap: wrap;
+  z-index: 4;
+}
+
+.topo-toolbar-left,
+.topo-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.topo-kpi-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.topo-kpi-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: var(--sw-surface-2, #f4f7fc);
+  border: 1px solid var(--sw-border, #d9e2ee);
+  color: var(--sw-muted, #5a6a80);
+}
+
+.topo-kpi-chip strong {
+  color: var(--sw-text, #13223a);
+  font-weight: 700;
+}
+
+.topo-kpi-chip.is-green .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+}
+
+.topo-kpi-chip.is-blue strong { color: #2563eb; }
+.topo-kpi-chip.is-indigo strong { color: #6366f1; }
+.topo-kpi-chip.is-amber strong { color: #d97706; }
+
+.topo-filter-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.topo-pill {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--sw-border, #d9e2ee);
+  background: var(--sw-raised, #fff);
+  color: var(--sw-muted, #5a6a80);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.topo-pill:hover {
+  border-color: var(--sw-accent, #2f6bff);
+  color: var(--sw-accent, #2f6bff);
+}
+
+.topo-pill.is-active {
+  background: var(--sw-accent, #2f6bff);
+  border-color: var(--sw-accent, #2f6bff);
+  color: #fff;
+}
+
+.topo-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 8px;
+  background: var(--sw-surface-2, #f4f7fc);
+  border: 1px solid var(--sw-border, #d9e2ee);
+}
+
+.topo-icon-btn {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sw-text, #13223a);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.topo-icon-btn:hover {
+  background: var(--sw-accent-soft, rgba(47, 107, 255, 0.1));
+  color: var(--sw-accent, #2f6bff);
+}
+
+.topo-zoom-pct {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  min-width: 38px;
+  text-align: center;
+  color: var(--sw-muted, #5a6a80);
+}
+
+.topo-viewport {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+  background-image: radial-gradient(color-mix(in srgb, var(--sw-muted, #64748b) 20%, transparent) 1px, transparent 1px);
+  background-size: 22px 22px;
+  cursor: grab;
+  padding: 14px;
+}
+
+.topo-viewport:active {
+  cursor: grabbing;
+}
+
+.topo-stage-wrap {
+  display: inline-block;
+  min-width: 100%;
+  transition: transform 0.08s ease-out;
+}
+
+.topo-column-headers {
+  display: flex;
+  gap: 110px;
+  padding: 0 36px 8px;
+  pointer-events: none;
+}
+
+.topo-col-pill {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 3px 12px;
+  border-radius: 999px;
+  color: var(--sw-muted, #5a6a80);
+  background: var(--sw-surface, rgba(255, 255, 255, 0.78));
+  border: 1px solid var(--sw-border, #d9e2ee);
+}
+
+.topo-svg {
+  display: block;
+}
+
+.u-edge {
+  color: color-mix(in srgb, var(--sw-accent, #2f6bff) 60%, #94a3b8);
+  transition: opacity 0.2s ease;
+}
+
+.u-wire {
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+
+.u-edge.is-online {
+  color: #10b981;
+}
+
+.u-edge.is-highlighted {
+  color: var(--sw-accent, #2f6bff);
+}
+
+.u-edge.is-highlighted .u-wire {
+  stroke-width: 2.8;
+}
+
+.u-edge.is-dimmed {
+  opacity: 0.22;
+}
+
+.u-pulse {
+  stroke: #38bdf8;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 5 18;
+  animation: u-flow 2.2s linear infinite;
+}
+
+@keyframes u-flow {
+  from { stroke-dashoffset: 46; }
+  to { stroke-dashoffset: 0; }
+}
+
+.u-node-card {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--sw-border, #d9e2ee);
+  background: var(--sw-raised, #fff);
+  color: var(--sw-text, #13223a);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+  cursor: pointer;
+  transition: border-color 0.16s, box-shadow 0.16s, opacity 0.2s;
+}
+
+.u-node-card.kind-core {
+  background: linear-gradient(135deg, #1d4ed8, #0284c7);
+  border-color: #2563eb;
+  color: #fff;
+  cursor: default;
+}
+
+.u-node-card.kind-hub {
+  background: var(--sw-surface-2, #f4f7fc);
+  border-style: dashed;
+  cursor: default;
+}
+
+.u-node-card.kind-device:hover,
+.u-node-card.is-selected {
+  border-color: var(--sw-accent, #2f6bff);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--sw-accent, #2f6bff) 35%, transparent);
+}
+
+.u-node-card.is-highlighted {
+  border-color: #0ea5e9;
+  box-shadow: 0 0 0 2.5px rgba(14, 165, 233, 0.45);
+}
+
+.u-node-card.is-dimmed {
+  opacity: 0.28;
+}
+
+.u-node-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--sw-accent-soft, rgba(47, 107, 255, 0.1));
+  color: var(--sw-accent, #2f6bff);
+}
+
+.kind-core .u-node-icon {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+.cat-video .u-node-icon {
+  background: rgba(37, 99, 235, 0.12);
+  color: #2563eb;
+}
+
+.cat-sensor .u-node-icon {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+
+.cat-switch .u-node-icon {
+  background: rgba(245, 158, 11, 0.14);
+  color: #d97706;
+}
+
+.cat-elevator .u-node-icon {
+  background: rgba(139, 92, 246, 0.14);
+  color: #7c3aed;
+}
+
+.u-node-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.u-node-title-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.u-node-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.u-depth-chip {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.15);
+  color: #4f46e5;
+  flex-shrink: 0;
+}
+
+.u-node-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--sw-muted, #5a6a80);
+  overflow: hidden;
+}
+
+.kind-core .u-node-sub-row {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.u-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #94a3b8;
+  flex-shrink: 0;
+}
+
+.u-status-dot.ONLINE {
+  background: #10b981;
+  box-shadow: 0 0 6px #10b981;
+}
+
+.u-status-dot.OFFLINE {
+  background: #ef4444;
+}
+
+.u-status-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.u-telemetry-badge {
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-family: Consolas, monospace;
+  background: rgba(14, 165, 233, 0.14);
+  color: #0284c7;
+  flex-shrink: 0;
+}
+
+.u-hub-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.u-collapse-btn {
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--sw-border, #d9e2ee);
+  background: var(--sw-surface-2, #f4f7fc);
+  color: var(--sw-text, #13223a);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.u-collapse-btn:hover {
+  border-color: var(--sw-accent, #2f6bff);
+  color: var(--sw-accent, #2f6bff);
+}
+
+/* Legacy AI-scene styles preserved intact */
 .network-scroll { --wire: var(--scene-accent, #217cc5); display: flex; flex: 1; align-items: safe center; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: clamp(3px, 1.2vw, 16px); }
 .network-scroll:focus-visible { outline: 2px solid var(--wire); outline-offset: -2px; }
 .network { display: block; flex: 1 0 0; width: 100%; align-self: center; margin: auto; }
@@ -103,9 +828,9 @@ button.equipment:focus-visible { outline: 2px solid #172e42; outline-offset: 3px
 .live i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; background: #a3afbc; }
 .live i.ONLINE { background: #269e73; } .live i.OFFLINE { background: #c97b69; }
 @media (prefers-reduced-motion: no-preference) {
-    .signal { animation: carry-signal 1.8s ease-in-out 2; }
-    .connection.traced .signal { animation-name: trace-signal; }
-    .equipment { transition: border-color .16s, box-shadow .16s; }
+  .signal { animation: carry-signal 1.8s ease-in-out 2; }
+  .connection.traced .signal { animation-name: trace-signal; }
+  .equipment { transition: border-color .16s, box-shadow .16s; }
 }
 @keyframes carry-signal { 0% { opacity: 0; stroke-dashoffset: 7; } 12%, 76% { opacity: .85; } 100% { opacity: 0; stroke-dashoffset: -99; } }
 @keyframes trace-signal { 0% { opacity: 0; stroke-dashoffset: 7; } 15%, 83% { opacity: 1; } 100% { opacity: 0; stroke-dashoffset: -99; } }

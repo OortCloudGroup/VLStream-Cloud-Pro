@@ -13,7 +13,7 @@
       </div>
       <div class="header-right">
         <span v-if="device.parentGatewayDeviceId" class="meta-text">
-          {{ $tp('所属网关') }}：
+          {{ $tp('所属主设备') }}：
           <el-button link type="primary" @click="router.push(`/iot-devices/${encodeURIComponent(device.parentGatewayDeviceId)}`)">
             {{ device.parentGatewayDeviceId }}
           </el-button>
@@ -165,10 +165,13 @@
       </div>
     </div>
 
-    <!-- Gateway Sub-Devices Panel -->
-    <div v-if="device.nodeType === 'GATEWAY'" class="pro-surface">
-      <div class="card-header"><div class="pro-section-title">{{ $tp('网关下挂子设备拓扑') }}</div>
-        <el-button size="small" @click="openChild">{{ $tp('下挂子设备') }}</el-button>
+    <!-- Main Device / Cascade Sub-Devices Panel -->
+    <div v-if="device.nodeType !== 'SUB_DEVICE' || subDevices.length > 0" class="pro-surface">
+      <div class="card-header"><div class="pro-section-title">{{ $tp('下挂子设备拓扑') }}</div>
+        <div class="header-right">
+          <el-button class="pro-btn-soft" size="small" @click="subManager.visible = true">{{ $tp('挂载 / 管理子设备') }}</el-button>
+          <el-button size="small" @click="openChild">{{ $tp('新建子设备') }}</el-button>
+        </div>
       </div>
       <el-dialog v-model="child.visible" :title="$tp('下挂子设备')" width="min(440px, 94vw)" append-to-body>
         <el-form label-position="top">
@@ -191,13 +194,20 @@
             </span>
           </template>
         </el-table-column>
-        <el-table-column :label="$tp('操作')" width="100" align="right">
+        <el-table-column :label="$tp('操作')" width="170" align="right">
           <template #default="{ row }">
+            <el-button link type="warning" size="small" @click="handleDetachChild(row)">{{ $tp('解绑') }}</el-button>
             <el-button link type="primary" size="small" @click="router.push(`/iot-devices/${encodeURIComponent(row.deviceId)}`)">{{ $tp('进入详情') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
     </div>
+
+    <SubDeviceManagerDrawer
+      v-model="subManager.visible"
+      :parent-device="{ deviceId: device.deviceId || deviceId, deviceName: device.deviceName || deviceId, protocol: '', ensured: true }"
+      @changed="loadAll"
+    />
   </div>
 </template>
 
@@ -205,8 +215,9 @@
 import '@/assets/style/pro-design.scss'
 import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
+  detachIotSubDevice,
   getIotDevice,
   getIotDeviceCommands,
   getIotDeviceShadow,
@@ -228,6 +239,7 @@ import {
   formatOnlineStatus
 } from '@/utils/proLabels'
 import { translatePhrase as tp } from '@/i18n'
+import SubDeviceManagerDrawer from '@/components/SubDeviceManagerDrawer.vue'
 
 defineOptions({ name: 'IotDeviceDetailView' })
 
@@ -244,11 +256,18 @@ const adapter = computed(() => {
   try { return (typeof raw === 'string' ? JSON.parse(raw) : raw) || {} } catch { return {} }
 })
 const child = reactive({ visible: false, saving: false, products: [], productId: null, name: '' })
-watch(deviceId, () => { child.visible = false })
+const subManager = reactive({ visible: false })
+watch(deviceId, () => { child.visible = false; subManager.visible = false })
 async function openChild() {
   Object.assign(child, { visible: true, name: '', productId: null, products: [] })
   const { data } = await listIotProducts({ nodeType: 'SUB_DEVICE' })
   child.products = (data || []).map(item => item?.product || item).filter(item => item?.nodeType === 'SUB_DEVICE')
+}
+async function handleDetachChild(row) {
+  await ElMessageBox.confirm(tp('确认解除该子设备与所属主设备的绑定关系吗？'), tp('解绑确认'), { type: 'warning' })
+  await detachIotSubDevice(row.deviceId)
+  ElMessage.success(tp('已解绑'))
+  await loadAll()
 }
 async function saveChild() {
   child.saving = true
@@ -351,10 +370,8 @@ async function loadAll() {
     if (storeRes.status === 'fulfilled') {
       telemetryStore.value = storeRes.value?.data || null
     }
-    if (device.value.nodeType === 'GATEWAY') {
-      const subRes = await getIotSubDevices(deviceId.value)
-      subDevices.value = Array.isArray(subRes?.data) ? subRes.data : []
-    }
+    const subRes = await getIotSubDevices(deviceId.value).catch(() => null)
+    subDevices.value = Array.isArray(subRes?.data) ? subRes.data : []
     await loadTelemetry()
   } finally {
     loading.value = false

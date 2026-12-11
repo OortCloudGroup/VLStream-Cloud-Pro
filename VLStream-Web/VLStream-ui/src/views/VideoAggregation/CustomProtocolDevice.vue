@@ -54,6 +54,7 @@
           <el-table-column :label="$tp('操作')" width="320" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" @click="preview(row)">{{ $tp('预览') }}</el-button>
+              <SubDeviceActionButton :device-id="row.deviceCode || String(row.id)" :device-name="row.deviceName || row.deviceCode || String(row.id)" protocol="CUSTOM" :row-id="row.id" :stream-url="row.streamUrl || ''" @changed="loadDevices" />
               <PlatformRecordingActions protocol="CUSTOM" :row-id="row.id" />
               <el-button link type="primary" @click="openRecord(row)">{{ $tp('旧版录像') }}</el-button>
               <el-button link type="primary" @click="openEdit(row)">{{ $tp('编辑') }}</el-button>
@@ -123,6 +124,7 @@ import { nextTick, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
 import PlatformRecordingActions from '@/components/PlatformRecordingActions.vue'
+import SubDeviceActionButton from '@/components/SubDeviceActionButton.vue'
 import SquareProtocolDevicePlayer from './components/SquareProtocolDevicePlayer.vue'
 import { stampCustomStatus } from '@/utils/customDeviceState'
 import { useCustomAvailabilityClock } from '@/utils/useCustomAvailabilityClock'

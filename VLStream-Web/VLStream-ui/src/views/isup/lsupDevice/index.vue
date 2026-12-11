@@ -73,6 +73,7 @@
             <div class="new_table_svg_group" @click="handleStartPlay(scope.row)" v-hasPermi="['isup:lsupDevice:start']">
               <span>{{ $tp('播放') }}</span>
             </div>
+            <SubDeviceActionButton variant="table-group" :device-id="scope.row.deviceId || `isup-${scope.row.id}`" :device-name="scope.row.name || scope.row.ipAddress || String(scope.row.id)" protocol="ISUP" :row-id="scope.row.id" />
             <div class="new_table_svg_group" @click="handleUpdate(scope.row)" v-hasPermi="['isup:lsupDevice:edit']">
               <span>{{ $tp('修改') }}</span>
             </div>
@@ -354,6 +355,7 @@
 import { translatePhrase as uiText } from '@/i18n'
 
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
+import SubDeviceActionButton from '@/components/SubDeviceActionButton.vue'
 import {checkPermi} from "@/utils/wvpPermission";
 import {delLsupDevice, getLsupDevice, start as startSDK, stopRealPlay, updateLsupDevice} from "@/api/isup/lsupDevice";
 import {

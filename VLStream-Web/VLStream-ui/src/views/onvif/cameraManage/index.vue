@@ -70,6 +70,7 @@
         <template #default="scope">
           <div class="operateAppBox flexRowAC" @click.stop>
             <PlatformRecordingActions protocol="ONVIF" :row-id="scope.row.id" />
+            <SubDeviceActionButton variant="table-group" :device-id="scope.row.streamId || `onvif-${scope.row.id}`" :device-name="scope.row.name || scope.row.ip || String(scope.row.id)" protocol="ONVIF" :row-id="scope.row.id" :stream-url="scope.row.url || ''" />
             <div class="new_table_svg_group" @click="handleView(scope.row)" v-hasPermi="['onvif:device:play']">
               <span>{{ $tp('播放') }}</span>
             </div>
@@ -534,6 +535,7 @@ import { createOnvifDevicePresetApi } from '@/utils/onvifDevicePresets.mjs'
 import wvpRequest from '@/utils/wvpRequest'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
 import PlatformRecordingActions from '@/components/PlatformRecordingActions.vue'
+import SubDeviceActionButton from '@/components/SubDeviceActionButton.vue'
 import {checkPermi} from "@/utils/wvpPermission";
 import {
   addDevice, deviceList as loadOnvifDevices,

@@ -1,11 +1,48 @@
-import request, { getPlatformAccessToken } from '@/utils/request'
+import request, { getLocalSessionToken, getPlatformAccessToken } from '@/utils/request'
 import { syncLlmAuthorization } from '@/utils/llmAuthorization'
 
 const p = v => encodeURIComponent(v)
 
-export const syncWvpCameras = protocol => request({
-  url: '/vls/iot/devices/sync-wvp', method: 'post', params: protocol ? { protocol } : undefined
-})
+function buildWvpForwardHeaders() {
+  const platformToken = String(getPlatformAccessToken() || '').trim()
+  const localToken = String(getLocalSessionToken() || '').trim()
+  const headers = {}
+  if (platformToken) headers['X-Wvp-Platform-Token'] = platformToken.replace(/^Bearer\s+/i, '')
+  if (localToken) headers['X-VLStream-Token'] = localToken.replace(/^Bearer\s+/i, '')
+  return headers
+}
+
+export const listWvpCameraCandidates = (options = {}) => {
+  const opts = typeof options === 'string' ? { protocol: options } : (options || {})
+  const protocol = opts.protocol || 'ALL'
+  const productId = opts.productId || undefined
+  return request({
+    url: '/vls/iot/devices/wvp-candidates',
+    method: 'get',
+    params: { protocol, ...(productId ? { productId } : {}) },
+    headers: buildWvpForwardHeaders()
+  })
+}
+
+export const syncWvpCameras = (options = {}) => {
+  const opts = typeof options === 'string' ? { protocol: options } : (options || {})
+  const protocol = opts.protocol || 'ALL'
+  const productId = opts.productId || undefined
+  const deviceIds = Array.isArray(opts.deviceIds) ? opts.deviceIds : undefined
+  const reassignExisting = Boolean(opts.reassignExisting)
+  return request({
+    url: '/vls/iot/devices/sync-wvp',
+    method: 'post',
+    params: { protocol, ...(productId ? { productId } : {}) },
+    data: {
+      protocol,
+      ...(productId ? { productId } : {}),
+      ...(deviceIds ? { deviceIds } : {}),
+      ...(deviceIds ? { reassignExisting } : {})
+    },
+    headers: buildWvpForwardHeaders()
+  })
+}
 export const startIotRestream = (productId, taskId) => request({
   url: `/vls/iot/products/${p(productId)}/restreams/${p(taskId)}/start`, method: 'post'
 })
@@ -119,7 +156,8 @@ export const listIotDeviceTree = (params = {}) => request({
 export const getIotDeviceGraph = (params = {}) => request({
   url: '/vls/iot/devices/graph',
   method: 'get',
-  params
+  params,
+  silentError: true
 })
 
 export const ensureIotCameraDevice = (data) => request({

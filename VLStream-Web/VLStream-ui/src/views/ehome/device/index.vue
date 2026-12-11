@@ -46,7 +46,7 @@
         <el-table-column :label="$tp('协议版本')" width="115"><template #default="{ row }"><span class="version-label">{{ row.devProtocolVersion ? `EHome ${row.devProtocolVersion}` : $tp('未识别') }}</span></template></el-table-column>
         <el-table-column :label="$tp('设备 IP')" prop="ipAddress" min-width="130" show-overflow-tooltip />
         <el-table-column :label="$tp('最近更新')" prop="updateTime" min-width="160" />
-        <el-table-column :label="$tp('操作')" fixed="right" width="160"><template #default="{ row }"><el-button link type="primary" @click="openPreview(row)">{{ $tp('通道 / 预览') }}</el-button><el-button link type="primary" @click="openEdit(row)">{{ $tp('编辑') }}</el-button></template></el-table-column>
+        <el-table-column :label="$tp('操作')" fixed="right" width="160"><template #default="{ row }"><el-button link type="primary" @click="openPreview(row)">{{ $tp('通道 / 预览') }}</el-button><SubDeviceActionButton :device-id="row.deviceId || `ehome-${row.id}`" :device-name="row.name || row.deviceId || String(row.id)" protocol="EHOME" :row-id="row.id" /><el-button link type="primary" @click="openEdit(row)">{{ $tp('编辑') }}</el-button></template></el-table-column>
         <template #empty><span /></template>
       </el-table>
 
@@ -100,6 +100,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ArrowRight, InfoFilled, Plus, Refresh, Search, VideoCamera, VideoPlay } from '@element-plus/icons-vue'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
+import SubDeviceActionButton from '@/components/SubDeviceActionButton.vue'
 import EhomePlayer from './EhomePlayer.vue'
 import ehomeIcon from '@/assets/img/svg/ehome.svg'
 import { getChannels, getStatus, keepPreview, listDevices, startPreview, stopPreview, updateDevice } from '@/api/ehome/device'

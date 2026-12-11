@@ -59,6 +59,12 @@ const routes = [
         meta: { title: '智能服务', parentMenu: 'workspace' }
       },
       {
+        path: '/other-devices',
+        name: 'OtherDevices',
+        component: () => import('@/views/VideoAggregation/OtherDevices.vue'),
+        meta: { title: '其他设备', parentMenu: 'video-aggregation' }
+      },
+      {
         path: '/device-models',
         name: 'DeviceModels',
         component: () => import('@/views/VideoAggregation/DeviceModels.vue'),
