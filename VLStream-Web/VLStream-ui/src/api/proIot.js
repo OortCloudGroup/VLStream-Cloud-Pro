@@ -518,3 +518,20 @@ export const deleteNorthboundApp = (id) => request({
   url: `/vls/iot/northbound-apps/${p(id)}`,
   method: 'delete'
 })
+
+export const getBimLayout = (templateId) => request({
+  url: `/vls/iot/bim-layouts/${p(templateId)}`,
+  method: 'get',
+  silentError: true
+})
+
+export const saveBimLayout = (templateId, data) => request({
+  url: `/vls/iot/bim-layouts/${p(templateId)}`,
+  method: 'put',
+  data
+})
+
+export const resetBimLayout = (templateId) => request({
+  url: `/vls/iot/bim-layouts/${p(templateId)}`,
+  method: 'delete'
+})

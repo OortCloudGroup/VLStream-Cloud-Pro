@@ -1,0 +1,504 @@
+import { definePrimitive, each, grid, TAU, animate } from './core.js'
+import { panelField } from './energy.js'
+import { tree } from './props.js'
+
+function barns(
+  { w, d, h, barns = 1, fans = 4, curtain, pens = 10, cutaway, tiers = 1, rows = 2 },
+  kit,
+  roof,
+  inside,
+  kind,
+) {
+  each(barns, (index, frac) => {
+    const z = frac * d,
+      width = w * 0.95,
+      depth = (d / barns) * 0.79,
+      eave = h * 0.67,
+      open = kind === 'cattle',
+      slice = cutaway && index === barns - 1
+    kit.box(0, 0.25, z, width, 0.5, depth, 'concrete')
+    const postCount = Math.max(6, Math.round(width / 11))
+    for (const side of [-1, 1]) {
+      const edge = z + side * depth * 0.49
+      kit.box(0, open ? 0.72 : eave * 0.24, edge, width, open ? 1.44 : eave * 0.48, 0.4, 'ivory')
+      if (!open) {
+        kit.box(0, eave * 0.68, edge, width, eave * 0.44, 0.42, curtain ? 'cobalt' : 'corrugated')
+        each(postCount * 2, (_, offset) =>
+          kit.box(
+            offset * width,
+            eave * 0.68,
+            edge + 0.22 * side,
+            0.14,
+            eave * 0.47,
+            0.34,
+            curtain ? 'wood' : 'metal',
+          ),
+        )
+      }
+      each(postCount + 1, (post) =>
+        kit.box((post / postCount - 0.5) * width, eave * 0.5, edge, 0.36, eave, 0.4, 'steel'),
+      )
+      kit.rod([-width * 0.5, eave, edge], [width * 0.5, eave, edge], 0.27, 'metal')
+    }
+    for (const side of [-1, 1]) kit.box(side * width * 0.49, eave * 0.5, z, 0.5, eave, depth, 'ivory')
+    const coverWidth = slice ? width * 0.44 : width,
+      coverX = slice ? -width * 0.28 : 0
+    roof.gable(coverX, eave, z, coverWidth, depth * 1.06, h - eave, open ? 'metal' : 'factoryRoof')
+    roof.box(coverX, h + 0.12, z, coverWidth * 0.83, 0.48, depth * 0.11, open ? 'glassRoof' : 'metal')
+    if(kind==='pig') {
+      roof.box(coverX,h+0.48,z,coverWidth*0.74,0.75,depth*0.10,'glassRoof')
+      roof.gable(coverX,h+0.85,z,coverWidth*0.76,depth*0.15,0.5,'factoryRoof')
+    }
+    each(postCount, (_, pos) => {
+      const x = pos * width
+      kit.rod([x, eave, z - depth * 0.5], [x, h, z], 0.18, 'metal')
+      kit.rod([x, h, z], [x, eave, z + depth * 0.5], 0.18, 'metal')
+    })
+    const rad = Math.min(eave * 0.31, depth / (fans * 2.35))
+    each(fans, (_, pos) => {
+      const fanZ = z + pos * depth * 0.91
+      kit.box(width * 0.495, eave * 0.52, fanZ, 0.62, rad * 2.37, rad * 2.37, 'dark')
+      kit.fan(width * 0.5 + 0.38, eave * 0.52, fanZ, rad, 'x')
+    })
+    const equipment = slice || open || kind === 'layer' ? kit : inside
+    if (!open) {
+      for (const side of [-1, 1]) {
+        kit.box(0, eave * 0.89, z + side * depth * 0.49, width * 0.89, eave * 0.09, 0.48, 'glassRoof')
+        equipment.box(0, eave * 0.82, z + side * depth * 0.25, width * 0.86, 0.18, 0.36, 'lamp')
+      }
+    }
+    const lanes = kind === 'cattle' ? rows : 2
+    each(lanes, (_, lane) => {
+      const penZ = z + lane * depth * 0.82
+      equipment.box(0, 0.64, penZ, width * 0.88, 0.47, 0.7, 'metal')
+      each(tiers, (tier) => {
+        const y = tier * ((eave * 0.76) / tiers)
+        each(pens, (_, pos) => {
+          const x = pos * width * 0.88
+          for (const dy of [0.72, 1.45])
+            equipment.rod([x, y + dy, penZ - depth * 0.14], [x, y + dy, penZ + depth * 0.14], 0.12, 'steel')
+          equipment.cyl(x, y + 0.85, penZ + depth * 0.14, 0.11, 0.11, 1.7, 'metal')
+        })
+        equipment.rod(
+          [-width * 0.46, y + 1.25, penZ + depth * 0.14],
+          [width * 0.46, y + 1.25, penZ + depth * 0.14],
+          0.13,
+          'steel',
+        )
+      })
+    })
+    if (kind === 'layer') kit.box(width * 0.46, 1, z + depth * 0.28, width * 0.09, 0.65, depth * 0.36, 'gas')
+  })
+}
+function bank(kit, x, z, width, depth, height) {
+  const topW = width * 0.6,
+    topD = depth * 0.6
+  kit.surface(
+    1,
+    1,
+    (u, v) => [
+      x + (u - 0.5) * (width > depth ? width : topW),
+      height,
+      z + (v - 0.5) * (width > depth ? topD : depth),
+    ],
+    'bankTurf',
+  )
+  if (width > depth) {
+    for (const side of [-1, 1])
+      kit.surface(1, 1, (u, v) => [x + (u - 0.5) * width, height * v, z + side * depth * (0.5 - v * 0.2)], 'soil')
+  } else
+    for (const side of [-1, 1])
+      kit.surface(1, 1, (u, v) => [x + side * width * (0.5 - v * 0.2), height * v, z + (u - 0.5) * depth], 'soil')
+}
+export const agriculture = {
+  pig_barn: definePrimitive('pig_barn', (params, kit, roof, inside) => barns(params, kit, roof, inside, 'pig'), {
+    building: true,
+  }),
+  free_stall_barn: definePrimitive(
+    'free_stall_barn',
+    (params, kit, roof, inside) => barns(params, kit, roof, inside, 'cattle'),
+    { building: true },
+  ),
+  layer_house: definePrimitive(
+    'layer_house',
+    (params, kit, roof, inside) => barns(params, kit, roof, inside, 'layer'),
+    { building: true },
+  ),
+  feed_silo: definePrimitive('feed_silo', ({ w, d, h, vessels = 3, feedPipes = true, feedTarget }, kit) => {
+    const radius = Math.min(w * 0.21, (d / vessels) * 0.39)
+    each(vessels, (_, pos) => {
+      const z = pos * d,
+        x = -w * 0.16
+      kit.cyl(x, h * 0.59, z, radius, radius, h * 0.48, 'corrugated', 28)
+      kit.cyl(x, h * 0.25, z, radius, radius * 0.12, h * 0.23, 'metal', 28)
+      kit.cyl(x, h * 0.89, z, radius * 0.12, radius, h * 0.16, 'ivory', 28)
+      for (const side of [-1, 1])
+        for (const leg of [-1, 1])
+          kit.rod(
+            [x + side * radius * 0.67, 0, z + leg * radius * 0.63],
+            [x + side * radius * 0.67, h * 0.45, z + leg * radius * 0.63],
+            0.3,
+            'metal',
+          )
+      each(4, (index) => kit.ring(x, h * (0.38 + index * 0.13), z, radius, radius, 0.16, 'steel'))
+      if (feedPipes) {
+        const end = feedTarget?.(x, z) || [w * 0.48, h * 0.58, z],
+          elbow = [x + (end[0] - x) * 0.56, Math.max(h * 0.55, end[1]), z + (end[2] - z) * 0.56]
+        kit.rod([x, h * 0.15, z], elbow, 0.52, 'metal')
+        kit.rod(elbow, end, 0.45, 'steel')
+        kit.cyl(elbow[0], elbow[1] / 2, elbow[2], 0.17, 0.25, elbow[1], 'metal')
+      }
+    })
+  }),
+  manure_lagoon: definePrimitive('manure_lagoon', ({ w, d, h }, kit) => {
+    kit.box(0, 0.16, 0, w, 0.32, d, 'earth')
+    for (const sign of [-1, 1]) {
+      bank(kit, 0, sign * d * 0.47, w, d * 0.07, h)
+      bank(kit, sign * w * 0.47, 0, w * 0.07, d, h)
+      kit.surface(
+        1,
+        1,
+        (u, v) => [(u - 0.5) * w * 0.94, h * (0.23 + 0.74 * v), sign * d * (0.39 + v * 0.064)],
+        'ink',
+      )
+      kit.surface(
+        1,
+        1,
+        (u, v) => [sign * w * (0.39 + v * 0.064), h * (0.23 + 0.74 * v), (u - 0.5) * d * 0.94],
+        'ink',
+      )
+    }
+    kit.water(0, h * 0.35, 0, w * 0.82, d * 0.82)
+    each(3, (_, pos) => {
+      kit.ring(pos * w * 0.74, h * 0.4, 0, 2, 2, 0.36, 'rust')
+      kit.cyl(pos * w * 0.74, h * 0.48, 0, 0.52, 0.66, 0.7, 'industrialWater')
+    })
+  }),
+  disinfection_gate: definePrimitive('disinfection_gate', ({ w, d, h, variant }, kit) => {
+    kit.box(0, 0.18, 0, w, 0.36, d, 'concrete')
+    kit.box(-w * 0.15, 0.4, 0, w * 0.51, 0.38, d * 0.94, variant === 'weighbridge' ? 'steel' : 'water')
+    for (const sign of [-1, 1]) {
+      kit.box(-w * 0.15 + sign * w * 0.28, h * 0.45, 0, w * 0.045, h * 0.9, d * 0.22, 'steel')
+      kit.box(-w * 0.15 + sign * w * 0.27, 1, 0, 0.4, 1.5, d * 0.29, 'hazard')
+    }
+    kit.box(-w * 0.15, h * 0.91, 0, w * 0.62, h * 0.14, d * 0.3, 'cobalt')
+    each(6, (_, pos) => kit.cyl(-w * 0.15 + pos * w * 0.5, h * 0.81, 0, 0.12, 0.26, 0.35, 'beaconCyan'))
+    kit.box(w * 0.34, h * 0.33, 0, w * 0.24, h * 0.66, d * 0.66, 'ivory')
+    kit.box(w * 0.34, h * 0.38, d * 0.34, w * 0.13, h * 0.47, 0.2, 'glassRoof')
+  }),
+  crab_pond_grid: definePrimitive(
+    'crab_pond_grid',
+    ({ w, d, h, rows = 2, columns = 3, aquaticGrass = true }, kit) => {
+      const width = w / columns,
+        depth = d / rows,
+        dy = Math.max(0.65, h * 0.8)
+      grid(rows, columns, w, d, (x, z) => {
+        kit.box(x, 0.16, z, width * 0.98, 0.32, depth * 0.98, aquaticGrass ? 'crabPondBottom' : 'earth')
+        kit.water(x, dy * 0.4, z, width * 0.96, depth * 0.96)
+        const side = z + depth * 0.33
+        kit.box(x, dy + 0.26, side, width * 0.77, 0.36, 1.45, 'boardwalk')
+        for (const end of [-1,1]) {
+          const post=x+end*width*0.36
+          kit.box(post,dy+1.12,side+0.6,0.24,1.55,0.24,'wood')
+          kit.box(post,dy+2,side+0.6,0.6,0.64,0.6,'lamp')
+        }
+        each(10, (_, pos) => {
+          kit.box(x + pos * width * 0.77, dy + 0.48, side, 0.13, 0.07, 1.43, 'rust')
+          for (const sign of [-1, 1])
+            kit.cyl(x + pos * width * 0.77, dy * 0.56, side + sign * 0.59, 0.16, 0.22, dy * 1.15, 'wood')
+        })
+        kit.box(x + width * 0.36, dy + 0.22, z + depth * 0.39, 1.6, 0.37, depth * 0.18, 'wood')
+        if (aquaticGrass)
+          each(26, (index, pos) => {
+            const xx = x + pos * width * 0.78,
+              zz = z + depth * (0.16 + Math.sin(index * 0.46)*0.07) * (index%2?1:-1)
+            kit.oval(xx, dy * 0.39, zz, width * 0.028, 0.24, depth * 0.017, 'leafLight')
+            kit.rod([xx,dy*0.32,zz],[xx+0.35,dy*0.64,zz+0.38],0.13,'olive')
+          })
+      })
+      for (let col = 0; col <= columns; col++)
+        bank(kit, (col / columns - 0.5) * w, 0, Math.min(width * 0.08, 4.4), d, dy)
+      for (let row = 0; row <= rows; row++)
+        bank(kit, 0, (row / rows - 0.5) * d, w, Math.min(depth * 0.08, 4.4), dy)
+    },
+  ),
+  paddle_aerator: definePrimitive('paddle_aerator', ({ w, d, h, paddles = 2 }, kit) => {
+    kit.emitter('aerator_splash', { y: h * 0.24, w, d, h: h * 1.12 })
+    for (const sign of [-1, 1])
+      kit.oval(0, h * 0.24, sign * d * 0.29, w * 0.45, h * 0.2, d * 0.095, 'industrialWater')
+    kit.box(0, h * 0.46, 0, w * 0.71, 0.3, d * 0.65, 'steel')
+    kit.box(0, h * 0.65, 0, w * 0.22, h * 0.32, d * 0.28, 'gas')
+    kit.rod([-w * 0.46, h * 0.55, 0], [w * 0.46, h * 0.55, 0], 0.15, 'metal')
+    each(paddles, (_, pos) => {
+      const rotor = kit.moving('paddle drum', pos * w * 0.98, h * 0.55, 0)
+      each(8, (index) => {
+        const blade = rotor.part('scoop')
+        blade.parent.rotation.x = (index * TAU) / 8
+        blade.box(0, h * 0.25, 0, w * 0.17, h * 0.47, 0.16, 'cobalt')
+        blade.box(0, h * 0.45, 0.1, w * 0.19, 0.12, 0.35, 'ivory')
+      })
+      animate(kit.ctx, 'paddle-aerator', (_, time) => {
+        rotor.parent.rotation.x = time * 8
+      })
+    })
+    kit.ring(0, 0.16, 0, w * 0.49, d * 0.46, 0.16, 'glassRoof')
+  }),
+  escape_fence: definePrimitive('escape_fence', ({ w, d, h }, kit) => {
+    for (const sign of [-1, 1]) {
+      const ridge = (x,z,width,depth) => each(5,(index)=>kit.box(x,h*(0.15+index*0.17),z,width,0.055,depth,'dark'))
+      ridge(0, sign * d * 0.495, w, 0.24)
+      ridge(sign * w * 0.495, 0, 0.24, d)
+      each(Math.ceil(w/3),(_,pos)=>kit.rod([pos*w,0,sign*d*0.495],[pos*w+0.7,h*0.85,sign*d*0.495],0.045,'dark'))
+      each(Math.ceil(d/3),(_,pos)=>kit.rod([sign*w*0.495,0,pos*d],[sign*w*0.495,h*0.85,pos*d+0.7],0.045,'dark'))
+      for(const inset of [0,0.55]) {
+        kit.box(0,h*0.87,sign*(d*0.495-inset),w,0.08,0.09,'dark')
+        kit.box(sign*(w*0.495-inset),h*0.87,0,0.09,0.08,d,'dark')
+      }
+      each(Math.ceil(w / 8), (_, pos) =>
+        kit.cyl(w * pos, h * 0.47, sign * d * 0.495, 0.16, 0.2, h * 0.94, 'steel'),
+      )
+      each(Math.ceil(d / 8), (_, pos) =>
+        kit.cyl(sign * w * 0.495, h * 0.47, d * pos, 0.16, 0.2, h * 0.94, 'steel'),
+      )
+    }
+  }),
+  water_buoy: definePrimitive('water_buoy', ({ w, d, h, variant }, kit) => {
+    const r = Math.min(w, d) * 0.4
+    kit.cyl(0, h * 0.22, 0, r * 0.92, r, h * 0.24, 'steam', 20)
+    kit.ring(0, h * 0.29, 0, r, r, 0.14, 'gas')
+    kit.cyl(0, h * 0.58, 0, 0.13, 0.24, h * 0.7, 'metal')
+    kit.box(0, h * 0.75, 0, r * 1.55, 0.12, r * 0.9, 'solarPanel').rotation.x = 0.32
+    kit.beacon(0, h, 0, 0.23)
+    kit.cyl(0, 0, 0, 0.32, 0.18, h * 0.34, 'dark')
+    if (variant === 'weather')
+      each(3, (index) => {
+        const angle = (TAU * index) / 3
+        kit.rod(
+          [0, h * 0.92, 0],
+          [r * 0.64 * Math.cos(angle), h * 0.92, r * 0.64 * Math.sin(angle)],
+          0.08,
+          'steel',
+        )
+        kit.oval(r * 0.64 * Math.cos(angle), h * 0.92, r * 0.64 * Math.sin(angle), 0.23, 0.15, 0.23, 'dark')
+      })
+  }),
+  rotary_parlor: definePrimitive(
+    'rotary_parlor',
+    ({ w, d, h, stalls = 24 }, kit, roof, inside) => {
+      const r = Math.min(w, d) * 0.47
+      kit.cyl(0, 0.4, 0, r, r, 0.8, 'tile', 48)
+      const carousel = inside.moving('rotating milking deck', 0, 1, 0)
+      inside.parent.visible = true
+      carousel.ring(0, 0, 0, r * 0.68, r * 0.68, r * 0.12, 'steel')
+      each(stalls, (index) => {
+        const a = (index * TAU) / stalls
+        carousel.rod(
+          [r * 0.56 * Math.cos(a), 1, r * 0.56 * Math.sin(a)],
+          [r * 0.79 * Math.cos(a + 0.045), 1.6, r * 0.79 * Math.sin(a + 0.045)],
+          0.2,
+          'metal',
+        )
+        if (!(index % 3))
+          kit.cyl(r * 0.9 * Math.cos(a), h * 0.42, r * 0.9 * Math.sin(a), 0.36, 0.44, h * 0.84, 'steel')
+      })
+      animate(kit.ctx, 'milking-platform', (_, time) => {
+        carousel.parent.rotation.y = time * 0.07
+      })
+      roof.surface(
+        32,
+        6,
+        (u, v) => [
+          Math.cos(u * TAU) * r * (1 - v * 0.9),
+          h * (0.75 + 0.24 * v),
+          Math.sin(u * TAU) * r * (1 - v * 0.9),
+        ],
+        'glassRoof',
+      )
+    },
+    { building: true },
+  ),
+  silage_bunker: definePrimitive('silage_bunker', ({ w, d, h, bays = 3 }, kit) => {
+    kit.box(0, 0.2, 0, w, 0.4, d, 'plinth')
+    kit.box(0, h * 0.45, -d * 0.48, w, h * 0.9, 0.8, 'concrete')
+    for (let i = 0; i <= bays; i++) kit.box((i / bays - 0.5) * w, h * 0.5, 0, 0.85, h, d, 'concrete')
+    each(bays, (_, pos) => {
+      kit.oval(pos * w, 0.45, 0, (w / bays) * 0.46, h * 0.72, d * 0.44, 'olive')
+      each(4, (_, stripe) =>
+        kit.surface(
+          12,
+          1,
+          (u, v) => [
+            pos * w + (v - 0.5) * 0.42 + ((stripe * w) / bays) * 0.7,
+            0.5 + h * 0.65 * Math.sin(u * Math.PI),
+            -Math.cos(u * Math.PI) * d * 0.4,
+          ],
+          'ink',
+        ),
+      )
+    })
+  }),
+  venlo_greenhouse: definePrimitive(
+    'venlo_greenhouse',
+    ({ w, d, h, spans = 6, roofVents, shadeNet }, kit, roof, inside) => {
+      kit.box(0, 0.18, 0, w, 0.36, d, 'earth')
+      grid(6, spans, w, d, (x, z) => {
+        inside.box(x, 0.66, z, (w / spans) * 0.65, 1.13, (d / 6) * 0.8, 'leaf')
+        kit.cyl(x - (w / spans) * 0.48, h * 0.34, z, 0.22, 0.22, h * 0.68, 'metal')
+      })
+      inside.parent.visible = true
+      for (const sign of [-1, 1]) {
+        kit.box(0, h * 0.34, sign * d * 0.49, w, h * 0.68, 0.2, 'greenhouseGlass')
+        kit.box(sign * w * 0.49, h * 0.34, 0, 0.2, h * 0.68, d, 'greenhouseGlass')
+      }
+      each(spans, (index, pos) => {
+        const strip = roof.part('Venlo span', pos * w, 0, 0)
+        strip.parent.rotation.y = Math.PI / 2
+        strip.gable(0, h * 0.68, 0, d, w / spans, h * 0.3, 'greenhouseGlass')
+        each(7, (_, frac) => {
+          const x = frac * d
+          for (const side of [-1, 1])
+            strip.rod([x, h * 0.68, ((side * w) / spans) * 0.5], [x, h * 0.98, 0], 0.21, 'metal')
+        })
+        if (roofVents)
+          strip.box(
+            d * 0.21,
+            h * 0.98,
+            (-w / spans) * 0.085,
+            d * 0.37,
+            0.18,
+            (w / spans) * 0.21,
+            'glassRoof',
+          ).rotation.x = -0.48
+        if (shadeNet && index % 3 === 0) strip.box(0, h, 0, d * 0.62, 0.12, (w / spans) * 0.29, 'olive')
+      })
+    },
+    { building: true },
+  ),
+  ras_tank_hall: definePrimitive(
+    'ras_tank_hall',
+    ({ w, d, h, rows = 3, columns = 4, tankMaterial, biofilter, drumFilter }, kit, roof, inside) => {
+      kit.box(0, 0.18, 0, w, 0.36, d, 'tile')
+      inside.parent.visible = true
+      for (const sign of [-1, 1]) {
+        kit.box(0, h * 0.17, sign * d * 0.49, w, h * 0.34, 0.7, 'ivory')
+        kit.box(sign * w * 0.49, h * 0.17, 0, 0.7, h * 0.34, d, 'ivory')
+      }
+      grid(rows, columns, w * 0.78, d * 0.9, (x, z) => {
+        x -= w * 0.075
+        const r = Math.min((w * 0.78) / columns, (d * 0.9) / rows) * 0.38
+        inside.cyl(
+          x,
+          h * 0.22,
+          z,
+          r,
+          r * 0.91,
+          h * 0.44,
+          tankMaterial === 'fiberglass' ? 'industrialWater' : 'cobalt',
+          32,
+        )
+        inside.water(x, h * 0.45, z, r * 1.93, r * 1.93, true)
+        for (const side of [-1, 1]) {
+          inside.cyl(x + side * r * 0.66, h * 0.445, z + side * r * 0.21, r * 0.085, r * 0.085, h * 0.006, 'beaconCyan')
+        }
+        inside.ring(x, h * 0.46, z, r, r, 0.35, 'metal')
+        inside.ring(x, h * 0.47, z, r * 0.46, r * 0.4, 0.13, 'glassRoof')
+        inside.rod([x, h * 0.28, z + r], [x, h * 0.28, z + r * 1.32], 0.38, 'industrialWater')
+      })
+      each(rows, (_, pos) => {
+        const pipeZ = pos * d * 0.9 + d / (rows * 2.6)
+        inside.rod(
+          [-w * 0.46, 1, pipeZ],
+          [w * 0.38, 1, pipeZ],
+          0.48,
+          'industrialWater',
+        )
+        inside.box(w * 0.30, 1.7, pipeZ, 2.1, 2.7, 1.4, 'steel')
+        inside.box(w * 0.30, 2.85, pipeZ + 0.69, 1.55, 0.34, 0.24, 'beaconGreen')
+      })
+      if (biofilter) {
+        inside.box(w * 0.39, h * 0.27, -d * 0.17, w * 0.12, h * 0.54, d * 0.33, 'olive')
+        inside.box(w * 0.39, h * 0.42, -d * 0.005, w * 0.045, h * 0.09, 0.24, 'display')
+        inside.box(w * 0.39, h * 0.55, -d * 0.04, w * 0.062, 0.24, 0.42, 'beaconGreen')
+      }
+      if (drumFilter) inside.rod([w * 0.39, h * 0.32, 0], [w * 0.39, h * 0.32, d * 0.32], w * 0.046, 'metal')
+    },
+    { building: true },
+  ),
+  fishery_pv: definePrimitive('fishery_pv', (params, kit) => {
+    const { w, d, h, walkway } = params
+    kit.water(0, 0.24, 0, w, d)
+    panelField(kit, { ...params, w: w * 0.94, d: d * 0.91 })
+    if (walkway) {
+      kit.box(0, h * 0.36, 0, w * 0.98, 0.45, 1.7, 'wood')
+      kit.rod([-w * 0.49, h * 0.36 + 1.2, 0.8], [w * 0.49, h * 0.36 + 1.2, 0.8], 0.14, 'gas')
+    }
+  }),
+  tea_terrace: definePrimitive('tea_terrace', ({ w, d, h, terraces = 6, curvedRows = true }, kit) => {
+    each(terraces, (level, pos) => {
+      const y = (h * (level + 0.5)) / terraces,
+        z = pos * d,
+        depth = d / terraces
+      const curve = (x) => (curvedRows ? Math.cos(x * TAU) * depth * 0.21 : 0)
+      kit.surface(24, 1, (u, v) => [(u - 0.5) * w, y, z + (v - 0.5) * depth + curve(u)], 'earth')
+      kit.surface(24, 1, (u, v) => [(u - 0.5) * w, y * v, z - depth * 0.5 + curve(u)], 'sand')
+      each(3, (_, lane) =>
+        kit.surface(
+          28,
+          8,
+          (u, v) => [
+            (u - 0.5) * w * 0.98,
+            y + 0.22 + Math.sin(v * Math.PI) * 1.3,
+            z + curve(u) + lane * depth * 0.89 + (v - 0.5) * depth * 0.24,
+          ],
+          level % 2 ? 'leaf' : 'leafLight',
+        ),
+      )
+    })
+  }),
+  orchard_grid: definePrimitive('orchard_grid', ({ w, d, h, rows = 6, columns = 8, dripLines }, kit) => {
+    kit.surface(1, 1, (u, v) => [(u - 0.5) * w, h * 0.2 * v, (v - 0.5) * d], 'grass')
+    grid(rows, columns, w * 0.91, d * 0.92, (x, z, row, col) => {
+      const plant = kit.part('fruit tree', x, h * 0.2 * (z / d + 0.5), z)
+      plant.parent.scale.setScalar(Math.min(h * 0.1, (w / columns) * 0.13, (d / rows) * 0.13))
+      tree(plant)
+      each(4, (index) =>
+        plant.oval(
+          Math.cos(index * 2 + row) * 2,
+          4.85 + index * 0.24,
+          Math.sin(index * 2 + col) * 2,
+          0.32,
+          0.36,
+          0.32,
+          'steam',
+        ),
+      )
+    })
+    if (dripLines)
+      each(rows, (_, pos) =>
+        kit.rod(
+          [-w * 0.49, h * 0.2 * (pos + 0.5) + 0.15, pos * d * 0.92 + 1],
+          [w * 0.49, h * 0.2 * (pos + 0.5) + 0.15, pos * d * 0.92 + 1],
+          0.23,
+          'steel',
+        ),
+      )
+  }),
+  grain_dryer_tower: definePrimitive('grain_dryer_tower', ({ w, d, h, towers = 3, hotAirFurnace }, kit) => {
+    each(towers, (_, pos) => {
+      const x = pos * w * 0.88,
+        wide = (w / towers) * 0.66
+      kit.box(x, h * 0.49, -d * 0.14, wide, h * 0.76, d * 0.33, 'corrugated')
+      each(6, (index) => kit.box(x, h * (0.2 + index * 0.106), -d * 0.14, wide * 1.03, 0.53, d * 0.35, 'cobalt'))
+      kit.gable(x, h * 0.87, -d * 0.14, wide * 1.06, d * 0.38, h * 0.1, 'metal')
+      kit.cyl(x, h * 0.41, d * 0.17, wide * 0.19, wide * 0.19, h * 0.25, 'steel')
+      kit.cyl(x, h * 0.2, d * 0.17, wide * 0.19, 0.45, h * 0.18, 'metal')
+      kit.rod([x, h * 0.54, d * 0.17], [x, h * 0.61, 0], 0.73, 'steam')
+      kit.box(x + wide * 0.56, h * 0.49, -d * 0.12, 1.4, h * 0.98, 1.6, 'steel')
+    })
+    if (hotAirFurnace) {
+      kit.box(0, h * 0.16, d * 0.34, w * 0.61, h * 0.32, d * 0.23, 'brick')
+      kit.gable(0, h * 0.32, d * 0.34, w * 0.63, d * 0.25, 1.4, 'rust')
+      kit.cyl(w * 0.23, h * 0.4, d * 0.33, 0.6, 1, h * 0.64, 'metal')
+    }
+  }),
+}

@@ -1,0 +1,109 @@
+{
+  "generatedAt": "2026-12-11T19:45:35.1379854+08:00",
+  "hdris": {
+    "day": {
+      "slug": "citrus_orchard_puresky",
+      "license": "CC0 (Poly Haven)",
+      "path": "bim-assets/hdri/day.hdr",
+      "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/citrus_orchard_puresky_1k.hdr",
+      "bytes": 1277750
+    },
+    "night": {
+      "slug": "dikhololo_night",
+      "license": "CC0 (Poly Haven)",
+      "path": "bim-assets/hdri/night.hdr",
+      "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/dikhololo_night_1k.hdr",
+      "bytes": 1745132
+    }
+  },
+  "textures": {
+    "rock": {
+      "slug": "cliff_side",
+      "license": "CC0 (Poly Haven)",
+      "diff": "bim-assets/textures/rock/diff.jpg",
+      "nor": "bim-assets/textures/rock/nor.jpg",
+      "rough": "bim-assets/textures/rock/rough.jpg",
+      "bytes": 2290172
+    },
+    "soil": {
+      "slug": "brown_mud_02",
+      "license": "CC0 (Poly Haven)",
+      "diff": "bim-assets/textures/soil/diff.jpg",
+      "nor": "bim-assets/textures/soil/nor.jpg",
+      "rough": "bim-assets/textures/soil/rough.jpg",
+      "bytes": 2346871
+    },
+    "paving": {
+      "slug": "cobblestone_02",
+      "license": "CC0 (Poly Haven)",
+      "diff": "bim-assets/textures/paving/diff.jpg",
+      "nor": "bim-assets/textures/paving/nor.jpg",
+      "rough": "bim-assets/textures/paving/rough.jpg",
+      "bytes": 2530437
+    },
+    "concrete": {
+      "slug": "concrete",
+      "license": "CC0 (Poly Haven)",
+      "diff": "bim-assets/textures/concrete/diff.jpg",
+      "nor": "bim-assets/textures/concrete/nor.jpg",
+      "rough": "bim-assets/textures/concrete/rough.jpg",
+      "bytes": 874063
+    },
+    "brick": {
+      "slug": "brick_4",
+      "license": "CC0 (Poly Haven)",
+      "diff": "bim-assets/textures/brick/diff.jpg",
+      "nor": "bim-assets/textures/brick/nor.jpg",
+      "rough": "bim-assets/textures/brick/rough.jpg",
+      "bytes": 1001874
+    },
+    "roof_tile": {
+      "slug": "clay_roof_tiles_02",
+      "license": "CC0 (Poly Haven)",
+      "diff": "bim-assets/textures/roof_tile/diff.jpg",
+      "nor": "bim-assets/textures/roof_tile/nor.jpg",
+      "rough": "bim-assets/textures/roof_tile/rough.jpg",
+      "bytes": 2235550
+    },
+    "metal": {
+      "slug": "metal_plate_02",
+      "license": "CC0 (Poly Haven)",
+      "diff": "bim-assets/textures/metal/diff.jpg",
+      "nor": "bim-assets/textures/metal/nor.jpg",
+      "rough": "bim-assets/textures/metal/rough.jpg",
+      "bytes": 1720953
+    },
+    "corrugated": {
+      "slug": "corrugated_iron_02",
+      "license": "CC0 (Poly Haven)",
+      "diff": "bim-assets/textures/corrugated/diff.jpg",
+      "nor": "bim-assets/textures/corrugated/nor.jpg",
+      "rough": "bim-assets/textures/corrugated/rough.jpg",
+      "bytes": 1852119
+    },
+    "asphalt": {
+      "slug": "asphalt_02",
+      "license": "CC0 (Poly Haven)",
+      "diff": "bim-assets/textures/asphalt/diff.jpg",
+      "nor": "bim-assets/textures/asphalt/nor.jpg",
+      "rough": "bim-assets/textures/asphalt/rough.jpg",
+      "bytes": 2515861
+    },
+    "grass": {
+      "slug": "leafy_grass",
+      "license": "CC0 (Poly Haven)",
+      "diff": "bim-assets/textures/grass/diff.jpg",
+      "nor": "bim-assets/textures/grass/nor.jpg",
+      "rough": "bim-assets/textures/grass/rough.jpg",
+      "bytes": 3172828
+    }
+  },
+  "waternormals": {
+    "license": "MIT (Three.js)",
+    "path": "bim-assets/textures/waternormals.jpg",
+    "url": "https://raw.githubusercontent.com/mrdoob/three.js/r187/examples/textures/waternormals.jpg",
+    "bytes": 248813
+  },
+  "totalBytes": 23812423.0,
+  "totalMB": 22.71
+}

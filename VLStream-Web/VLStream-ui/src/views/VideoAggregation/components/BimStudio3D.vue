@@ -1,0 +1,883 @@
+<template>
+  <div class="bim-studio" :class="'theme-' + stylePreset" :style="{ '--bim-accent': activeTemplate.accent }">
+      <header class="studio-toolbar">
+        <div class="studio-bar-group">
+          <button type="button" class="tpl-picker-btn" @click="galleryVisible = true">
+            <i class="tpl-accent-dot" :style="{ background: activeTemplate.accent }" />
+            <span class="tpl-ind">{{ $tp(activeTemplate.industryName) }}</span>
+            <span class="tpl-sep">/</span>
+            <strong class="tpl-title">{{ $tp(activeTemplate.name) }}</strong>
+            <span class="tpl-matrix-badge">{{ $tp('110套模板库') }} ▾</span>
+          </button>
+
+          <div class="studio-seg" role="group" :aria-label="$tp('视觉主题')">
+            <button
+              v-for="th in themeOptions"
+              :key="th.id"
+              type="button"
+              class="seg-btn"
+              :class="{ 'is-active': stylePreset === th.id }"
+              @click="changeTheme(th.id)"
+            >
+              {{ $tp(th.short) }}
+            </button>
+          </div>
+
+          <div class="studio-seg floor-seg" role="group" :aria-label="$tp('楼层剖切')">
+            <button
+              type="button"
+              class="seg-btn"
+              :class="{ 'is-active': activeFloorIndex === null }"
+              @click="selectFloor(null)"
+            >
+              {{ $tp('全楼总览') }}
+            </button>
+            <button
+              v-for="fl in activeTemplate.floors"
+              :key="fl.index"
+              type="button"
+              class="seg-btn"
+              :class="{ 'is-active': activeFloorIndex === fl.index }"
+              @click="selectFloor(fl.index)"
+            >
+              {{ $tp(fl.label) }}
+            </button>
+          </div>
+        </div>
+
+        <div class="studio-bar-group">
+          <div class="studio-seg">
+            <button
+              v-for="cat in categoryOptions"
+              :key="cat.value"
+              type="button"
+              class="seg-btn"
+              :class="{ 'is-active': filterCategory === cat.value }"
+              @click="filterCategory = cat.value"
+            >
+              {{ $tp(cat.label) }}
+            </button>
+          </div>
+
+          <span class="coverage-pill" :title="$tp('当前所有设备均已自动或手动落位到建筑内')">
+            {{ $tp('已落位') }} <strong>{{ placement.placedCount }}</strong> / {{ filteredDevices.length }}
+          </span>
+
+
+          <button
+            type="button"
+            class="action-pill"
+            :class="{ 'is-editing': editMode }"
+            :aria-pressed="editMode"
+            @click="editMode = !editMode"
+          >
+            {{ $tp(editMode ? '完成编辑' : '点位编辑') }}
+          </button>
+
+          <button
+            type="button"
+            class="action-pill is-primary"
+            :disabled="layoutLoading || savingLayout || (!editMode && !hasUnsavedChanges)"
+            @click="handleSaveLayout"
+          >
+            {{ savingLayout ? '...' : $tp(hasUnsavedChanges ? '保存点位 *' : '保存点位') }}
+          </button>
+
+          <button
+            type="button"
+            class="action-pill"
+            :disabled="layoutLoading || savingLayout || (!layoutSaved && !Object.keys(pinOverrides).length)"
+            @click="handleResetLayout"
+          >
+            {{ $tp('重置默认') }}
+          </button>
+
+          <button type="button" class="action-pill refresh-btn" :title="$tp('刷新设备图谱')" @click="emit('refresh')">↻ {{ $tp('刷新') }}</button>
+          <input ref="glbInputRef" type="file" accept=".glb,.gltf" style="display:none" @change="handleGlbFileChange" />
+          <button type="button" class="action-pill" :disabled="starting || modelBusy" @click="glbInputRef?.click()">{{ $tp('导入 GLB') }}</button>
+          <button v-if="customGlbName" type="button" class="action-pill" :disabled="modelBusy" :title="customGlbName" @click="clearModel">{{ $tp('清除模型') }}</button>
+          <slot name="toolbar-extra" />
+        </div>
+      </header>
+
+    <div class="studio-viewport" v-loading="iotLoading || layoutLoading || starting">
+      <div ref="container" class="studio-canvas" :aria-label="$tp(activeTemplate.name)" />
+      <span v-if="editMode" class="edit-banner">{{ $tp('拖动点位调整位置，完成后保存') }}</span>
+      <nav class="camera-strip" :aria-label="$tp('镜头与建筑')">
+        <button v-for="item in cameras" :key="item.id" :aria-pressed="cameraMode === item.id" @click="changeCamera(item.id)">{{ $tp(item.label) }}</button>
+        <span class="cam-divider" />
+        <button :aria-pressed="!focusedBuilding" @click="changeCamera('overview')">{{ $tp('全部建筑') }}</button>
+        <button v-for="building in buildings.slice(0, 5)" :key="building.buildingId" :title="building.label" :aria-pressed="focusedBuilding === building.buildingId" @click="changeCamera(building.buildingId)">{{ $tp(building.label) }}</button>
+      </nav>
+        <Transition name="inspector-fade">
+          <aside v-if="inspectedPin" class="bim-inspector-card" :aria-label="inspectedPin.deviceName" @pointerenter="holdInspector" @pointerleave="releaseInspector">
+            <div class="insp-head">
+              <div class="insp-title">
+                <strong>{{ inspectedPin.deviceName }}</strong>
+                <code>{{ inspectedPin.deviceId }}</code>
+              </div>
+              <span class="pro-status-pill" :class="inspectedPin.onlineStatus === 'ONLINE' ? 'is-green' : 'is-gray'">
+                {{ $tp(formatOnline(inspectedPin.onlineStatus)) }}
+              </span>
+            </div>
+
+            <div class="insp-meta">
+              <span>{{ $tp(formatCategory(inspectedPin)) }}</span>
+              <span>·</span>
+              <span>{{ $tp(inspectedPin.zoneLabel || '默认区域') }}</span>
+              <span>·</span>
+              <span class="insp-mode">{{ $tp(formatPlacementMode(inspectedPin.placementMode)) }}</span>
+            </div>
+
+            <div v-if="telemetryEntries(inspectedPin).length" class="insp-telemetry">
+              <div v-for="entry in telemetryEntries(inspectedPin)" :key="entry.k" class="insp-kv">
+                <span>{{ entry.k }}</span>
+                <strong>{{ entry.v }}</strong>
+              </div>
+            </div>
+
+            <div class="insp-actions">
+              <button
+                v-if="canOpenVideo(inspectedPin)"
+                type="button"
+                class="insp-btn is-video"
+                @click="triggerVideo(inspectedPin)"
+              >
+                {{ $tp('观看实时视频') }}
+              </button>
+              <button
+                v-if="!inspectedPin.isVideoDevice || inspectedPin.productId"
+                type="button"
+                class="insp-btn is-iot"
+                @click="emit('open-iot', inspectedPin)"
+              >
+                {{ $tp('物模型控制 / 影子') }}
+              </button>
+              <button type="button" class="insp-btn" @click="clearInspector">
+                {{ $tp('关闭') }}
+              </button>
+            </div>
+          </aside>
+        </Transition>
+
+        <div class="bim-legend">
+          <span><i class="lg-dot is-video" /> {{ $tp('视频设备') }}</span>
+          <span><i class="lg-dot is-iot" /> {{ $tp('IoT 主设备') }}</span>
+          <span><i class="lg-dot is-sub" /> {{ $tp('子设备 / 传感器') }}</span>
+          <span><i class="lg-line" /> {{ $tp('主从通信链路') }}</span>
+        </div>
+      </div>
+
+    <BimTemplateGalleryDialog v-model="galleryVisible" :active-template-id="activeTemplateId" @select="handleSelectTemplate" />
+  </div>
+</template>
+
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { BIM_TEMPLATES, BIM_THEMES, getBimTemplateById } from '@/utils/bimTemplateCatalog.mjs'
+import { placeDevicesOnBimTemplate } from '@/utils/bimAutoPlacement.mjs'
+import { deleteStoredGlb, loadStoredGlb, MAX_GLB_BYTES, saveCustomGlb } from '@/utils/bim3d/glbImporter.js'
+import { getBimLayout, resetBimLayout, saveBimLayout } from '@/api/proIot'
+import { translatePhrase } from '@/i18n'
+import BimTemplateGalleryDialog from './BimTemplateGalleryDialog.vue'
+
+const props = defineProps({
+  deviceMap: { type: Map, default: () => new Map() }, unifiedGraph: Object, iotLoading: Boolean,
+  themeMode: { type: String, default: 'light' }, selected: String,
+})
+const emit = defineEmits(['select', 'open-iot', 'refresh', 'clear', 'webgl-unavailable'])
+const TEMPLATE_STORAGE_KEY = 'vls.pro.bim.activeTemplateId'
+function readStoredTemplateId() {
+  try {
+    const saved = localStorage.getItem(TEMPLATE_STORAGE_KEY)
+    if (saved && BIM_TEMPLATES.some(t => t.id === saved)) return saved
+  } catch {
+    // ignore storage errors
+  }
+  return BIM_TEMPLATES[0]?.id || 'smart-park-01'
+}
+
+const activeTemplateId = ref(readStoredTemplateId())
+const activeTemplate = computed(() => getBimTemplateById(activeTemplateId.value))
+const stylePreset = ref('night')
+const activeFloorIndex = ref(null)
+const filterCategory = ref('ALL')
+const galleryVisible = ref(false)
+const editMode = ref(false)
+const layoutLoading = ref(false)
+const savingLayout = ref(false)
+const layoutSaved = ref(false)
+const hasUnsavedChanges = ref(false)
+const pinOverrides = ref({})
+const expandedClusterId = ref(null)
+const hoveredPin = ref(null)
+const selectedPin = ref(null)
+
+
+const themeOptions = [
+  { id: 'day', short: '白昼' },
+  { id: 'night', short: '暗夜' },
+  { id: 'blueprint', short: '蓝图' }
+]
+
+const categoryOptions = [
+  { label: '全部', value: 'ALL' },
+  { label: '视频', value: 'VIDEO' },
+  { label: 'IoT 主设备', value: 'IOT_MAIN' },
+  { label: '子设备', value: 'SUB_DEVICE' }
+]
+
+const filteredDevices = computed(() => {
+  const list = Array.isArray(props.unifiedGraph?.nodes) ? props.unifiedGraph.nodes : []
+  const cat = filterCategory.value
+  return list.filter((d) => {
+    if (!d || d.kind === 'core' || d.kind === 'hub') return false
+    if (cat === 'VIDEO') return Boolean(d.isVideoDevice)
+    if (cat === 'IOT_MAIN') return !d.isVideoDevice && !d.parentDeviceId && d.nodeType !== 'SUB_DEVICE'
+    if (cat === 'SUB_DEVICE') return Boolean(d.parentDeviceId) || d.nodeType === 'SUB_DEVICE'
+    return true
+  })
+})
+
+
+const placement = computed(() => placeDevicesOnBimTemplate({
+  template: activeTemplate.value,
+  devices: filteredDevices.value,
+  overrides: pinOverrides.value,
+  activeFloorIndex: activeFloorIndex.value,
+  expandedClusterId: expandedClusterId.value
+}))
+
+const selectedPinId = computed(() => selectedPin.value?.deviceId || props.selected || '')
+const inspectedPin = computed(() => selectedPin.value || hoveredPin.value || placement.value.pins.find(pin => pin.deviceId === props.selected) || null)
+
+
+let layoutLoadSeq = 0, themeTouchedSeq = -1
+
+async function loadSavedLayout(templateId) {
+  if (!templateId) return
+  const seq = ++layoutLoadSeq
+  layoutLoading.value = true
+  try {
+    const res = await getBimLayout(templateId)
+    if (seq !== layoutLoadSeq) return
+    const data = res?.data || {}
+    pinOverrides.value = data.pins && typeof data.pins === 'object' ? { ...data.pins } : {}
+    layoutSaved.value = Boolean(data.saved)
+    hasUnsavedChanges.value = false
+    if (data.saved && data.stylePreset && BIM_THEMES[data.stylePreset] && themeTouchedSeq !== seq) {
+      stylePreset.value = data.stylePreset
+    }
+  } catch {
+    if (seq !== layoutLoadSeq) return
+    pinOverrides.value = {}
+    layoutSaved.value = false
+    hasUnsavedChanges.value = false
+  } finally {
+    if (seq === layoutLoadSeq) layoutLoading.value = false
+  }
+}
+
+
+const container = ref(null), starting = ref(true), buildings = ref([]), cameraMode = ref('overview'), focusedBuilding = ref(null)
+const cameras = [{ id: 'overview', label: '全景' }, { id: 'top', label: '俯视' }, { id: 'orbit', label: '环绕' }]
+let engine, unmounted = false, hoverTimer
+const glbInputRef = ref(null), customGlbName = ref(''), modelBusy = ref(false)
+let modelSequence = 0
+function currentModel(seq, id) { return !unmounted && seq === modelSequence && id === activeTemplateId.value }
+function syncModelControls() {
+  customGlbName.value = engine.getCustomGlbName(); buildings.value = engine.getBuildings()
+  cameraMode.value = 'overview'; focusedBuilding.value = null
+}
+async function restoreModel(id, seq) {
+  try {
+    const record = await loadStoredGlb(id)
+    if (record && currentModel(seq, id) && await engine.loadCustomGlb(record.buffer, record.fileName) && currentModel(seq, id)) syncModelControls()
+  } catch (error) { if (currentModel(seq, id)) ElMessage.warning(translatePhrase('恢复自定义模型失败：{message}', { message: translatePhrase(error.message) })) }
+  finally { if (currentModel(seq, id)) modelBusy.value = false }
+}
+async function handleGlbFileChange(event) {
+  const file = event.target.files?.[0]; event.target.value = ''
+  if (!file || !engine || modelBusy.value) return
+  const id = activeTemplateId.value, seq = ++modelSequence
+  modelBusy.value = true
+  try {
+    if (file.size > MAX_GLB_BYTES) throw new Error('模型文件不能超过 80 MB')
+    const buffer = await file.arrayBuffer()
+    if (!currentModel(seq, id) || !await engine.loadCustomGlb(buffer, file.name) || !currentModel(seq, id)) return
+    syncModelControls()
+    try { await saveCustomGlb(id, file.name, buffer) }
+    catch (error) { throw new Error(translatePhrase('模型已显示，但未能保存到此浏览器：{message}', { message: translatePhrase(error.message) })) }
+    if (currentModel(seq, id)) ElMessage.success(translatePhrase('已导入并保存：{name}', { name: file.name }))
+  } catch (error) { if (currentModel(seq, id)) ElMessage.error(translatePhrase(error.message)) }
+  finally { if (currentModel(seq, id)) modelBusy.value = false }
+}
+async function clearModel() {
+  if (!engine || modelBusy.value) return
+  const id = activeTemplateId.value, seq = ++modelSequence
+  modelBusy.value = true
+  try {
+    await deleteStoredGlb(id)
+    if (!currentModel(seq, id)) return
+    engine.clearCustomGlb(); syncModelControls(); ElMessage.success(translatePhrase('已恢复原模板模型'))
+  } catch (error) { if (currentModel(seq, id)) ElMessage.error(translatePhrase('清除模型失败：{message}', { message: translatePhrase(error.message) })) }
+  finally { if (currentModel(seq, id)) modelBusy.value = false }
+}
+function unavailable(error) {
+  if (unmounted) return
+  console.warn('[BIM 3D]', error)
+  emit('webgl-unavailable')
+}
+function syncPins() { engine?.setPins({ ...placement.value, selectedId: selectedPinId.value, expandedClusterId: expandedClusterId.value }) }
+function mountScene() {
+  if (!engine) return
+  try {
+    engine.loadTemplate(activeTemplate.value)
+    engine.setTheme(stylePreset.value)
+    engine.setActiveLevel(activeFloorIndex.value)
+    engine.setEditMode(editMode.value && !savingLayout.value && !layoutLoading.value)
+    syncModelControls()
+    syncPins()
+    modelBusy.value = true; void restoreModel(activeTemplateId.value, ++modelSequence)
+  } catch (error) { unavailable(error) }
+}
+function changeCamera(id) {
+  const preset = cameras.some(item => item.id === id)
+  focusedBuilding.value = preset ? null : id; cameraMode.value = preset ? id : null
+  engine?.setCameraPreset(id)
+}
+function holdInspector() { clearTimeout(hoverTimer) }
+function releaseInspector() { holdInspector(); hoverTimer = setTimeout(() => { hoveredPin.value = null }, 300) }
+function clearInspector() { holdInspector(); selectedPin.value = hoveredPin.value = null; emit('clear') }
+watch(activeTemplateId, nextId => {
+  activeFloorIndex.value = expandedClusterId.value = null
+  clearInspector(); editMode.value = false
+  pinOverrides.value = {}; hasUnsavedChanges.value = layoutSaved.value = false
+  try { localStorage.setItem(TEMPLATE_STORAGE_KEY, nextId) } catch {}
+  loadSavedLayout(nextId); mountScene()
+})
+watch(stylePreset, id => engine?.setTheme(id))
+watch(activeFloorIndex, index => engine?.setActiveLevel(index))
+watch([placement, selectedPinId], syncPins)
+watch([editMode, savingLayout, layoutLoading], ([edit, saving, loading]) => engine?.setEditMode(edit && !saving && !loading))
+watch(filterCategory, () => { expandedClusterId.value = null; clearInspector() })
+function beforeUnload(event) { if (hasUnsavedChanges.value) { event.preventDefault(); event.returnValue = '' } }
+onMounted(async () => {
+  window.addEventListener('beforeunload', beforeUnload)
+  try {
+    const { createBimSceneEngine } = await import('@/utils/bim3d/BimSceneEngine.js')
+    if (unmounted) return
+    engine = createBimSceneEngine({ container: container.value, callbacks: {
+      onUnavailable: unavailable, onPinClick: activatePin, onClusterClick: toggleCluster,
+      onPinHover(pin) { holdInspector(); if (pin) hoveredPin.value = pin; else releaseInspector() },
+      onBuildingClick(id) { focusedBuilding.value = id; cameraMode.value = null },
+      onPinDrag(id, coords) {
+        const pin = placement.value.pins.find(item => item.deviceId === id)
+        pinOverrides.value = { ...pinOverrides.value, [id]: { ...coords, zoneLabel: String(pin?.zoneLabel || '自定义点位').slice(0, 64) } }
+        hasUnsavedChanges.value = true
+      },
+    } })
+    mountScene(); loadSavedLayout(activeTemplateId.value)
+  } catch (error) { unavailable(error) } finally { starting.value = false }
+})
+onBeforeUnmount(() => {
+  unmounted = true; layoutLoadSeq++; holdInspector(); window.removeEventListener('beforeunload', beforeUnload)
+  engine?.dispose(); engine = null
+})
+async function handleSelectTemplate(tpl) {
+  if (!tpl?.id || tpl.id === activeTemplateId.value || savingLayout.value) return
+  if (hasUnsavedChanges.value) {
+    try { await ElMessageBox.confirm(translatePhrase('当前模板有未保存的修改，仍要切换吗？')) } catch { return }
+  }
+  activeTemplateId.value = tpl.id
+}
+function changeTheme(presetId) {
+  if (savingLayout.value || stylePreset.value === presetId) return
+  themeTouchedSeq = layoutLoadSeq
+  stylePreset.value = presetId
+  hasUnsavedChanges.value = true
+}
+
+function selectFloor(idx) {
+  clearInspector()
+  activeFloorIndex.value = idx
+  expandedClusterId.value = null
+}
+
+
+function toggleCluster(clusterId) {
+  expandedClusterId.value = expandedClusterId.value === clusterId ? null : clusterId
+}
+
+function canOpenVideo(pin) {
+  return Boolean(pin?.isVideoDevice && (pin.videoDevice || props.deviceMap.has(pin.deviceId)))
+}
+
+function triggerVideo(pin) {
+  const dev = pin.videoDevice || props.deviceMap.get(pin.deviceId)
+  if (!dev) return
+  emit('select', { ...pin, key: pin.deviceId, label: pin.deviceName, deviceId: dev.id || pin.deviceId, videoDevice: dev })
+}
+
+function activatePin(pin) {
+  selectedPin.value = pin
+  if (canOpenVideo(pin)) {
+    triggerVideo(pin)
+    return
+  }
+  emit('open-iot', pin)
+}
+
+
+async function handleSaveLayout() {
+  if (layoutLoading.value || savingLayout.value) return
+  const request = layoutLoadSeq
+  savingLayout.value = true
+  try {
+    const res = await saveBimLayout(activeTemplateId.value, {
+      stylePreset: stylePreset.value,
+      pins: pinOverrides.value
+    })
+    if (request !== layoutLoadSeq) return
+    const savedData = res?.data || {}
+    pinOverrides.value = savedData.pins && typeof savedData.pins === 'object' ? { ...savedData.pins } : { ...pinOverrides.value }
+    layoutSaved.value = true
+    hasUnsavedChanges.value = false
+    editMode.value = false
+    ElMessage.success(translatePhrase('BIM 空间点位布局已保存'))
+  } catch (err) {
+    if (request !== layoutLoadSeq) return
+    ElMessage.error(err?.response?.data?.msg || err?.message || translatePhrase('保存 BIM 布局失败'))
+  } finally {
+    savingLayout.value = false
+  }
+}
+
+async function handleResetLayout() {
+  if (layoutLoading.value || savingLayout.value) return
+  const request = layoutLoadSeq
+  savingLayout.value = true
+  try {
+    await resetBimLayout(activeTemplateId.value)
+    if (request !== layoutLoadSeq) return
+    pinOverrides.value = {}
+    layoutSaved.value = false
+    hasUnsavedChanges.value = false
+    stylePreset.value = 'night'
+    ElMessage.success(translatePhrase('已重置为模板自动落位默认布局'))
+  } catch (err) {
+    if (request !== layoutLoadSeq) return
+    ElMessage.error(err?.response?.data?.msg || err?.message || translatePhrase('重置 BIM 布局失败'))
+  } finally {
+    savingLayout.value = false
+  }
+}
+
+function formatOnline(status) {
+  if (status === 'ONLINE') return '在线'
+  if (status === 'OFFLINE') return '离线'
+  return '未知'
+}
+
+function formatCategory(pin) {
+  if (pin.isVideoDevice) return '视频设备'
+  if (pin.parentDeviceId || pin.nodeType === 'SUB_DEVICE') return '子设备'
+  if (pin.nodeType === 'GATEWAY') return '网关主设备'
+  return '联网主设备'
+}
+
+function formatPlacementMode(mode) {
+  if (mode === 'OVERRIDE') return '手动锚定'
+  if (mode === 'SEMANTIC') return '语义匹配'
+  return '自动落位'
+}
+
+function telemetryEntries(pin) {
+  const rep = pin?.shadowReported
+  if (!rep || typeof rep !== 'object') return []
+  return Object.entries(rep)
+    .filter(([, val]) => typeof val === 'number' || typeof val === 'boolean' || typeof val === 'string')
+    .slice(0, 3)
+    .map(([k, val]) => ({ k, v: String(val).slice(0, 18) }))
+}
+</script>
+
+<style scoped>
+.bim-studio {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+
+.studio-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  background: rgba(255, 255, 255, 0.92);
+  border-bottom: 1px solid #dbe3ef;
+  backdrop-filter: blur(12px);
+  flex-wrap: wrap;
+  z-index: 5;
+}
+
+.theme-night .studio-toolbar,
+.theme-blueprint .studio-toolbar {
+  background: rgba(10, 20, 40, 0.88);
+  border-bottom-color: rgba(148, 163, 184, 0.2);
+  color: #e2e8f0;
+}
+
+.studio-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tpl-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.16s, box-shadow 0.16s;
+}
+
+.theme-night .tpl-picker-btn,
+.theme-blueprint .tpl-picker-btn {
+  background: rgba(30, 41, 59, 0.85);
+  border-color: rgba(148, 163, 184, 0.3);
+  color: #f8fafc;
+}
+
+.tpl-picker-btn:hover {
+  border-color: var(--bim-accent, #2563eb);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bim-accent, #2563eb) 20%, transparent);
+}
+
+.tpl-accent-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.tpl-ind {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.theme-night .tpl-ind,
+.theme-blueprint .tpl-ind {
+  color: #94a3b8;
+}
+
+.tpl-sep {
+  color: #94a3b8;
+}
+
+.tpl-matrix-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--bim-accent, #2563eb) 14%, transparent);
+  color: var(--bim-accent, #2563eb);
+}
+
+.studio-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  flex-wrap: wrap;
+}
+
+.theme-night .studio-seg,
+.theme-blueprint .studio-seg {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+.seg-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #475569;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.theme-night .seg-btn,
+.theme-blueprint .seg-btn {
+  color: #94a3b8;
+}
+
+.seg-btn.is-active {
+  background: #ffffff;
+  color: #0f172a;
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+
+.theme-night .seg-btn.is-active,
+.theme-blueprint .seg-btn.is-active {
+  background: var(--bim-accent, #2563eb);
+  color: #ffffff;
+}
+
+.coverage-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: rgba(16, 185, 129, 0.12);
+  color: #059669;
+  border: 1px solid rgba(16, 185, 129, 0.28);
+}
+
+.action-pill {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.theme-night .action-pill,
+.theme-blueprint .action-pill {
+  background: rgba(30, 41, 59, 0.85);
+  border-color: rgba(148, 163, 184, 0.3);
+  color: #e2e8f0;
+}
+
+.action-pill:hover:not(:disabled) {
+  border-color: var(--bim-accent, #2563eb);
+  color: var(--bim-accent, #2563eb);
+}
+
+.action-pill.is-editing {
+  background: #fffbeb;
+  border-color: #f59e0b;
+  color: #b45309;
+}
+
+.action-pill.is-primary {
+  background: var(--bim-accent, #2563eb);
+  border-color: var(--bim-accent, #2563eb);
+  color: #ffffff;
+}
+
+.action-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bim-inspector-card {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 6;
+  width: 310px;
+  max-width: calc(100% - 32px);
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
+  backdrop-filter: blur(12px);
+  color: #0f172a;
+}
+
+.theme-night .bim-inspector-card,
+.theme-blueprint .bim-inspector-card {
+  background: rgba(15, 23, 42, 0.92);
+  border-color: rgba(148, 163, 184, 0.3);
+  color: #f8fafc;
+}
+
+.insp-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.insp-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.insp-title strong {
+  font-size: 13.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.insp-title code {
+  font-size: 10.5px;
+  color: #64748b;
+}
+
+.insp-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.insp-mode {
+  color: #2563eb;
+  font-weight: 600;
+}
+
+.insp-telemetry {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.insp-kv {
+  display: flex;
+  flex-direction: column;
+  font-size: 10.5px;
+}
+
+.insp-kv span { color: #64748b; }
+.insp-kv strong { font-family: Consolas, monospace; font-size: 12px; }
+
+.insp-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.insp-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.insp-btn.is-video {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+
+.insp-btn.is-iot {
+  background: #0d9488;
+  border-color: #0d9488;
+  color: #fff;
+}
+
+.bim-legend {
+  position: absolute;
+  left: 16px;
+  top: 14px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.84);
+  border: 1px solid #dbe3ef;
+  font-size: 11px;
+  color: #475569;
+  pointer-events: none;
+}
+
+.theme-night .bim-legend,
+.theme-blueprint .bim-legend {
+  background: rgba(15, 23, 42, 0.78);
+  border-color: rgba(148, 163, 184, 0.25);
+  color: #cbd5e1;
+}
+
+.bim-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lg-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.lg-dot.is-video { background: #2563eb; }
+.lg-dot.is-iot { background: #4f46e5; }
+.lg-dot.is-sub { background: #0d9488; }
+.lg-line { width: 14px; border-top: 2px dashed #10b981; }
+
+
+.studio-toolbar { min-width: 0; max-width: 100%; min-height: 40px; box-sizing: border-box; padding: 5px 8px; gap: 6px 8px; flex-wrap: wrap; flex-shrink: 0; }
+.studio-bar-group { flex: 0 1 auto; gap: 4px; flex-wrap: wrap; max-width: 100%; }
+@media (max-width: 1600px) {
+  .studio-toolbar .seg-btn,.studio-toolbar .action-pill { padding-inline: 5px; }
+  .tpl-picker-btn .tpl-ind,.tpl-picker-btn .tpl-sep { display: none; }
+}
+.studio-seg { flex-wrap: nowrap; }
+.tpl-title { max-width: 11em; overflow: hidden; text-overflow: ellipsis; }
+.tpl-picker-btn,.action-pill { padding-inline: 8px; white-space: nowrap; }
+.seg-btn { padding-inline: 7px; white-space: nowrap; }
+.studio-viewport { position: relative; isolation: isolate; flex: 1; min-height: 0; overflow: hidden; container-type: inline-size; }
+.studio-canvas { position: absolute; inset: 0; overflow: hidden; z-index: 0; }
+.studio-canvas :deep(canvas) { display: block; }
+.camera-strip,.edit-banner { position: absolute; z-index: 2; background: #101f32ed; color: #eff6ff; border: 1px solid #ffffff42; border-radius: 18px; }
+.camera-strip { left: 12px; top: 10px; bottom: auto; transform: none; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 2px; padding: 3px; overflow-x: auto; scrollbar-width: thin; }
+.camera-strip button { color: inherit; background: transparent; border: 0; border-radius: 16px; padding: 5px 9px; font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer; }
+.camera-strip button[aria-pressed=true] { color: #09283a; background: #b5edff; }
+.cam-divider { height: 14px; border-left: 1px solid #ffffff40; }
+.edit-banner { left: 12px; top: 50px; padding: 5px 10px; font-size: 12px; pointer-events: none; }
+.bim-inspector-card { bottom: 16px; left: 16px; }
+.bim-legend { left: auto; top: 10px; right: 12px; bottom: auto; }
+.lg-dot.is-video { background: #06b6d4; }.lg-dot.is-iot { background: #f59e0b; }.lg-dot.is-sub { background: #a855f7; }
+.studio-canvas :deep(.b3-building),.studio-canvas :deep(.b3-pin) { pointer-events: auto; cursor: pointer; color: #f1f5f9; background: #122438ed; border: 1px solid #adc6d6; border-radius: 6px; font: 600 11px/1.2 system-ui; padding: 3px 6px; white-space: nowrap; }
+.studio-canvas :deep(.b3-pin) { touch-action: none; display: grid; place-items: center; min-width: 24px; height: 24px; border-radius: 50%; color: var(--pin-color); border: 2px solid currentColor; padding: 2px; }
+.studio-canvas :deep(.b3-pin svg) { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; }
+.studio-canvas :deep(.b3-sub) { min-width: 20px; height: 20px; border-radius: 5px; }
+.studio-canvas :deep(.b3-cluster) { padding-inline: 5px; border-radius: 12px; }
+.studio-canvas :deep(.b3-pin.is-selected) { outline: 2px solid white; outline-offset: 2px; min-width: 28px; height: 28px; }
+@container (max-width: 920px) { .bim-legend { top: 50px; right: 12px; } .edit-banner { top: 86px; } }
+</style>

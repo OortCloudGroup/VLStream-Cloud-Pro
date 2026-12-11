@@ -126,6 +126,9 @@ export default defineConfig(async ({ mode }) => {
       })
     ],
     base: '/bus/vls-ui/',
+    build: { rollupOptions: { output: { manualChunks(id) {
+      if (id.includes('/node_modules/three/')) return 'bim-three'
+    } } } },
     resolve: {
       alias: [
         { find: '@/pages/events/views', replacement: path.resolve(vlsSrc, 'views/events') },
