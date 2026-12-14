@@ -1,78 +1,7 @@
 <template>
-  <div class="topo-root" :class="{ 'is-legacy': useLegacyMode }">
+  <div class="topo-root" :class="{ 'is-legacy': useLegacyMode, 'is-dark': themeMode === 'dark' }">
     <!-- Unified All-Device Real-Time Topology Mode -->
     <template v-if="!useLegacyMode">
-      <div class="topo-toolbar">
-        <div class="topo-toolbar-left">
-          <div class="topo-kpi-chips">
-            <span class="topo-kpi-chip">
-              <strong>{{ summary.total }}</strong> {{ $tp('全部节点') }}
-            </span>
-            <span class="topo-kpi-chip is-green">
-              <i class="dot" /><strong>{{ summary.online }}</strong> {{ $tp('在线') }}
-            </span>
-            <span class="topo-kpi-chip is-blue">
-              <strong>{{ summary.videoCount }}</strong> {{ $tp('视频主设备') }}
-            </span>
-            <span class="topo-kpi-chip is-indigo">
-              <strong>{{ summary.iotMainCount }}</strong> {{ $tp('IoT 主设备') }}
-            </span>
-            <span class="topo-kpi-chip is-amber">
-              <strong>{{ summary.subDeviceCount }}</strong> {{ $tp('子设备') }}
-            </span>
-          </div>
-
-          <div class="topo-filter-group">
-            <button
-              v-for="cat in categoryOptions"
-              :key="cat.value"
-              type="button"
-              class="topo-pill"
-              :class="{ 'is-active': filterCategory === cat.value }"
-              @click="filterCategory = cat.value"
-            >
-              {{ $tp(cat.label) }}
-            </button>
-          </div>
-        </div>
-
-        <div class="topo-toolbar-right">
-          <el-select v-model="filterOnline" size="small" style="width: 96px">
-            <el-option :label="$tp('全部状态')" value="ALL" />
-            <el-option :label="$tp('仅在线')" value="ONLINE" />
-            <el-option :label="$tp('仅离线')" value="OFFLINE" />
-          </el-select>
-
-          <el-input
-            v-model="searchKeyword"
-            size="small"
-            clearable
-            style="width: 195px"
-            :placeholder="$tp('搜索设备突出显示链路')"
-          >
-            <template #prefix>
-              <el-icon><Search /></el-icon>
-            </template>
-          </el-input>
-
-          <div class="topo-zoom-group">
-            <button type="button" class="topo-icon-btn" :title="$tp('缩小')" @click="adjustZoom(-0.15)">−</button>
-            <span class="topo-zoom-pct">{{ Math.round(zoom * 100) }}%</span>
-            <button type="button" class="topo-icon-btn" :title="$tp('放大')" @click="adjustZoom(0.15)">+</button>
-            <button type="button" class="topo-icon-btn" :title="$tp('重置视角')" @click="resetView">⌖</button>
-            <button
-              v-if="collapsedIds.length"
-              type="button"
-              class="topo-pill"
-              @click="collapsedIds = []"
-            >
-              {{ $tp('展开全部') }}
-            </button>
-            <button type="button" class="topo-icon-btn" :title="$tp('刷新实时图谱')" @click="emit('refresh')">↻</button>
-          </div>
-        </div>
-      </div>
-
       <div
         ref="viewportRef"
         v-loading="iotLoading"
@@ -184,6 +113,124 @@
           </svg>
         </div>
       </div>
+
+      <SceneFloatingTools
+        v-model="toolsOpen"
+        :title="$tp('拓扑工具栏')"
+        :tone="themeMode === 'dark' ? 'dark' : 'light'"
+        :active="active"
+        :has-indicator="hasToolIndicator"
+        indicator-tone="accent"
+      >
+        <template #header-actions>
+          <span class="topo-head-wrap" :class="{ 'is-dark': themeMode === 'dark' }">
+            <button
+              type="button"
+              class="topo-icon-btn topo-head-refresh"
+              :title="$tp('刷新实时图谱')"
+              :aria-label="$tp('刷新实时图谱')"
+              @click="emit('refresh')"
+            >
+              ↻
+            </button>
+          </span>
+        </template>
+
+        <div class="topo-tools-content" :class="{ 'is-dark': themeMode === 'dark' }">
+        <section class="topo-tool-section">
+          <div class="topo-tool-label">{{ $tp('节点概览') }}</div>
+          <div class="topo-kpi-chips">
+            <span class="topo-kpi-chip">
+              <strong>{{ summary.total }}</strong> {{ $tp('全部节点') }}
+            </span>
+            <span class="topo-kpi-chip is-green">
+              <i class="dot" /><strong>{{ summary.online }}</strong> {{ $tp('在线') }}
+            </span>
+            <span class="topo-kpi-chip is-blue">
+              <strong>{{ summary.videoCount }}</strong> {{ $tp('视频主设备') }}
+            </span>
+            <span class="topo-kpi-chip is-indigo">
+              <strong>{{ summary.iotMainCount }}</strong> {{ $tp('IoT 主设备') }}
+            </span>
+            <span class="topo-kpi-chip is-amber">
+              <strong>{{ summary.subDeviceCount }}</strong> {{ $tp('子设备') }}
+            </span>
+          </div>
+        </section>
+
+        <section class="topo-tool-section">
+          <div class="topo-tool-label">{{ $tp('搜索链路') }}</div>
+          <el-input
+            v-model="searchKeyword"
+            size="small"
+            clearable
+            class="topo-search-input"
+            :placeholder="$tp('搜索设备突出显示链路')"
+          >
+            <template #prefix>
+              <el-icon><Search /></el-icon>
+            </template>
+          </el-input>
+        </section>
+
+        <section class="topo-tool-section">
+          <div class="topo-tool-label">{{ $tp('在线状态') }}</div>
+          <div class="topo-seg" role="group" :aria-label="$tp('在线状态')">
+            <button
+              v-for="opt in onlineOptions"
+              :key="opt.value"
+              type="button"
+              class="topo-seg-btn"
+              :class="{ 'is-active': filterOnline === opt.value }"
+              :aria-pressed="filterOnline === opt.value"
+              @click="filterOnline = opt.value"
+            >
+              {{ $tp(opt.label) }}
+            </button>
+          </div>
+        </section>
+
+        <section class="topo-tool-section">
+          <div class="topo-tool-label">{{ $tp('设备分类') }}</div>
+          <div class="topo-filter-group">
+            <button
+              v-for="cat in categoryOptions"
+              :key="cat.value"
+              type="button"
+              class="topo-pill"
+              :class="{ 'is-active': filterCategory === cat.value }"
+              :aria-pressed="filterCategory === cat.value"
+              @click="filterCategory = cat.value"
+            >
+              {{ $tp(cat.label) }}
+            </button>
+          </div>
+        </section>
+
+        <section class="topo-tool-section">
+          <div class="topo-tool-label">{{ $tp('视图控制') }}</div>
+          <div class="topo-view-row">
+            <div class="topo-zoom-group">
+              <button type="button" class="topo-icon-btn" :title="$tp('缩小')" :aria-label="$tp('缩小')" @click="adjustZoom(-0.15)">−</button>
+              <span class="topo-zoom-pct">{{ Math.round(zoom * 100) }}%</span>
+              <button type="button" class="topo-icon-btn" :title="$tp('放大')" :aria-label="$tp('放大')" @click="adjustZoom(0.15)">+</button>
+              <button type="button" class="topo-icon-btn" :title="$tp('重置视角')" :aria-label="$tp('重置视角')" @click="resetView">⌖</button>
+            </div>
+            <button
+              v-if="collapsedIds.length"
+              type="button"
+              class="topo-pill"
+              @click="collapsedIds = []"
+            >
+              {{ $tp('展开全部') }}
+            </button>
+            <button type="button" class="topo-pill" :title="$tp('刷新实时图谱')" @click="emit('refresh')">
+              ↻ {{ $tp('刷新') }}
+            </button>
+          </div>
+        </section>
+        </div>
+      </SceneFloatingTools>
     </template>
 
     <!-- Legacy AI-Generated Topology View (100% backward compatible with existing tests & scenes) -->
@@ -238,6 +285,7 @@ import {
 } from '@element-plus/icons-vue'
 import { translatePhrase } from '@/i18n'
 import { topologyLayout } from '@/utils/videoSquareScenes.mjs'
+import SceneFloatingTools from './SceneFloatingTools.vue'
 
 const statusText = status => translatePhrase(status === 'ONLINE' ? '在线' : status === 'OFFLINE' ? '离线' : '未知')
 import {
@@ -253,6 +301,8 @@ const props = defineProps({
   unifiedGraph: { type: Object, default: null },
   iotLoading: { type: Boolean, default: false },
   forceLegacy: { type: Boolean, default: false },
+  themeMode: { type: String, default: 'light' },
+  active: { type: Boolean, default: true },
   sample: Boolean,
   selected: String
 })
@@ -276,6 +326,19 @@ const searchKeyword = ref('')
 const collapsedIds = ref([])
 const zoom = ref(1)
 const pan = reactive({ x: 0, y: 0, dragging: false, startX: 0, startY: 0, origX: 0, origY: 0 })
+const toolsOpen = ref(false)
+const onlineOptions = [
+  { label: '全部状态', value: 'ALL' },
+  { label: '仅在线', value: 'ONLINE' },
+  { label: '仅离线', value: 'OFFLINE' }
+]
+const hasToolIndicator = computed(() =>
+  filterCategory.value !== 'ALL' ||
+  filterOnline.value !== 'ALL' ||
+  Boolean(searchKeyword.value.trim()) ||
+  collapsedIds.value.length > 0 ||
+  zoom.value !== 1
+)
 
 const categoryOptions = [
   { label: '全部', value: 'ALL' },
@@ -421,25 +484,85 @@ function selectLegacy(node) {
   position: relative;
 }
 
-.topo-toolbar {
-  display: flex;
+.topo-head-wrap {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--sw-border, #d9e2ee);
-  background: var(--sw-surface, rgba(255, 255, 255, 0.92));
-  backdrop-filter: blur(10px);
-  flex-wrap: wrap;
-  z-index: 4;
 }
 
-.topo-toolbar-left,
-.topo-toolbar-right {
+.topo-tools-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.topo-tool-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.topo-tool-label {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  color: var(--sw-muted, #5a6a80);
+}
+
+.topo-head-refresh {
+  border: 1px solid var(--sw-border, #d9e2ee);
+  background: var(--sw-surface-2, #f4f7fc);
+}
+
+.topo-search-input {
+  width: 100%;
+}
+
+.is-dark .topo-search-input :deep(.el-input__wrapper) {
+  background: rgba(15, 23, 42, 0.72);
+  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.28);
+}
+
+.is-dark .topo-search-input :deep(.el-input__inner) {
+  color: var(--sw-text, #e6eefc);
+}
+
+.topo-seg {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 9px;
+  background: var(--sw-surface-2, #f4f7fc);
+  border: 1px solid var(--sw-border, #d9e2ee);
+}
+
+.topo-seg-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sw-muted, #5a6a80);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease, box-shadow .16s ease;
+}
+
+.topo-seg-btn.is-active {
+  background: var(--sw-raised, #ffffff);
+  color: var(--sw-accent, #2f6bff);
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+
+.topo-view-row {
   display: flex;
   align-items: center;
-  gap: 8px;
   flex-wrap: wrap;
+  gap: 8px;
 }
 
 .topo-kpi-chips {
@@ -480,7 +603,7 @@ function selectLegacy(node) {
 .topo-filter-group {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
@@ -546,11 +669,12 @@ function selectLegacy(node) {
   min-width: 0;
   min-height: 0;
   overflow: auto;
+  box-sizing: border-box;
   position: relative;
   background-image: radial-gradient(color-mix(in srgb, var(--sw-muted, #64748b) 20%, transparent) 1px, transparent 1px);
   background-size: 22px 22px;
   cursor: grab;
-  padding: 14px;
+  padding: calc(var(--toolbar-inset, 82px) + 8px) 20px 24px;
 }
 
 .topo-viewport:active {

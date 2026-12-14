@@ -199,7 +199,10 @@ const filteredTemplates = computed(() => {
 watch([() => props.modelValue, gridRef, filteredTemplates, previewTheme], async () => {
   disconnect()
   const version = generation, theme = previewTheme.value
-  if (!props.modelValue) return
+  if (!props.modelValue) {
+    dispose({ clearCache: false })
+    return
+  }
   await nextTick()
   const grid = gridRef.value
   if (version !== generation || !grid) return

@@ -1,16 +1,80 @@
 <template>
   <div class="bim-studio" :class="'theme-' + stylePreset" :style="{ '--bim-accent': activeTemplate.accent }">
-      <header class="studio-toolbar">
-        <div class="studio-bar-group">
-          <button type="button" class="tpl-picker-btn" @click="galleryVisible = true">
+    <input ref="glbInputRef" type="file" accept=".glb,.gltf" style="display:none" @change="handleGlbFileChange" />
+
+    <div class="studio-viewport" v-loading="iotLoading || layoutLoading || starting">
+      <div ref="container" class="studio-canvas" :aria-label="$tp(activeTemplate.name)" />
+
+      <div v-if="editMode" class="edit-banner" role="status">
+        <span>{{ $tp('拖动点位调整位置，完成后保存') }}</span>
+        <button
+          type="button"
+          class="edit-banner-btn is-primary"
+          :disabled="layoutLoading || savingLayout || !hasUnsavedChanges"
+          @click="handleSaveLayout"
+        >
+          {{ savingLayout ? '...' : $tp(hasUnsavedChanges ? '保存点位 *' : '保存点位') }}
+        </button>
+        <button type="button" class="edit-banner-btn" @click="editMode = false">
+          {{ $tp('完成编辑') }}
+        </button>
+      </div>
+
+      <SceneFloatingTools
+        v-model="toolsOpen"
+        :title="$tp('BIM 工具栏')"
+        :tone="floatingTone"
+        :active="active"
+        :has-indicator="hasToolIndicator"
+        :indicator-tone="indicatorTone"
+      >
+        <template #header-actions>
+          <span class="bim-head-wrap" :class="'theme-' + stylePreset" :style="{ '--bim-accent': activeTemplate.accent }">
+            <button
+              type="button"
+              class="bim-head-icon-btn"
+              :title="$tp('刷新设备图谱')"
+              :aria-label="$tp('刷新设备图谱')"
+              @click="emit('refresh')"
+            >
+              ↻
+            </button>
+          </span>
+        </template>
+
+        <div class="bim-tools-content" :class="'theme-' + stylePreset" :style="{ '--bim-accent': activeTemplate.accent }">
+        <section class="bim-tool-section">
+          <div class="bim-tool-label">{{ $tp('场景模板') }}</div>
+          <button type="button" class="tpl-picker-btn is-block" @click="openTemplateGallery">
             <i class="tpl-accent-dot" :style="{ background: activeTemplate.accent }" />
             <span class="tpl-ind">{{ $tp(activeTemplate.industryName) }}</span>
             <span class="tpl-sep">/</span>
             <strong class="tpl-title">{{ $tp(activeTemplate.name) }}</strong>
             <span class="tpl-matrix-badge">{{ $tp('110套模板库') }} ▾</span>
           </button>
+          <div class="bim-pill-wrap">
+            <span class="coverage-pill" :title="$tp('当前所有设备均已自动或手动落位到建筑内')">
+              {{ $tp('已落位') }} <strong>{{ placement.placedCount }}</strong> / {{ filteredDevices.length }}
+            </span>
+            <button type="button" class="action-pill" :disabled="starting || modelBusy" @click="glbInputRef?.click()">
+              {{ $tp('导入 GLB') }}
+            </button>
+            <button
+              v-if="customGlbName"
+              type="button"
+              class="action-pill"
+              :disabled="modelBusy"
+              :title="customGlbName"
+              @click="clearModel"
+            >
+              {{ $tp('清除模型') }}
+            </button>
+          </div>
+        </section>
 
-          <div class="studio-seg" role="group" :aria-label="$tp('视觉主题')">
+        <section class="bim-tool-section">
+          <div class="bim-tool-label">{{ $tp('视觉主题') }}</div>
+          <div class="studio-seg bim-pill-wrap" role="group" :aria-label="$tp('视觉主题')">
             <button
               v-for="th in themeOptions"
               :key="th.id"
@@ -22,12 +86,56 @@
               {{ $tp(th.short) }}
             </button>
           </div>
+        </section>
 
-          <div class="studio-seg floor-seg" role="group" :aria-label="$tp('楼层剖切')">
+        <section class="bim-tool-section">
+          <div class="bim-tool-label">{{ $tp('视角与建筑') }}</div>
+          <div class="bim-pill-wrap" role="group" :aria-label="$tp('视角与建筑')">
+            <button
+              v-for="item in cameras"
+              :key="item.id"
+              type="button"
+              class="action-pill"
+              :class="{ 'is-primary': cameraMode === item.id }"
+              :aria-pressed="cameraMode === item.id"
+              @click="changeCamera(item.id)"
+            >
+              {{ $tp(item.label) }}
+            </button>
+          </div>
+          <div class="bim-pill-wrap" role="group" :aria-label="$tp('镜头与建筑')">
             <button
               type="button"
-              class="seg-btn"
-              :class="{ 'is-active': activeFloorIndex === null }"
+              class="action-pill"
+              :class="{ 'is-primary': !focusedBuilding }"
+              :aria-pressed="!focusedBuilding"
+              @click="changeCamera('overview')"
+            >
+              {{ $tp('全部建筑') }}
+            </button>
+            <button
+              v-for="building in buildings.slice(0, 5)"
+              :key="building.buildingId"
+              type="button"
+              class="action-pill"
+              :class="{ 'is-primary': focusedBuilding === building.buildingId }"
+              :title="building.label"
+              :aria-pressed="focusedBuilding === building.buildingId"
+              @click="changeCamera(building.buildingId)"
+            >
+              {{ $tp(building.label) }}
+            </button>
+          </div>
+        </section>
+
+        <section class="bim-tool-section">
+          <div class="bim-tool-label">{{ $tp('楼层剖切') }}</div>
+          <div class="bim-pill-wrap" role="group" :aria-label="$tp('楼层剖切')">
+            <button
+              type="button"
+              class="action-pill"
+              :class="{ 'is-primary': activeFloorIndex === null }"
+              :aria-pressed="activeFloorIndex === null"
               @click="selectFloor(null)"
             >
               {{ $tp('全楼总览') }}
@@ -36,17 +144,19 @@
               v-for="fl in activeTemplate.floors"
               :key="fl.index"
               type="button"
-              class="seg-btn"
-              :class="{ 'is-active': activeFloorIndex === fl.index }"
+              class="action-pill"
+              :class="{ 'is-primary': activeFloorIndex === fl.index }"
+              :aria-pressed="activeFloorIndex === fl.index"
               @click="selectFloor(fl.index)"
             >
               {{ $tp(fl.label) }}
             </button>
           </div>
-        </div>
+        </section>
 
-        <div class="studio-bar-group">
-          <div class="studio-seg">
+        <section class="bim-tool-section">
+          <div class="bim-tool-label">{{ $tp('设备筛选') }}</div>
+          <div class="studio-seg bim-pill-wrap" role="group" :aria-label="$tp('设备筛选')">
             <button
               v-for="cat in categoryOptions"
               :key="cat.value"
@@ -58,58 +168,59 @@
               {{ $tp(cat.label) }}
             </button>
           </div>
+        </section>
 
-          <span class="coverage-pill" :title="$tp('当前所有设备均已自动或手动落位到建筑内')">
-            {{ $tp('已落位') }} <strong>{{ placement.placedCount }}</strong> / {{ filteredDevices.length }}
-          </span>
+        <section class="bim-tool-section">
+          <div class="bim-tool-label">{{ $tp('点位与操作') }}</div>
+          <div class="bim-action-grid">
+            <button
+              type="button"
+              class="action-pill"
+              :class="{ 'is-editing': editMode }"
+              :aria-pressed="editMode"
+              @click="editMode = !editMode"
+            >
+              {{ $tp(editMode ? '完成编辑' : '点位编辑') }}
+            </button>
 
+            <button
+              type="button"
+              class="action-pill is-primary"
+              :disabled="layoutLoading || savingLayout || (!editMode && !hasUnsavedChanges)"
+              @click="handleSaveLayout"
+            >
+              {{ savingLayout ? '...' : $tp(hasUnsavedChanges ? '保存点位 *' : '保存点位') }}
+            </button>
 
-          <button
-            type="button"
-            class="action-pill"
-            :class="{ 'is-editing': editMode }"
-            :aria-pressed="editMode"
-            @click="editMode = !editMode"
-          >
-            {{ $tp(editMode ? '完成编辑' : '点位编辑') }}
-          </button>
+            <button
+              type="button"
+              class="action-pill"
+              :disabled="layoutLoading || savingLayout || (!layoutSaved && !Object.keys(pinOverrides).length)"
+              @click="handleResetLayout"
+            >
+              {{ $tp('重置默认') }}
+            </button>
 
-          <button
-            type="button"
-            class="action-pill is-primary"
-            :disabled="layoutLoading || savingLayout || (!editMode && !hasUnsavedChanges)"
-            @click="handleSaveLayout"
-          >
-            {{ savingLayout ? '...' : $tp(hasUnsavedChanges ? '保存点位 *' : '保存点位') }}
-          </button>
+            <button type="button" class="action-pill refresh-btn" :title="$tp('刷新设备图谱')" @click="emit('refresh')">
+              ↻ {{ $tp('刷新') }}
+            </button>
+            <slot name="toolbar-extra" />
+          </div>
+        </section>
 
-          <button
-            type="button"
-            class="action-pill"
-            :disabled="layoutLoading || savingLayout || (!layoutSaved && !Object.keys(pinOverrides).length)"
-            @click="handleResetLayout"
-          >
-            {{ $tp('重置默认') }}
-          </button>
-
-          <button type="button" class="action-pill refresh-btn" :title="$tp('刷新设备图谱')" @click="emit('refresh')">↻ {{ $tp('刷新') }}</button>
-          <input ref="glbInputRef" type="file" accept=".glb,.gltf" style="display:none" @change="handleGlbFileChange" />
-          <button type="button" class="action-pill" :disabled="starting || modelBusy" @click="glbInputRef?.click()">{{ $tp('导入 GLB') }}</button>
-          <button v-if="customGlbName" type="button" class="action-pill" :disabled="modelBusy" :title="customGlbName" @click="clearModel">{{ $tp('清除模型') }}</button>
-          <slot name="toolbar-extra" />
+        <section class="bim-tool-section">
+          <div class="bim-tool-label">{{ $tp('图例') }}</div>
+          <div class="bim-panel-legend">
+            <span><i class="lg-dot is-video" /> {{ $tp('视频设备') }}</span>
+            <span><i class="lg-dot is-iot" /> {{ $tp('IoT 主设备') }}</span>
+            <span><i class="lg-dot is-sub" /> {{ $tp('子设备 / 传感器') }}</span>
+            <span><i class="lg-line" /> {{ $tp('主从通信链路') }}</span>
+          </div>
+        </section>
         </div>
-      </header>
+      </SceneFloatingTools>
 
-    <div class="studio-viewport" v-loading="iotLoading || layoutLoading || starting">
-      <div ref="container" class="studio-canvas" :aria-label="$tp(activeTemplate.name)" />
-      <span v-if="editMode" class="edit-banner">{{ $tp('拖动点位调整位置，完成后保存') }}</span>
-      <nav class="camera-strip" :aria-label="$tp('镜头与建筑')">
-        <button v-for="item in cameras" :key="item.id" :aria-pressed="cameraMode === item.id" @click="changeCamera(item.id)">{{ $tp(item.label) }}</button>
-        <span class="cam-divider" />
-        <button :aria-pressed="!focusedBuilding" @click="changeCamera('overview')">{{ $tp('全部建筑') }}</button>
-        <button v-for="building in buildings.slice(0, 5)" :key="building.buildingId" :title="building.label" :aria-pressed="focusedBuilding === building.buildingId" @click="changeCamera(building.buildingId)">{{ $tp(building.label) }}</button>
-      </nav>
-        <Transition name="inspector-fade">
+      <Transition name="inspector-fade">
           <aside v-if="inspectedPin" class="bim-inspector-card" :aria-label="inspectedPin.deviceName" @pointerenter="holdInspector" @pointerleave="releaseInspector">
             <div class="insp-head">
               <div class="insp-title">
@@ -159,13 +270,6 @@
             </div>
           </aside>
         </Transition>
-
-        <div class="bim-legend">
-          <span><i class="lg-dot is-video" /> {{ $tp('视频设备') }}</span>
-          <span><i class="lg-dot is-iot" /> {{ $tp('IoT 主设备') }}</span>
-          <span><i class="lg-dot is-sub" /> {{ $tp('子设备 / 传感器') }}</span>
-          <span><i class="lg-line" /> {{ $tp('主从通信链路') }}</span>
-        </div>
       </div>
 
     <BimTemplateGalleryDialog v-model="galleryVisible" :active-template-id="activeTemplateId" @select="handleSelectTemplate" />
@@ -173,7 +277,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { BIM_TEMPLATES, BIM_THEMES, getBimTemplateById } from '@/utils/bimTemplateCatalog.mjs'
 import { placeDevicesOnBimTemplate } from '@/utils/bimAutoPlacement.mjs'
@@ -181,10 +285,11 @@ import { deleteStoredGlb, loadStoredGlb, MAX_GLB_BYTES, saveCustomGlb } from '@/
 import { getBimLayout, resetBimLayout, saveBimLayout } from '@/api/proIot'
 import { translatePhrase } from '@/i18n'
 import BimTemplateGalleryDialog from './BimTemplateGalleryDialog.vue'
+import SceneFloatingTools from './SceneFloatingTools.vue'
 
 const props = defineProps({
   deviceMap: { type: Map, default: () => new Map() }, unifiedGraph: Object, iotLoading: Boolean,
-  themeMode: { type: String, default: 'light' }, selected: String,
+  themeMode: { type: String, default: 'light' }, active: { type: Boolean, default: true }, selected: String,
 })
 const emit = defineEmits(['select', 'open-iot', 'refresh', 'clear', 'webgl-unavailable'])
 const TEMPLATE_STORAGE_KEY = 'vls.pro.bim.activeTemplateId'
@@ -213,6 +318,20 @@ const pinOverrides = ref({})
 const expandedClusterId = ref(null)
 const hoveredPin = ref(null)
 const selectedPin = ref(null)
+const toolsOpen = ref(false)
+const floatingTone = computed(() => (stylePreset.value === 'day' ? 'light' : 'dark'))
+const hasToolIndicator = computed(() =>
+  editMode.value ||
+  hasUnsavedChanges.value ||
+  activeFloorIndex.value !== null ||
+  filterCategory.value !== 'ALL' ||
+  Boolean(customGlbName.value)
+)
+const indicatorTone = computed(() => (editMode.value || hasUnsavedChanges.value ? 'warn' : 'accent'))
+function openTemplateGallery() {
+  toolsOpen.value = false
+  galleryVisible.value = true
+}
 
 
 const themeOptions = [
@@ -356,12 +475,20 @@ watch(activeTemplateId, nextId => {
   pinOverrides.value = {}; hasUnsavedChanges.value = layoutSaved.value = false
   try { localStorage.setItem(TEMPLATE_STORAGE_KEY, nextId) } catch {}
   loadSavedLayout(nextId); mountScene()
+  nextTick(() => engine?.resize?.())
 })
 watch(stylePreset, id => engine?.setTheme(id))
 watch(activeFloorIndex, index => engine?.setActiveLevel(index))
 watch([placement, selectedPinId], syncPins)
 watch([editMode, savingLayout, layoutLoading], ([edit, saving, loading]) => engine?.setEditMode(edit && !saving && !loading))
 watch(filterCategory, () => { expandedClusterId.value = null; clearInspector() })
+watch(() => props.active, isActive => {
+  if (!isActive) return
+  nextTick(() => {
+    engine?.resize?.()
+    requestAnimationFrame(() => engine?.resize?.())
+  })
+})
 function beforeUnload(event) { if (hasUnsavedChanges.value) { event.preventDefault(); event.returnValue = '' } }
 onMounted(async () => {
   window.addEventListener('beforeunload', beforeUnload)
@@ -379,6 +506,7 @@ onMounted(async () => {
       },
     } })
     mountScene(); loadSavedLayout(activeTemplateId.value)
+    nextTick(() => engine?.resize?.())
   } catch (error) { unavailable(error) } finally { starting.value = false }
 })
 onBeforeUnmount(() => {
@@ -508,51 +636,106 @@ function telemetryEntries(pin) {
   display: flex;
   flex-direction: column;
   flex: 1;
+  width: 100%;
+  height: 100%;
   min-width: 0;
   min-height: 0;
   position: relative;
 }
 
-.studio-toolbar {
-  display: flex;
+.bim-head-wrap {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 14px;
-  background: rgba(255, 255, 255, 0.92);
-  border-bottom: 1px solid #dbe3ef;
-  backdrop-filter: blur(12px);
-  flex-wrap: wrap;
-  z-index: 5;
 }
 
-.theme-night .studio-toolbar,
-.theme-blueprint .studio-toolbar {
-  background: rgba(10, 20, 40, 0.88);
-  border-bottom-color: rgba(148, 163, 184, 0.2);
+.bim-tools-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bim-tool-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.bim-tool-label {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  color: #64748b;
+}
+
+.theme-night .bim-tool-label,
+.theme-blueprint .bim-tool-label {
+  color: #94a3b8;
+}
+
+.bim-pill-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bim-action-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bim-head-icon-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: rgba(255, 255, 255, 0.88);
+  color: #1e293b;
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.theme-night .bim-head-icon-btn,
+.theme-blueprint .bim-head-icon-btn {
+  border-color: rgba(148, 163, 184, 0.3);
+  background: rgba(30, 41, 59, 0.85);
   color: #e2e8f0;
 }
 
-.studio-bar-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+.bim-head-icon-btn:hover {
+  border-color: var(--bim-accent, #2563eb);
+  color: var(--bim-accent, #2563eb);
 }
 
 .tpl-picker-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 11px;
-  border-radius: 999px;
+  min-height: 32px;
+  padding: 4px 11px;
+  border-radius: 10px;
   border: 1px solid #cbd5e1;
   background: #ffffff;
   color: #0f172a;
   font-size: 12px;
   cursor: pointer;
   transition: border-color 0.16s, box-shadow 0.16s;
+}
+
+.tpl-picker-btn.is-block {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.tpl-picker-btn.is-block .tpl-matrix-badge {
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .theme-night .tpl-picker-btn,
@@ -808,35 +991,30 @@ function telemetryEntries(pin) {
   color: #fff;
 }
 
-.bim-legend {
-  position: absolute;
-  left: 16px;
-  top: 14px;
-  z-index: 4;
+.bim-panel-legend {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 10px 14px;
   flex-wrap: wrap;
-  padding: 5px 10px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.84);
-  border: 1px solid #dbe3ef;
-  font-size: 11px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(241, 245, 249, 0.9);
+  border: 1px solid #e2e8f0;
+  font-size: 11.5px;
   color: #475569;
-  pointer-events: none;
 }
 
-.theme-night .bim-legend,
-.theme-blueprint .bim-legend {
-  background: rgba(15, 23, 42, 0.78);
-  border-color: rgba(148, 163, 184, 0.25);
+.theme-night .bim-panel-legend,
+.theme-blueprint .bim-panel-legend {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(148, 163, 184, 0.22);
   color: #cbd5e1;
 }
 
-.bim-legend span {
+.bim-panel-legend span {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
 }
 
 .lg-dot {
@@ -845,39 +1023,63 @@ function telemetryEntries(pin) {
   border-radius: 50%;
 }
 
-.lg-dot.is-video { background: #2563eb; }
-.lg-dot.is-iot { background: #4f46e5; }
-.lg-dot.is-sub { background: #0d9488; }
+.lg-dot.is-video { background: #06b6d4; }
+.lg-dot.is-iot { background: #f59e0b; }
+.lg-dot.is-sub { background: #a855f7; }
 .lg-line { width: 14px; border-top: 2px dashed #10b981; }
 
-
-.studio-toolbar { min-width: 0; max-width: 100%; min-height: 40px; box-sizing: border-box; padding: 5px 8px; gap: 6px 8px; flex-wrap: wrap; flex-shrink: 0; }
-.studio-bar-group { flex: 0 1 auto; gap: 4px; flex-wrap: wrap; max-width: 100%; }
-@media (max-width: 1600px) {
-  .studio-toolbar .seg-btn,.studio-toolbar .action-pill { padding-inline: 5px; }
-  .tpl-picker-btn .tpl-ind,.tpl-picker-btn .tpl-sep { display: none; }
-}
-.studio-seg { flex-wrap: nowrap; }
-.tpl-title { max-width: 11em; overflow: hidden; text-overflow: ellipsis; }
+.studio-seg.bim-pill-wrap { flex-wrap: wrap; width: fit-content; max-width: 100%; }
+.tpl-title { max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tpl-picker-btn,.action-pill { padding-inline: 8px; white-space: nowrap; }
 .seg-btn { padding-inline: 7px; white-space: nowrap; }
-.studio-viewport { position: relative; isolation: isolate; flex: 1; min-height: 0; overflow: hidden; container-type: inline-size; }
-.studio-canvas { position: absolute; inset: 0; overflow: hidden; z-index: 0; }
+.studio-viewport { position: relative; isolation: isolate; flex: 1; width: 100%; height: 100%; min-height: 0; overflow: hidden; container-type: inline-size; background: #dbeafe; }
+.theme-night .studio-viewport { background: #060b16; }
+.theme-blueprint .studio-viewport { background: #0b1f3b; }
+.studio-canvas { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; z-index: 0; }
 .studio-canvas :deep(canvas) { display: block; }
-.camera-strip,.edit-banner { position: absolute; z-index: 2; background: #101f32ed; color: #eff6ff; border: 1px solid #ffffff42; border-radius: 18px; }
-.camera-strip { left: 12px; top: 10px; bottom: auto; transform: none; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 2px; padding: 3px; overflow-x: auto; scrollbar-width: thin; }
-.camera-strip button { color: inherit; background: transparent; border: 0; border-radius: 16px; padding: 5px 9px; font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer; }
-.camera-strip button[aria-pressed=true] { color: #09283a; background: #b5edff; }
-.cam-divider { height: 14px; border-left: 1px solid #ffffff40; }
-.edit-banner { left: 12px; top: 50px; padding: 5px 10px; font-size: 12px; pointer-events: none; }
+.edit-banner {
+  position: absolute;
+  left: 20px;
+  top: var(--toolbar-inset, 82px);
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: calc(100% - 84px);
+  padding: 6px 10px;
+  background: #101f32ed;
+  color: #eff6ff;
+  border: 1px solid #ffffff42;
+  border-radius: 14px;
+  font-size: 12px;
+  pointer-events: auto;
+  backdrop-filter: blur(10px);
+}
+.edit-banner-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.88);
+  color: #f8fafc;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.edit-banner-btn.is-primary {
+  background: var(--bim-accent, #2563eb);
+  border-color: var(--bim-accent, #2563eb);
+}
+.edit-banner-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .bim-inspector-card { bottom: 16px; left: 16px; }
-.bim-legend { left: auto; top: 10px; right: 12px; bottom: auto; }
-.lg-dot.is-video { background: #06b6d4; }.lg-dot.is-iot { background: #f59e0b; }.lg-dot.is-sub { background: #a855f7; }
 .studio-canvas :deep(.b3-building),.studio-canvas :deep(.b3-pin) { pointer-events: auto; cursor: pointer; color: #f1f5f9; background: #122438ed; border: 1px solid #adc6d6; border-radius: 6px; font: 600 11px/1.2 system-ui; padding: 3px 6px; white-space: nowrap; }
 .studio-canvas :deep(.b3-pin) { touch-action: none; display: grid; place-items: center; min-width: 24px; height: 24px; border-radius: 50%; color: var(--pin-color); border: 2px solid currentColor; padding: 2px; }
 .studio-canvas :deep(.b3-pin svg) { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; }
 .studio-canvas :deep(.b3-sub) { min-width: 20px; height: 20px; border-radius: 5px; }
 .studio-canvas :deep(.b3-cluster) { padding-inline: 5px; border-radius: 12px; }
 .studio-canvas :deep(.b3-pin.is-selected) { outline: 2px solid white; outline-offset: 2px; min-width: 28px; height: 28px; }
-@container (max-width: 920px) { .bim-legend { top: 50px; right: 12px; } .edit-banner { top: 86px; } }
 </style>

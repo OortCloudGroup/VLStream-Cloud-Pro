@@ -116,6 +116,7 @@
         {{ $tp(openWindowCount ? '收起视频' : '展开视频') }}
         <img :src="chevronDownIcon" :style="{ transform: openWindowCount ? 'none' : 'rotate(180deg)' }" width="16" height="16" alt="" />
       </el-button>
+      <span id="square-scene-tools-slot" class="scene-tools-slot"></span>
     </div>
 
     <!-- device info - -->
@@ -304,6 +305,17 @@ const handleLayoutSelect = (count) => {
   min-width: 24px;
   padding: 0;
   font-size: 12px;
+}
+
+.scene-tools-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.scene-tools-slot:empty {
+  display: none;
 }
 
 .vertical-dots {

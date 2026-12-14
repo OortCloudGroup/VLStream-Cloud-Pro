@@ -41,7 +41,7 @@ export function createRealisticWater({ x, y, z, w, d, round = false, themeId = '
       clipBias: 0.003,
     })
     const shader = water.material,
-      target = shader.uniforms.mirrorSampler.value.renderTarget
+      target = shader.uniforms.mirrorSampler?.value?.renderTarget
     shader.transparent = true
     const mirror = water.onBeforeRender
     let released = false
@@ -57,7 +57,7 @@ export function createRealisticWater({ x, y, z, w, d, round = false, themeId = '
     const release = () => {
       if (released) return
       released = true
-      target.dispose()
+      target?.dispose?.()
       shader.dispose()
       water.material = fallback
       water.onBeforeRender = THREE.Object3D.prototype.onBeforeRender

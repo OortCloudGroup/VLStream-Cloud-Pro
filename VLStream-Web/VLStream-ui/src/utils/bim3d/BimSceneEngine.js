@@ -260,6 +260,7 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
       const pose = site.recipe.camera.overview
       controls.autoRotate = false; controls.target.fromArray(pose.target); camera.position.fromArray(pose.pos); controls.update()
       windowStart = frames = 0
+      resize()
     }
     function resize() {
       const width = Math.max(1, container.clientWidth), height = Math.max(1, container.clientHeight)
@@ -271,6 +272,7 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
     listen(canvas, 'webglcontextlost', unavailable)
     const tick = now => {
       if (!container.clientWidth || !container.clientHeight || document.hidden) { last = windowStart = frames = 0; return }
+      if (canvas.width <= 2 || canvas.height <= 2 || Math.abs(canvas.clientWidth - container.clientWidth) > 2 || Math.abs(canvas.clientHeight - container.clientHeight) > 2) resize()
       const delta = last ? Math.min(0.1, (now - last) / 1000) : 0
       last = now; elapsed += delta
       advanceTheme(now)
@@ -299,7 +301,7 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
     }
     renderer.setAnimationLoop(now => { try { tick(now) } catch (error) { unavailable(error) } })
     return { loadTemplate, setTheme, setCameraPreset, focusBuilding, setActiveLevel, setPins: pins.setPins, setEditMode: pins.setEditMode,
-      loadCustomGlb, clearCustomGlb, hasCustomGlb: () => !!custom, getCustomGlbName: () => custom?.fileName || '',
+      loadCustomGlb, clearCustomGlb, hasCustomGlb: () => !!custom, getCustomGlbName: () => custom?.fileName || '', resize,
       setCallbacks: next => Object.assign(handlers, next), planToWorld, worldToPlan, dispose,
       getBuildings: () => custom ? [] : proxies.map(proxy => { const { buildingId, label } = proxy.parent.userData.buildingData; return { buildingId, label } }) }
   } catch (error) { dispose(); throw error }

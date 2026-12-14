@@ -80,7 +80,7 @@
     </div>
 
     <BimStudio3D v-else :device-map="deviceMap" :unified-graph="unifiedGraph" :iot-loading="iotLoading"
-      :theme-mode="themeMode" :selected="selected" @select="emit('select', $event)" @open-iot="emit('open-iot', $event)"
+      :theme-mode="themeMode" :active="active" :selected="selected" @select="emit('select', $event)" @open-iot="emit('open-iot', $event)"
       @refresh="emit('refresh')" @clear="emit('clear')" @webgl-unavailable="webglFallback = true">
       <template #toolbar-extra><slot name="studio-extra" /></template>
     </BimStudio3D>
@@ -103,6 +103,7 @@ const props = defineProps({
   iotLoading: { type: Boolean, default: false },
   forceLegacy: { type: Boolean, default: false },
   themeMode: { type: String, default: 'light' },
+  active: { type: Boolean, default: true },
   sample: Boolean,
   selected: String
 })
@@ -159,6 +160,8 @@ watch(() => props.scene, () => {
   display: flex;
   flex-direction: column;
   flex: 1;
+  width: 100%;
+  height: 100%;
   min-width: 0;
   min-height: 0;
   position: relative;

@@ -3,7 +3,7 @@
         <div ref="studio" class="scene-studio">
             <section class="scene-stage">
                 <div class="stage-canvas" :class="{ generating: phase === 'generating' }"
-                    :style="mode === 'bim' ? { '--toolbar-inset': (toolbarInset ? toolbarInset + 'px' : '72px') } : undefined">
+                    :style="{ '--toolbar-inset': (toolbarInset ? toolbarInset + 'px' : '82px') }">
                     <VideoSquareGeneratedPage v-if="showGeneratedPage" :scene="pageScene" :devices="devices" :draft="draft"
                         :active="active && visible" :theme="theme" :preview-id="point?.key || null" :toolbar-inset="toolbarInset"
                         @select="openPreview" @denied="onDenied" @close-preview="point = null" @runtime-error="onRuntimeError" />
@@ -16,12 +16,13 @@
                         </template>
                         <template #preview><span /></template>
                     </VideoSquareScenePage>
-                    <div v-else class="unified-stage" :style="{ paddingTop: toolbarInset ? toolbarInset + 'px' : undefined }">
+                    <div v-else class="unified-stage">
                         <VideoSquareTopology v-if="mode === 'topology'" :unified-graph="unifiedGraph" :iot-loading="iotGraphLoading"
-                            :device-map="deviceMap" :selected="point?.key" @select="openPreview" @open-iot="openIotDrawer" @refresh="loadIotGraph" />
+                            :device-map="deviceMap" :selected="point?.key" :theme-mode="theme" :active="active"
+                            @select="openPreview" @open-iot="openIotDrawer" @refresh="loadIotGraph" />
                         <VideoSquareBim v-else-if="mode === 'bim'" :scene="shown.buildings?.length ? shown : sceneSamples.bim"
                             :unified-graph="unifiedGraph" :iot-loading="iotGraphLoading" :device-map="deviceMap" :selected="point?.key"
-                            :theme-mode="theme" @select="openPreview" @open-iot="openIotDrawer" @refresh="loadIotGraph" @clear="point = null" />
+                            :theme-mode="theme" :active="active" @select="openPreview" @open-iot="openIotDrawer" @refresh="loadIotGraph" @clear="point = null" />
                     </div>
                     <button v-if="(hasSavedAiPage || hasSavedLegacyScene) && phase !== 'generating'" type="button" class="stage-mode-pill"
                         @click="preferAiPage = !preferAiPage">
@@ -975,7 +976,7 @@ onBeforeUnmount(() => {
 }
 .scene-workspace {
     container: scene-workspace / inline-size;
-    display: flex; flex: 1; min-width: 0; min-height: 0;
+    display: flex; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0;
     padding: 0; box-sizing: border-box;
     background: var(--sw-bg); overflow: hidden;
     position: absolute; inset: 0; z-index: 1;
@@ -997,11 +998,11 @@ onBeforeUnmount(() => {
     --sw-confirm-cancel-bg: rgba(38, 55, 88, .9);
 }
 .scene-studio {
-    position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden;
+    position: relative; display: flex; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden;
     background: var(--sw-stage);
 }
 .scene-studio:fullscreen { border-radius: 0; border: 0; }
-.scene-stage { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.scene-stage { position: relative; display: flex; flex-direction: column; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .chat-head, .chat-title-row, .stage-name, .stage-actions, .card-head, .composer-tools, .composer-tools-left, .chips, .system-line, .meta, .card-actions { display: flex; align-items: center; }
 .mode-badge, .assistant-orb { display: inline-grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 10px; color: #fff;
     background: linear-gradient(135deg, var(--sw-accent), var(--sw-accent-2)); box-shadow: 0 6px 16px color-mix(in srgb, var(--sw-accent) 35%, transparent); }
@@ -1050,7 +1051,7 @@ button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2p
     background: linear-gradient(120deg, var(--sw-accent), var(--sw-accent-2)); box-shadow: 0 6px 18px color-mix(in srgb, var(--sw-accent) 40%, transparent); }
 .assistant-launch svg { width: 16px; height: 16px; }
 .assistant-launch:hover { filter: brightness(1.08); }
-.stage-canvas { position: relative; display: flex; flex: 1; min-height: 0; min-width: 0; overflow: hidden; background: var(--sw-stage); }
+.stage-canvas { position: relative; display: flex; flex: 1; width: 100%; height: 100%; min-height: 0; min-width: 0; overflow: hidden; background: var(--sw-stage); }
 .stage-canvas > :first-child { flex: 1; }
 .stage-canvas.generating::after {
     content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none; padding: 2px;
@@ -1062,7 +1063,7 @@ button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2p
 @keyframes sw-spin { to { --sw-angle: 360deg; } }
 @keyframes sw-pulse { 50% { opacity: .35; transform: scale(.8); } }
 .legacy-page { flex: 1; min-height: 0; overflow: auto; padding: 16px; background: var(--sw-stage); color: var(--sw-text); }
-.unified-stage { flex: 1; display: flex; min-width: 0; min-height: 0; box-sizing: border-box; background: var(--sw-stage); }
+.unified-stage { flex: 1; display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; box-sizing: border-box; background: var(--sw-stage); }
 .stage-mode-pill { position: absolute; right: 16px; bottom: 16px; z-index: 4; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
     border: 1px solid var(--sw-border); border-radius: 999px; background: var(--sw-surface); color: var(--sw-text); font-size: 12px; font-weight: 600;
     box-shadow: var(--sw-shadow); backdrop-filter: blur(12px); transition: border-color .2s, color .2s, transform .2s; }
