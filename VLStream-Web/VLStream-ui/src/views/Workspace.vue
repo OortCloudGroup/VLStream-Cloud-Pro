@@ -517,26 +517,27 @@ onBeforeUnmount(() => {
 }
 
 .workspace {
-  padding: 20px 24px;
+  padding: 16px;
   background-color: #f4f7f9;
   min-height: 100%;
+  box-sizing: border-box;
 }
 
 .main-content {
   height: 100%;
   display: flex;
   flex-direction: column;
-  width: min(1320px, 100%);
-  max-width: 100%;
-  margin: 0 auto;
+  width: 100%;
+  max-width: none;
+  margin: 0;
   box-sizing: border-box;
 }
 
 .top-greeting {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(320px, 32%);
-  gap: 20px;
-  margin-bottom: 20px;
+  gap: 16px;
+  margin-bottom: 16px;
   min-height: 160px;
 }
 
@@ -687,6 +688,9 @@ onBeforeUnmount(() => {
   z-index: 1;
   border-radius: 4px;
   background: url(@/assets/img/workbench/guide_bg.png);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
 }
 
 .card-text{
@@ -734,6 +738,10 @@ onBeforeUnmount(() => {
     grid-template-columns: minmax(0, 1fr) minmax(260px, 30%);
   }
 
+  .content-section {
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 30%);
+  }
+
   .guide-illustration {
     width: 130px;
   }
@@ -749,6 +757,15 @@ onBeforeUnmount(() => {
     grid-template-columns: 1fr;
   }
 
+  .content-section {
+    grid-template-columns: 1fr;
+  }
+
+  .devices-panel {
+    height: auto;
+    max-height: 320px;
+  }
+
   .vlstream-card {
     min-height: 150px;
   }
@@ -759,14 +776,16 @@ onBeforeUnmount(() => {
 }
 
 .content-section {
-  display: flex;
-  gap: 20px;
-  margin-bottom: 20px;
-  height: 276px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 32%);
+  gap: 16px;
+  margin-bottom: 16px;
+  min-height: 276px;
 }
 
 .functions-panel {
   flex: 1;
+  min-width: 0;
   background: #fff;
   border-radius: 10px;
   padding: 20px;
@@ -845,7 +864,9 @@ onBeforeUnmount(() => {
 .devices-panel {
   display: flex;
   flex-direction: column;
-  width: 428px;
+  width: auto;
+  min-width: 0;
+  height: 276px;
   background: #fff;
   border-radius: 10px;
   padding: 20px;

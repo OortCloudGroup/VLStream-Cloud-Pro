@@ -237,7 +237,7 @@ onUnmounted(() => { active = false; clearInterval(timer); window.removeEventList
 </script>
 
 <style scoped>
-.billing-panel { max-width: 1280px; margin: 0 auto 16px; }
+.billing-panel { width: 100%; max-width: none; margin: 0 0 16px; }
 .account-line, .paid-run { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 0; }
 .account-line { min-height: 0; box-sizing: border-box; gap: 24px; padding: 14px 20px; border-radius: 12px; background: #f5f8ff; }
 .account-summary { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 8px 16px; min-width: 0; }

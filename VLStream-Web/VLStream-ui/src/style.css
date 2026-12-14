@@ -235,7 +235,7 @@ html.dark .vls-pearl-sheen {
 
 .layout-content {
   flex: 1;
-  padding: 20px 0 0;
+  padding: 0;
   overflow: auto;
   overscroll-behavior: contain;
   background: var(--vls-page-bg, #f5f7fa);

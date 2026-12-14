@@ -1280,8 +1280,8 @@ const getMenuIcon = (iconName) => {
   flex: 1;
   overflow: hidden;
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  align-items: stretch;
+  gap: 0;
   transition: all 0.3s ease;
   position: relative;
   background: transparent;
@@ -1507,30 +1507,28 @@ const getMenuIcon = (iconName) => {
 }
 
 .layout-content {
-  background: #ffffff;
-  border-radius: 16px 16px 0 0;
-  border: 1px solid var(--el-border-color);
-  border-bottom: none;
-  box-shadow: 0 1px 2px rgba(23, 34, 64, 0.04), 0 12px 32px -20px rgba(23, 34, 64, 0.16);
+  background: var(--vls-page-bg, #f5f7fa);
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
   overflow: auto;
   overscroll-behavior: contain;
   flex: 1;
   transition: margin 0.3s ease;
   min-width: 0;
-  margin-top: 12px;
-  margin-inline-end: 16px;
-  height: calc(100% - 12px);
+  margin: 0;
+  height: 100%;
   padding: 0;
   box-sizing: border-box;
   display: block;
 }
 
 .layout-content:first-child {
-  margin-inline-start: 16px;
+  margin-inline-start: 0;
 }
 .compact-video-nav .layout-content {
-  margin: 4px;
-  height: calc(100% - 8px);
+  margin: 0;
+  height: 100%;
 }
 .compact-video-nav .layout-sidebar {
   position: absolute;
@@ -1561,7 +1559,7 @@ const getMenuIcon = (iconName) => {
   width: 100%;
   box-sizing: border-box;
   padding: 20px 24px 40px;
-  background: linear-gradient(180deg, rgba(248, 250, 252, 0.65) 0%, #ffffff 55%);
+  background: transparent;
   color: #94a3b8;
   font-size: 12px;
   letter-spacing: 0.06em;
