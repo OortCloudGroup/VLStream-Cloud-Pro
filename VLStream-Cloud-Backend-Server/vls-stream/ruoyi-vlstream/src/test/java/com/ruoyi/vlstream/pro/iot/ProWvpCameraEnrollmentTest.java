@@ -188,6 +188,14 @@ class ProWvpCameraEnrollmentTest {
                 () -> enrollment.sync(null, " foreign ", Collections.emptyMap())).getCode());
         assertEquals(Integer.valueOf(404), assertThrows(ServiceException.class,
                 () -> enrollment.sync(null, "missing", Collections.emptyMap())).getCode());
+        IotProduct template = new IotProduct();
+        template.setTenantId("tenant-a");
+        template.setIsTemplate(1);
+        when(products.selectById("template")).thenReturn(template);
+        assertEquals(Integer.valueOf(404), assertThrows(ServiceException.class,
+                () -> enrollment.sync(null, "template", Collections.emptyMap())).getCode());
+        assertEquals(Integer.valueOf(404), assertThrows(ServiceException.class,
+                () -> enrollment.discoverCandidates(null, "template", Collections.emptyMap())).getCode());
         verifyNoInteractions(devices, shadows);
     }
 

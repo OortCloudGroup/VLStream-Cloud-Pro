@@ -42,6 +42,17 @@ public class IotProductController {
         return R.data(productService.listTemplates());
     }
 
+    @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:add"}, mode = SaMode.OR)
+    @GetMapping("/templates/page")
+    public R<?> templatePage(@RequestParam(required = false) String keyword,
+                             @RequestParam(required = false) String category,
+                             @RequestParam(required = false) String protocolType,
+                             @RequestParam(defaultValue = "false") boolean mappedOnly,
+                             @RequestParam(defaultValue = "1") int pageNum,
+                             @RequestParam(defaultValue = "12") int pageSize) {
+        return R.data(productService.pageTemplates(keyword, category, protocolType, pageNum, pageSize, mappedOnly));
+    }
+
     @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)
     @GetMapping("/{id}")
     public R<?> detail(@PathVariable String id) {
@@ -56,6 +67,8 @@ public class IotProductController {
             p.setName(body.getName());
             p.setProductKey(body.getProductKey());
             p.setVendor(body.getVendor());
+            p.setCategory(body.getCategory());
+            p.setSerialParams(body.getSerialParams());
             p.setNodeType(body.getNodeType());
             p.setProtocolType(body.getProtocolType());
             p.setDataFormat(body.getDataFormat());
@@ -115,15 +128,14 @@ public class IotProductController {
     @SaCheckPermission("vls:iot:product:edit")
     @PutMapping("/{id}/tsl")
     public R<?> saveTsl(@PathVariable String id, @RequestBody SaveTslRequest body) {
-        return R.data(productService.saveDraftTsl(id,
-                body == null ? null : body.getTslJson(),
-                body == null ? null : body.getTraitCodes()));
+        return R.data(productService.saveTsl(id, body.getTslJson(), body.getTraitCodes(), body.getProduct(), false));
     }
 
     @SaCheckPermission("vls:iot:product:edit")
     @PostMapping("/{id}/tsl/publish")
-    public R<?> publishTsl(@PathVariable String id) {
-        return R.data(productService.publishTsl(id));
+    public R<?> publishTsl(@PathVariable String id, @RequestBody(required = false) SaveTslRequest body) {
+        return R.data(body == null ? productService.publishTsl(id)
+            : productService.saveTsl(id, body.getTslJson(), body.getTraitCodes(), body.getProduct(), true));
     }
 
     @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)
@@ -179,6 +191,8 @@ public class IotProductController {
         private String name;
         private String productKey;
         private String vendor;
+        private String category;
+        private String serialParams;
         private String nodeType;
         private String protocolType;
         private String dataFormat;
@@ -197,6 +211,7 @@ public class IotProductController {
 
     @Data
     public static class SaveTslRequest {
+        private IotProduct product;
         private String tslJson;
         private List<String> traitCodes;
     }

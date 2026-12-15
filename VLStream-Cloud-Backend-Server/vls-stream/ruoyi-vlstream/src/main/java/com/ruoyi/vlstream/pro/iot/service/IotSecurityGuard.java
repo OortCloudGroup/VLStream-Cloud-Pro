@@ -26,6 +26,7 @@ import java.util.regex.Pattern;
 public class IotSecurityGuard {
 
     private static final Pattern SQL_IDENT_PATTERN = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]{0,63}$");
+    private static final Pattern NATIVE_REFERENCE = Pattern.compile("(?i)\\.(?:so|dll|dylib|exe)\\b");
 
     private static final Set<String> FORBIDDEN_NATIVE_EXTS = new HashSet<String>(
             Arrays.asList(".so", ".dll", ".dylib", ".exe", ".bat", ".sh")
@@ -87,9 +88,10 @@ public class IotSecurityGuard {
 
     public void validateCodecDefinition(String codecType, String nameOrFilename, String scriptContent) {
         String normalizedType = StringUtils.upperCase(StringUtils.trimToEmpty(codecType), Locale.ROOT);
-        if ("NATIVE_SO".equals(normalizedType) || "NATIVE_DLL".equals(normalizedType)
-                || "SO".equals(normalizedType) || "DLL".equals(normalizedType)) {
-            throw new ServiceException("安全策略永久禁止上传或加载原生二进制动态库 (.so/.dll)", 400);
+        if (normalizedType.matches("(?:NATIVE_)?(?:SO|DLL|DYLIB|EXE)")
+                || NATIVE_REFERENCE.matcher(StringUtils.defaultString(nameOrFilename)).find()
+                || NATIVE_REFERENCE.matcher(StringUtils.defaultString(scriptContent)).find()) {
+            throw new ServiceException("安全策略永久禁止原生二进制驱动 (.so/.dll/.dylib/.exe)", 400);
         }
         String lowerName = StringUtils.lowerCase(StringUtils.trimToEmpty(nameOrFilename), Locale.ROOT);
         for (String ext : FORBIDDEN_NATIVE_EXTS) {

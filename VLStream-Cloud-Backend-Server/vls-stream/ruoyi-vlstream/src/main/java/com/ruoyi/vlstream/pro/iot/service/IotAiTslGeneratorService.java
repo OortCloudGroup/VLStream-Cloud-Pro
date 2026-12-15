@@ -103,6 +103,21 @@ public class IotAiTslGeneratorService {
             result.put("added" + StringUtils.capitalize(section), target.size() - before);
         }
         if (total == 0) throw new ServiceException(INVALID_REPLY, 502);
+        if ("REPLACE".equals(mode) && existing.has("viewConfig")) {
+            // The model generates definitions only. Keep the user's layout and drop stale references.
+            ObjectNode views = (ObjectNode) existing.get("viewConfig");
+            if (views.has("detail")) {
+                Set<String> remaining = new HashSet<>();
+                resultSchema.path("properties").forEach(item -> remaining.add(text(item, "identifier")));
+                ObjectNode detail = (ObjectNode) views.get("detail");
+                ArrayNode selected = JSON.createArrayNode();
+                for (JsonNode field : detail.path("properties")) {
+                    if (remaining.contains(field.asText())) selected.add(field);
+                }
+                detail.set("properties", selected);
+            }
+            resultSchema.set("viewConfig", views);
+        }
         result.put("tsl", JSON.convertValue(validate(resultSchema.toString()), MAP));
         result.put("generated", JSON.convertValue(generated, MAP));
         result.put("summary", StringUtils.defaultIfBlank(StringUtils.normalizeSpace(text(raw, "summary")), "已生成物模型草案"));

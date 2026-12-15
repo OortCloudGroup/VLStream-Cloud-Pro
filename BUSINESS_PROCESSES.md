@@ -394,7 +394,21 @@ VLS 持有场景、任务、冻结运行快照和事件关联；WVP 持有设备
 
 ## 8. Pro AIoT 设备模型与服务商城
 
-本节记录 `VLStream-Pro` Sprint 1 已落地的 AIoT 物模型与工作台服务商城业务边界（总规划见 [VLSTREAM_PRO_MASTER_PLAN.md](docs/VLSTREAM_PRO_MASTER_PLAN.md)）：
+本节记录 `VLStream-Pro` 的 AIoT 物模型与工作台服务商城业务边界。总规划见 [VLSTREAM_PRO_MASTER_PLAN.md](docs/VLSTREAM_PRO_MASTER_PLAN.md)。
+
+### 8.1 动环设备模型与协议网关
+
+**选模板。** `/device-models` 的物模型库通过 `GET /vls/iot/products/templates/page` 分页，支持名称、品牌、产品键、说明、分类、协议和仅看带点表。原 `/templates` 保持兼容。迁移 `V2_0_0_011` 增加分类、串口提示及 SNMP 字段，`V2_0_0_012` 新增 537 个系统模板。38 个带只读采集点，另 499 个标为待配点表。[设备清单审计](docs/PRO_FACILITY_CATALOG.md)列出适用范围、原始行号、点表依据、未适配项和接入步骤。
+
+**克隆与另存。** 当前租户由 `ProAuthContext.requireTenantId()` 取得。系统共享范围限于 `000000` 下没有来源的已发布模板，用户另存仅对所属租户可见。克隆读取模板发布版，生成租户草稿。另存读取生效版本，尚未发布时取草稿。两者在一个事务内复制 TSL、启用的编解码规则及未删除的网关，重绑产品、租户、编解码器 ID。网关初始为 STOPPED，不继承主机、设备、密钥、写授权、计数、错误或监听状态。模板本身不能绑定设备或运行网关。脚本和备注中禁止硬编码凭据，检测到疑似凭据需先移除。
+
+**读设备。** SNMP v1/v2c 使用 UDP GET，默认端口 161，按数值 OID、类型、枚举、倍率及偏移转换。团体名用 `IotRouteSecretCipher` 加密落库，接口仅返回是否已配置。更换目标时重新填写。v1/v2c 仅供可信隔离网络，未支持 v3、Trap 或自动发现索引。Modbus TCP 使用 MBAP，RTU 经串口服务器透明传送并校验 CRC。支持 FC01/02/03/04、位提取、BOOL、16/32 位有符号与无符号整数、FLOAT32 和 ABCD/BADC/CDAB/DCBA。出站地址经 `validateInfraEndpoint` 校验，连接使用再次校验的解析地址。服务器不加载原生驱动。
+
+**联调。** 在 `/vls/iot/gateways/{id}` 下使用 `poll-now` 单次读取、`start` 和 `stop` 管理进程内周期任务。重启服务后需重新启动轮询。`simulate` 的 SNMP_JSON 接收 OID 到原始值的对象，MODBUS_HEX 接收响应 PDU。模拟不访问采集目标，但与实采一样经 `IotGatewayIngestionService` 校验并更新在线状态、影子、遥测和规则，可能产生通知。应使用隔离的测试设备。模板中的事件和服务定义需单独配置对应行为。
+
+**写设备。** `POST /vls/iot/gateways/{id}/write` 只允许同时有产品和设备编辑权限的用户，向本进程运行中且已绑定的 Modbus 网关手动确认写入。须匹配配置版本、已发布的 `rw` 属性及单点授权 `writeFunctionCode`。FC05/15 对应线圈，FC06/16 对应保持寄存器。禁止广播、位字段和枚举映射写入。消息 ID 去重，回执正常才更新期望值，实际值以回读为准。回执不确定记 UNKNOWN，不自动重发。规则和模拟不会直接派发此类命令。
+
+### 8.2 现有产品、协议和商城边界
 
 - **接口隔离**：标准版 `/vlsDeviceModels` 继续管理单台摄像机已部署 AI 模型；Pro 设备模型与服务商城统一使用 `/vls/iot/**`、`/vls/mall/**` 与 `/vls/workspace/approvals/**`。
 - **产品、TSL 与设备总账（Sprint 1 已实现 + 单元测试）**：`iot_trait_template`（6 个全局系统能力积木）与 `iot_product`（含 `000000` 租户内置 3 个样板产品及配套子设备模板）支持跨租户只读浏览与克隆；`iot_thing_model` 区分草稿与不可变已发布版本；`iot_device` 管理直连/网关/子设备拓扑，网关离线级联标记子设备离线；`iot_device_shadow` 维护 `reported/desired/delta`（可选 Redis 热写透）；`iot_telemetry_record` 通过 `IotTelemetryStore` 抽象隔离 V1 MySQL 存储；`iot_device_command_log` 按 `messageId` 幂等追踪。`POST /vls/iot/products/ai/generate-description`（`IotAiCopywritingService` 复用 `LlmSystemProviderService` 与 `OpenAiVisionClient.generateText`，屏蔽底层英文代码标识，覆盖 `CREATE_DESCRIPTION` / `DETAIL_SUMMARY` / `SCHEDULE_DESC`）及 `CommonExpressions`（`/api/v1/myOpinion*`）为「新建模型 -> 描述」、「元件详情 -> 简介」与「定时任务 -> 任务描述」提供 OortCloud AI 一键生成与常用语复用能力。

@@ -160,6 +160,10 @@ class ProPhase3TdengineAndCodecTest {
         for (String source : Arrays.asList("Java.type('java.lang.Runtime')","java.lang.System.currentTimeMillis()","os.execute('x')","require('io')","driver.so","driver.dll"))
             assertFalse(runner.execute("SANDBOX_SCRIPT",source,new byte[0]).isSuccess(),source);
         for (String type : Arrays.asList("SO","NATIVE_DLL")) assertFalse(runner.execute(type,"",new byte[0]).isSuccess());
+        for (String ext : Arrays.asList("dll", "SO", "dylib", "EXE")) {
+            String mapping = "{\"field0\":\"driver." + ext + "\"}";
+            assertFalse(runner.execute("TAG_RULE", "[D[1]]", mapping, new byte[]{1}, null).isSuccess());
+        }
     }
     @Test void infiniteJavascriptIsTerminated() {
         CodecExecutionResult result = runner.execute("SANDBOX_SCRIPT","while(true){}",new byte[0]);

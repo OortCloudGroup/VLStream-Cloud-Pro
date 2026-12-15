@@ -116,6 +116,22 @@ class IotAiTslGeneratorServiceTest {
     }
 
     @Test
+    void aiGenerationKeepsUserViewsAndDropsOnlyRemovedProperties() {
+        request.setExistingTslJson("{\"properties\":[{\"identifier\":\"temp\",\"dataType\":\"INT\"},"
+            + "{\"identifier\":\"humidity\",\"dataType\":\"INT\"}],\"viewConfig\":{\"defaultViewKeys\":[\"detail\"],"
+            + "\"detail\":{\"baseFields\":[\"deviceId\"],\"properties\":[\"humidity\",\"temp\"]}}}");
+        reply("{\"properties\":[{\"identifier\":\"temp\"},{\"identifier\":\"power\"}],\"viewConfig\":{}}");
+        JsonNode merged = JSON.valueToTree(service.generateTsl(request).get("tsl"));
+        assertEquals(2, merged.at("/viewConfig/detail/properties").size());
+        request.setMode("REPLACE");
+        JsonNode replaced = JSON.valueToTree(service.generateTsl(request).get("tsl"));
+        assertEquals("detail", replaced.at("/viewConfig/defaultViewKeys/0").asText());
+        assertEquals("deviceId", replaced.at("/viewConfig/detail/baseFields/0").asText());
+        assertEquals(1, replaced.at("/viewConfig/detail/properties").size());
+        assertEquals("temp", replaced.at("/viewConfig/detail/properties/0").asText());
+    }
+
+    @Test
     void rejectsMissingNameAndUnknownModeBeforeAuthorization() {
         assertEquals(400, assertThrows(ServiceException.class, () -> service.generateTsl(null)).getCode().intValue());
         request.setName(" ");

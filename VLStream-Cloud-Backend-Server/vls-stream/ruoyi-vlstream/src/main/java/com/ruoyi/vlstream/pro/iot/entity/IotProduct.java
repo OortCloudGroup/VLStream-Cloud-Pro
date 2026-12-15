@@ -18,6 +18,8 @@ public class IotProduct {
     private String productKey;
     private String name;
     private String vendor;
+    private String category;
+    private String serialParams;
     private String nodeType;
     private String protocolType;
     private String dataFormat;

@@ -33,6 +33,7 @@ import com.ruoyi.vlstream.pro.iot.service.IotRuleEngineService;
 import com.ruoyi.vlstream.pro.iot.service.IotSecurityGuard;
 import com.ruoyi.vlstream.pro.iot.service.IotShadowService;
 import com.ruoyi.vlstream.pro.iot.service.IotTslValidator;
+import com.ruoyi.vlstream.pro.iot.service.IotTemplateProtocolService;
 import com.ruoyi.vlstream.pro.iot.service.WvpCameraEnrollmentService;
 import com.ruoyi.vlstream.pro.iot.store.IotTelemetryStore;
 import com.ruoyi.vlstream.test.vlstream.config.WvpVlStreamDeviceProperties;
@@ -101,7 +102,7 @@ class IotUniversalTreeAndNorthboundTest {
 
         productService = new IotProductService(
                 productMapper, thingModelMapper, mock(IotTraitTemplateMapper.class),
-                deviceMapper, new IotTslValidator());
+                deviceMapper, new IotTslValidator(), mock(IotTemplateProtocolService.class));
         deviceService = new IotDeviceService(deviceMapper, shadowMapper, productService);
         setDeviceServiceProductMapper(deviceService, productMapper);
 

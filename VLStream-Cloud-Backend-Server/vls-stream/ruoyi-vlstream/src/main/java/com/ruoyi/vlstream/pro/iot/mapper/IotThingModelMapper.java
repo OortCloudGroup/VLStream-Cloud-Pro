@@ -11,7 +11,9 @@ import org.apache.ibatis.annotations.Select;
 public interface IotThingModelMapper extends BaseMapper<IotThingModel> {
 
     @InterceptorIgnore(tenantLine = "true")
-    @Select("SELECT * FROM iot_thing_model WHERE product_id = #{productId} " +
-            "ORDER BY version DESC LIMIT 1")
-    IotThingModel selectLatestForProductUnscoped(@Param("productId") String productId);
+    @Select("SELECT * FROM iot_thing_model WHERE product_id = #{productId} AND tenant_id = #{tenantId} " +
+            "AND state = 'PUBLISHED' AND version = #{version} LIMIT 1")
+    IotThingModel selectPublishedTemplateVersion(@Param("productId") String productId,
+                                                 @Param("tenantId") String tenantId,
+                                                 @Param("version") Integer version);
 }

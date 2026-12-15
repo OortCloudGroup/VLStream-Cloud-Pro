@@ -4,10 +4,12 @@ import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.pro.common.ProAuthContext;
 import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
 import com.ruoyi.vlstream.pro.iot.entity.IotProduct;
+import com.ruoyi.vlstream.pro.iot.entity.IotTemplateSummary;
 import com.ruoyi.vlstream.pro.iot.entity.IotThingModel;
 import com.ruoyi.vlstream.pro.iot.entity.IotTraitTemplate;
 import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceMapper;
@@ -39,6 +41,7 @@ public class IotProductService {
     private final IotTraitTemplateMapper traitTemplateMapper;
     private final IotDeviceMapper deviceMapper;
     private final IotTslValidator tslValidator;
+    private final IotTemplateProtocolService templateProtocols;
 
     public List<IotTraitTemplate> listTraits() {
         return traitTemplateMapper.selectList(new LambdaQueryWrapper<IotTraitTemplate>()
@@ -77,6 +80,24 @@ public class IotProductService {
         return productMapper.selectVisibleTemplates(tenantId);
     }
 
+    public Map<String, Object> pageTemplates(String keyword, String category, String protocolType, int pageNum, int pageSize) {
+        return pageTemplates(keyword, category, protocolType, pageNum, pageSize, false);
+    }
+
+    public Map<String, Object> pageTemplates(String keyword, String category, String protocolType,
+                                             int pageNum, int pageSize, boolean mappedOnly) {
+        String tenantId = ProAuthContext.requireTenantId();
+        Page<IotTemplateSummary> page = productMapper.selectTemplatePage(
+            new Page<>(Math.max(1, pageNum), Math.min(100, Math.max(1, pageSize))), tenantId,
+            StringUtils.trimToNull(keyword), StringUtils.trimToNull(category), StringUtils.trimToNull(protocolType), mappedOnly);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("rows", page.getRecords());
+        result.put("total", page.getTotal());
+        result.put("categories", productMapper.selectTemplateCategories(tenantId));
+        result.put("protocols", productMapper.selectTemplateProtocols(tenantId));
+        return result;
+    }
+
     public IotProduct getProduct(String productId) {
         String tenantId = ProAuthContext.requireTenantId();
         return requireOwnedProduct(productId, tenantId);
@@ -92,8 +113,9 @@ public class IotProductService {
         product.setId(UUID.randomUUID().toString());
         product.setTenantId(tenantId);
         product.setProductKey(generateUniqueProductKey(input.getProductKey()));
-        product.setName(input.getName().trim());
+        product.setName(checkedName(input.getName()));
         product.setVendor(StringUtils.defaultIfBlank(input.getVendor(), "VLStream"));
+        applyCatalogueFields(product, input);
         product.setNodeType(StringUtils.defaultIfBlank(input.getNodeType(), "DIRECT"));
         product.setProtocolType(StringUtils.defaultIfBlank(input.getProtocolType(), "VLS_MQTT_V3"));
         product.setDataFormat(StringUtils.defaultIfBlank(input.getDataFormat(), "TSL_JSON"));
@@ -121,26 +143,53 @@ public class IotProductService {
         draft.setProductId(product.getId());
         draft.setVersion(1);
         draft.setState("DRAFT");
-        draft.setTslJson(tslValidator.normalizeAndValidateTsl(mergedTsl.toString()).toString());
+        draft.setTslJson(tslValidator.validateSchema(mergedTsl).toString());
         draft.setCreateTime(now);
         draft.setUpdateTime(now);
         thingModelMapper.insert(draft);
         return product;
     }
 
+    private static void applyCatalogueFields(IotProduct target, IotProduct input) {
+        if (StringUtils.length(input.getCategory()) > 64 || StringUtils.length(input.getSerialParams()) > 128) {
+            throw new ServiceException("分类最长 64 字符，串口参数最长 128 字符", 400);
+        }
+        if (input.getCategory() != null) {
+            target.setCategory(input.getCategory().trim());
+        }
+        if (input.getSerialParams() != null) {
+            target.setSerialParams(input.getSerialParams().trim());
+        }
+    }
+
+    private static String checkedName(String name) {
+        if (StringUtils.isBlank(name) || name.trim().length() > 128) {
+            throw new ServiceException("设备模型名称需为 1 至 128 个字符", 400);
+        }
+        return name.trim();
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public IotProduct updateProduct(String productId, IotProduct patch) {
         String tenantId = ProAuthContext.requireTenantId();
-        IotProduct existing = requireOwnedProduct(productId, tenantId);
+        IotProduct existing = requireOwnedProduct(productId, tenantId, true);
         if (patch == null) {
             return existing;
         }
-        if (StringUtils.isNotBlank(patch.getName())) {
-            existing.setName(patch.getName().trim());
+        applyProductPatch(existing, patch);
+        existing.setUpdateTime(new Date());
+        productMapper.updateById(existing);
+        return existing;
+    }
+
+    private static void applyProductPatch(IotProduct existing, IotProduct patch) {
+        if (patch.getName() != null) {
+            existing.setName(checkedName(patch.getName()));
         }
         if (patch.getVendor() != null) {
             existing.setVendor(patch.getVendor());
         }
+        applyCatalogueFields(existing, patch);
         if (StringUtils.isNotBlank(patch.getNodeType())) {
             existing.setNodeType(patch.getNodeType().trim());
         }
@@ -165,9 +214,6 @@ public class IotProductService {
         if (patch.getTraitCodesJson() != null) {
             existing.setTraitCodesJson(JSONUtil.toJsonStr(parseTraitCodes(patch.getTraitCodesJson())));
         }
-        existing.setUpdateTime(new Date());
-        productMapper.updateById(existing);
-        return existing;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -191,92 +237,72 @@ public class IotProductService {
         if (template == null) {
             throw new ServiceException("模板不存在或无权访问", 404);
         }
-        IotThingModel templateModel = thingModelMapper.selectLatestForProductUnscoped(template.getId());
-        String tslJson = templateModel != null ? templateModel.getTslJson() : "{\"properties\":[],\"events\":[],\"services\":[]}";
-
-        IotProduct cloned = new IotProduct();
-        cloned.setId(UUID.randomUUID().toString());
-        cloned.setTenantId(tenantId);
-        cloned.setProductKey(generateUniqueProductKey(template.getProductKey()));
-        cloned.setName(StringUtils.isNotBlank(customName) ? customName.trim() : template.getName().replace("（官方样板）", "") + "-副本");
-        cloned.setVendor(template.getVendor());
-        cloned.setNodeType(template.getNodeType());
-        cloned.setProtocolType(template.getProtocolType());
-        cloned.setDataFormat(template.getDataFormat());
-        cloned.setTraitCodesJson(template.getTraitCodesJson());
-        cloned.setIconUrl(template.getIconUrl());
-        cloned.setCoverImagesJson(template.getCoverImagesJson());
-        cloned.setDescription(template.getDescription());
-        cloned.setDetailHtml(template.getDetailHtml());
-        cloned.setIsTemplate(0);
-        cloned.setSourceTemplateId(template.getId());
-        cloned.setPublishedVersion(0);
-        cloned.setStatus("DRAFT");
-        cloned.setRevision(1);
-        cloned.setDelFlag("0");
-        cloned.setCreateBy(ProAuthContext.currentUsername());
-        Date now = new Date();
-        cloned.setCreateTime(now);
-        cloned.setUpdateTime(now);
-        productMapper.insert(cloned);
-
-        IotThingModel draft = new IotThingModel();
-        draft.setId(UUID.randomUUID().toString());
-        draft.setTenantId(tenantId);
-        draft.setProductId(cloned.getId());
-        draft.setVersion(1);
-        draft.setState("DRAFT");
-        draft.setTslJson(tslValidator.normalizeAndValidateTsl(tslJson).toString());
-        draft.setCreateTime(now);
-        draft.setUpdateTime(now);
-        thingModelMapper.insert(draft);
-        return cloned;
+        IotThingModel published = thingModelMapper.selectPublishedTemplateVersion(
+            template.getId(), template.getTenantId(), template.getPublishedVersion());
+        if (published == null || StringUtils.isBlank(published.getTslJson())) {
+            throw new ServiceException("模板缺少已发布的物模型版本", 409);
+        }
+        String name = StringUtils.isNotBlank(customName) ? customName.trim()
+            : StringUtils.left(template.getName().replace("（官方样板）", ""), 125) + "-副本";
+        return copyModel(template, tenantId, name, published.getTslJson(), false);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public IotProduct saveAsTemplate(String productId) {
         String tenantId = ProAuthContext.requireTenantId();
         IotProduct source = requireOwnedProduct(productId, tenantId);
-        String sourceTsl = resolveEffectiveTslJson(source.getId(), tenantId);
+        String name = StringUtils.left(source.getName(), 121) + "（物模型模板）";
+        return copyModel(source, tenantId, name, resolveEffectiveTslJson(source.getId(), tenantId), true);
+    }
 
-        IotProduct tpl = new IotProduct();
-        tpl.setId(UUID.randomUUID().toString());
-        tpl.setTenantId(tenantId);
-        tpl.setProductKey(generateUniqueProductKey("TPL-" + source.getProductKey()));
-        tpl.setName(source.getName() + "（物模型模板）");
-        tpl.setVendor(source.getVendor());
-        tpl.setNodeType(source.getNodeType());
-        tpl.setProtocolType(source.getProtocolType());
-        tpl.setDataFormat(source.getDataFormat());
-        tpl.setTraitCodesJson(source.getTraitCodesJson());
-        tpl.setIconUrl(source.getIconUrl());
-        tpl.setCoverImagesJson(source.getCoverImagesJson());
-        tpl.setDescription(source.getDescription());
-        tpl.setDetailHtml(source.getDetailHtml());
-        tpl.setIsTemplate(1);
-        tpl.setSourceTemplateId(source.getId());
-        tpl.setPublishedVersion(1);
-        tpl.setStatus("PUBLISHED");
-        tpl.setRevision(1);
-        tpl.setDelFlag("0");
-        tpl.setCreateBy(ProAuthContext.currentUsername());
+    private IotProduct copyModel(IotProduct source, String tenantId, String name, String tslJson, boolean asTemplate) {
+        name = checkedName(name);
+        String validated = tslValidator.normalizeAndValidateTsl(tslJson).toString();
+        IotTemplateProtocolService.checkPortable(name, source.getVendor(), source.getCategory(), source.getSerialParams(),
+            source.getDescription(), source.getDetailHtml(), source.getCoverImagesJson(), source.getIconUrl(),
+            source.getTraitCodesJson(), source.getProtocolType(), source.getNodeType(), source.getDataFormat(), validated);
         Date now = new Date();
-        tpl.setCreateTime(now);
-        tpl.setUpdateTime(now);
-        productMapper.insert(tpl);
+        IotProduct target = new IotProduct();
+        target.setId(UUID.randomUUID().toString());
+        target.setTenantId(tenantId);
+        target.setProductKey(generateUniqueProductKey((asTemplate ? "TPL-" : "") + source.getProductKey()));
+        target.setName(name);
+        target.setVendor(source.getVendor());
+        applyCatalogueFields(target, source);
+        target.setNodeType(source.getNodeType());
+        target.setProtocolType(source.getProtocolType());
+        target.setDataFormat(source.getDataFormat());
+        target.setTraitCodesJson(source.getTraitCodesJson());
+        target.setIconUrl(source.getIconUrl());
+        target.setCoverImagesJson(source.getCoverImagesJson());
+        target.setDescription(source.getDescription());
+        target.setDetailHtml(source.getDetailHtml());
+        target.setIsTemplate(asTemplate ? 1 : 0);
+        target.setSourceTemplateId(source.getId());
+        target.setPublishedVersion(asTemplate ? 1 : 0);
+        target.setStatus(asTemplate ? "PUBLISHED" : "DRAFT");
+        target.setRevision(1);
+        target.setDelFlag("0");
+        target.setCreateBy(ProAuthContext.currentUsername());
+        target.setCreateTime(now);
+        target.setUpdateTime(now);
+        productMapper.insert(target);
 
-        IotThingModel tm = new IotThingModel();
-        tm.setId(UUID.randomUUID().toString());
-        tm.setTenantId(tenantId);
-        tm.setProductId(tpl.getId());
-        tm.setVersion(1);
-        tm.setState("PUBLISHED");
-        tm.setTslJson(tslValidator.normalizeAndValidateTsl(sourceTsl).toString());
-        tm.setPublishedAt(now);
-        tm.setCreateTime(now);
-        tm.setUpdateTime(now);
-        thingModelMapper.insert(tm);
-        return tpl;
+        IotThingModel model = new IotThingModel();
+        model.setId(UUID.randomUUID().toString());
+        model.setTenantId(tenantId);
+        model.setProductId(target.getId());
+        model.setVersion(1);
+        model.setState(target.getStatus());
+        model.setTslJson(validated);
+        if (asTemplate) {
+            model.setPublishedAt(now);
+        }
+        model.setCreateTime(now);
+        model.setUpdateTime(now);
+        thingModelMapper.insert(model);
+        templateProtocols.copy(source, target);
+        return target;
     }
 
     public Map<String, Object> getTslOverview(String productId) {
@@ -302,61 +328,72 @@ public class IotProductService {
 
     @Transactional(rollbackFor = Exception.class)
     public IotThingModel saveDraftTsl(String productId, String rawTslJson, List<String> traitCodes) {
-        String tenantId = ProAuthContext.requireTenantId();
-        IotProduct product = requireOwnedProduct(productId, tenantId);
-
-        List<String> effectiveTraits = traitCodes != null ? traitCodes : parseTraitCodes(product.getTraitCodesJson());
-        JSONObject merged = mergeTraitsIntoTsl(rawTslJson, effectiveTraits);
-        JSONObject validated = tslValidator.normalizeAndValidateTsl(merged.toString());
-
-        product.setTraitCodesJson(JSONUtil.toJsonStr(effectiveTraits));
-        product.setUpdateTime(new Date());
-        productMapper.updateById(product);
-
-        List<IotThingModel> versions = listModelVersions(product.getId(), tenantId);
-        IotThingModel latest = versions.isEmpty() ? null : versions.get(0);
-        Date now = new Date();
-        if (latest != null && "DRAFT".equalsIgnoreCase(latest.getState())) {
-            latest.setTslJson(validated.toString());
-            latest.setUpdateTime(now);
-            thingModelMapper.updateById(latest);
-            return latest;
-        }
-        int nextVersion = latest == null ? 1 : (latest.getVersion() + 1);
-        IotThingModel draft = new IotThingModel();
-        draft.setId(UUID.randomUUID().toString());
-        draft.setTenantId(tenantId);
-        draft.setProductId(product.getId());
-        draft.setVersion(nextVersion);
-        draft.setState("DRAFT");
-        draft.setTslJson(validated.toString());
-        draft.setCreateTime(now);
-        draft.setUpdateTime(now);
-        thingModelMapper.insert(draft);
-        return draft;
+        return saveTsl(productId, rawTslJson, traitCodes, null, false);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public IotThingModel publishTsl(String productId) {
-        String tenantId = ProAuthContext.requireTenantId();
-        IotProduct product = requireOwnedProduct(productId, tenantId);
-        List<IotThingModel> versions = listModelVersions(product.getId(), tenantId);
-        if (versions.isEmpty()) {
-            throw new ServiceException("当前产品尚未定义物模型", 400);
-        }
-        IotThingModel latest = versions.get(0);
-        if ("PUBLISHED".equalsIgnoreCase(latest.getState())) {
-            return latest;
-        }
-        tslValidator.normalizeAndValidateTsl(latest.getTslJson());
-        Date now = new Date();
-        latest.setState("PUBLISHED");
-        latest.setPublishedAt(now);
-        latest.setUpdateTime(now);
-        thingModelMapper.updateById(latest);
+        return writeTsl(productId, null, null, null, true);
+    }
 
-        product.setPublishedVersion(latest.getVersion());
-        product.setStatus("PUBLISHED");
+    @Transactional(rollbackFor = Exception.class)
+    public IotThingModel saveTsl(String productId, String rawTslJson, List<String> traitCodes,
+                                 IotProduct patch, boolean publish) {
+        if (StringUtils.isBlank(rawTslJson)) {
+            throw new ServiceException("缺少物模型配置", 400);
+        }
+        return writeTsl(productId, rawTslJson, traitCodes, patch, publish);
+    }
+
+    private IotThingModel writeTsl(String productId, String rawTslJson, List<String> traitCodes,
+                                   IotProduct patch, boolean publish) {
+        String tenantId = ProAuthContext.requireTenantId();
+        // Serialize draft edits and publication before reading the latest version.
+        IotProduct product = requireOwnedProduct(productId, tenantId, true);
+        if (patch != null) {
+            applyProductPatch(product, patch);
+        }
+        List<IotThingModel> versions = listModelVersions(product.getId(), tenantId);
+        IotThingModel latest = versions.isEmpty() ? null : versions.get(0);
+        boolean needsVersion = latest == null || !"DRAFT".equalsIgnoreCase(latest.getState());
+        Date now = new Date();
+        if (rawTslJson == null) {
+            // Legacy publish without a body promotes the existing draft.
+            if (latest == null) {
+                throw new ServiceException("当前产品尚未定义物模型", 400);
+            }
+            if (needsVersion) {
+                return latest;
+            }
+            tslValidator.normalizeAndValidateTsl(latest.getTslJson());
+        } else {
+            List<String> traits = traitCodes != null ? traitCodes : parseTraitCodes(product.getTraitCodesJson());
+            JSONObject validated = tslValidator.validateSchema(mergeTraitsIntoTsl(rawTslJson, traits));
+            product.setTraitCodesJson(JSONUtil.toJsonStr(traits));
+            if (needsVersion) {
+                int nextVersion = latest == null ? 1 : latest.getVersion() + 1;
+                latest = new IotThingModel();
+                latest.setId(UUID.randomUUID().toString());
+                latest.setTenantId(tenantId);
+                latest.setProductId(product.getId());
+                latest.setVersion(nextVersion);
+                latest.setState("DRAFT");
+                latest.setCreateTime(now);
+            }
+            latest.setTslJson(validated.toString());
+        }
+        if (publish) {
+            latest.setState("PUBLISHED");
+            latest.setPublishedAt(now);
+            product.setPublishedVersion(latest.getVersion());
+            product.setStatus("PUBLISHED");
+        }
+        latest.setUpdateTime(now);
+        if (needsVersion) {
+            thingModelMapper.insert(latest);
+        } else {
+            thingModelMapper.updateById(latest);
+        }
         product.setUpdateTime(now);
         productMapper.updateById(product);
         return latest;
@@ -439,13 +476,19 @@ public class IotProductService {
     }
 
     public IotProduct requireOwnedProduct(String productId, String tenantId) {
+        return requireOwnedProduct(productId, tenantId, false);
+    }
+
+    private IotProduct requireOwnedProduct(String productId, String tenantId, boolean lock) {
         if (StringUtils.isBlank(productId)) {
             throw new ServiceException("产品 ID 不能为空", 400);
         }
         IotProduct product = productMapper.selectOne(new LambdaQueryWrapper<IotProduct>()
                 .eq(IotProduct::getId, productId)
                 .eq(IotProduct::getTenantId, tenantId)
-                .eq(IotProduct::getDelFlag, "0"));
+                .eq(IotProduct::getIsTemplate, 0)
+                .eq(IotProduct::getDelFlag, "0")
+                .last(lock, "FOR UPDATE"));
         if (product == null) {
             throw new ServiceException("设备模型不存在或无权访问", 404);
         }
@@ -453,10 +496,10 @@ public class IotProductService {
     }
 
     private JSONObject mergeTraitsIntoTsl(String rawTslJson, List<String> traitCodes) {
-        JSONObject base = StringUtils.isBlank(rawTslJson) ? new JSONObject() : JSONUtil.parseObj(rawTslJson);
-        JSONArray props = base.getJSONArray("properties") != null ? base.getJSONArray("properties") : new JSONArray();
-        JSONArray events = base.getJSONArray("events") != null ? base.getJSONArray("events") : new JSONArray();
-        JSONArray services = base.getJSONArray("services") != null ? base.getJSONArray("services") : new JSONArray();
+        JSONObject base = tslValidator.parseTsl(rawTslJson);
+        JSONArray props = base.getJSONArray("properties");
+        JSONArray events = base.getJSONArray("events");
+        JSONArray services = base.getJSONArray("services");
 
         if (traitCodes != null && !traitCodes.isEmpty()) {
             List<IotTraitTemplate> traits = traitTemplateMapper.selectList(
@@ -470,11 +513,7 @@ public class IotProductService {
                 appendMissing(services, svcIds, trait.getServicesJson());
             }
         }
-        JSONObject merged = new JSONObject();
-        merged.set("properties", props);
-        merged.set("events", events);
-        merged.set("services", services);
-        return merged;
+        return base;
     }
 
     private static Set<String> collectIds(JSONArray arr) {

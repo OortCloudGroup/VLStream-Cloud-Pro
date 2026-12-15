@@ -25,6 +25,7 @@ import com.ruoyi.vlstream.pro.iot.service.IotRouteSecretCipher;
 import com.ruoyi.vlstream.pro.iot.service.IotRuleEngineService;
 import com.ruoyi.vlstream.pro.iot.service.IotSecurityGuard;
 import com.ruoyi.vlstream.pro.iot.service.IotTslValidator;
+import com.ruoyi.vlstream.pro.iot.service.IotTemplateProtocolService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -69,7 +70,7 @@ class IotExternalRouteDispatchTest {
 
         IotProductService productService = new IotProductService(
                 productMapper, mock(IotThingModelMapper.class), mock(IotTraitTemplateMapper.class),
-                mock(IotDeviceMapper.class), new IotTslValidator());
+                mock(IotDeviceMapper.class), new IotTslValidator(), mock(IotTemplateProtocolService.class));
 
         ruleEngineService = new IotRuleEngineService(
                 mock(IotRuleTriggerMapper.class), mock(IotRuleAlarmLogMapper.class),

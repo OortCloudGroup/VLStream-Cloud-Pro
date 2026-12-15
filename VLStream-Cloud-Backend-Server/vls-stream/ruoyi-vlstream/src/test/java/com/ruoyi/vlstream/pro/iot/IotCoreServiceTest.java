@@ -23,6 +23,7 @@ import com.ruoyi.vlstream.pro.iot.service.IotDeviceService;
 import com.ruoyi.vlstream.pro.iot.service.IotProductService;
 import com.ruoyi.vlstream.pro.iot.service.IotShadowService;
 import com.ruoyi.vlstream.pro.iot.service.IotTslValidator;
+import com.ruoyi.vlstream.pro.iot.service.IotTemplateProtocolService;
 import com.ruoyi.vlstream.pro.iot.store.MysqlIotTelemetryStoreImpl;
 import com.ruoyi.vlstream.pro.iot.store.TelemetryPoint;
 import org.junit.jupiter.api.AfterEach;
@@ -72,7 +73,8 @@ class IotCoreServiceTest {
         telemetryRecordMapper = mock(IotTelemetryRecordMapper.class);
         tslValidator = new IotTslValidator();
 
-        productService = new IotProductService(productMapper, thingModelMapper, traitTemplateMapper, deviceMapper, tslValidator);
+        productService = new IotProductService(productMapper, thingModelMapper, traitTemplateMapper, deviceMapper,
+            tslValidator, mock(IotTemplateProtocolService.class));
         deviceService = new IotDeviceService(deviceMapper, shadowMapper, productService);
         shadowService = new IotShadowService(shadowMapper, deviceService, productService, tslValidator);
         commandService = new IotCommandService(commandLogMapper, deviceService, productService, tslValidator, shadowService);
@@ -100,6 +102,7 @@ class IotCoreServiceTest {
         official.setDataFormat("TSL_JSON");
         official.setTraitCodesJson("[\"basic_hardware\"]");
         official.setIsTemplate(1);
+        official.setPublishedVersion(1);
 
         IotThingModel officialModel = new IotThingModel();
         officialModel.setProductId(official.getId());
@@ -108,7 +111,7 @@ class IotCoreServiceTest {
         officialModel.setTslJson("{\"properties\":[{\"identifier\":\"temperature\",\"name\":\"温度\",\"dataType\":\"DOUBLE\",\"accessMode\":\"r\",\"specs\":{\"min\":-40,\"max\":125}}],\"events\":[],\"services\":[]}");
 
         when(productMapper.selectVisibleTemplateById("prod-tpl-env-th-sensor", "tenant-A")).thenReturn(official);
-        when(thingModelMapper.selectLatestForProductUnscoped("prod-tpl-env-th-sensor")).thenReturn(officialModel);
+        when(thingModelMapper.selectPublishedTemplateVersion("prod-tpl-env-th-sensor", "000000", 1)).thenReturn(officialModel);
 
         IotProduct cloned = productService.cloneFromTemplate("prod-tpl-env-th-sensor", "冷库传感器");
 
@@ -158,6 +161,20 @@ class IotCoreServiceTest {
         assertEquals("PUBLISHED", publishedV2.getState());
         assertEquals(2, prod.getPublishedVersion());
         assertEquals("PUBLISHED", prod.getStatus());
+    }
+
+    @Test
+    void rejectsInvalidNumericBoundsAndNonIntegralIntegerReports() {
+        String prefix = "{properties:[{identifier:'count',dataType:'INT',specs:";
+        for (String bounds : new String[]{"{min:2,max:1}", "{max:'oops'}", "{min:'Infinity'}"}) {
+            assertThrows(ServiceException.class, () -> tslValidator.normalizeAndValidateTsl(prefix + bounds + "}]}"));
+        }
+        String schema = prefix + "{min:0,max:10}}]}";
+        for (Object value : new Object[]{1.5, Double.NaN, "Infinity"}) {
+            assertThrows(ServiceException.class, () -> tslValidator.validateReportedProperties(
+                schema, Collections.singletonMap("count", value)));
+        }
+        assertDoesNotThrow(() -> tslValidator.validateReportedProperties(schema, Collections.singletonMap("count", "0")));
     }
 
     @Test

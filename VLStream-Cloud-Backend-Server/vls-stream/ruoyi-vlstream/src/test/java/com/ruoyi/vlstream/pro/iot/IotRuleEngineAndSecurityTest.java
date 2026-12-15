@@ -29,6 +29,7 @@ import com.ruoyi.vlstream.pro.iot.service.IotRuleEngineService;
 import com.ruoyi.vlstream.pro.iot.service.IotScheduleDispatcherJob;
 import com.ruoyi.vlstream.pro.iot.service.IotSecurityGuard;
 import com.ruoyi.vlstream.pro.iot.service.IotTslValidator;
+import com.ruoyi.vlstream.pro.iot.service.IotTemplateProtocolService;
 import com.ruoyi.vlstream.pro.iot.service.IotWebhookDispatcher;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -76,7 +77,7 @@ class IotRuleEngineAndSecurityTest {
 
         IotProductService productService = new IotProductService(
                 productMapper, thingModelMapper, mock(IotTraitTemplateMapper.class),
-                mock(IotDeviceMapper.class), new IotTslValidator());
+                mock(IotDeviceMapper.class), new IotTslValidator(), mock(IotTemplateProtocolService.class));
 
         ruleEngineService = new IotRuleEngineService(
                 triggerMapper, alarmLogMapper, scheduleTaskMapper, routeRuleMapper,
@@ -123,6 +124,11 @@ class IotRuleEngineAndSecurityTest {
         dllCodec.setName("decoder");
         dllCodec.setCodecType("NATIVE_DLL");
         assertThrows(ServiceException.class, () -> ruleEngineService.saveCodec("prod-1", dllCodec));
+
+        assertThrows(ServiceException.class, () ->
+            securityGuard.validateCodecDefinition("TAG_RULE", "bad", "[H:decoder.dylib]"));
+        assertThrows(ServiceException.class, () ->
+            securityGuard.validateCodecDefinition("SANDBOX_SCRIPT", "bad", "var file = 'driver.exe';"));
 
         assertThrows(ServiceException.class, () -> securityGuard.validateOssFileRoute("minio-default", "tenant-A", "../../etc/passwd"));
         assertThrows(ServiceException.class, () -> securityGuard.validateOssFileRoute("minio-default", "tenant-A", "C:\\Windows\\system32"));
@@ -196,7 +202,7 @@ class IotRuleEngineAndSecurityTest {
         IotDeviceMapper deviceMapper = mock(IotDeviceMapper.class);
         IotProductService productService = new IotProductService(
                 productMapper, thingModelMapper, mock(IotTraitTemplateMapper.class),
-                deviceMapper, new IotTslValidator());
+                deviceMapper, new IotTslValidator(), mock(IotTemplateProtocolService.class));
         IotScheduleDispatcherJob dispatcherJob = new IotScheduleDispatcherJob(
                 scheduleTaskMapper, scheduleLogMapper, deviceMapper, productService, commandService);
 
@@ -288,7 +294,7 @@ class IotRuleEngineAndSecurityTest {
         when(thingModelMapper.selectList(any())).thenReturn(Arrays.asList(draft, published));
         IotProductService productService = new IotProductService(
                 productMapper, thingModelMapper, mock(IotTraitTemplateMapper.class),
-                mock(IotDeviceMapper.class), new IotTslValidator());
+                mock(IotDeviceMapper.class), new IotTslValidator(), mock(IotTemplateProtocolService.class));
 
         assertTrue(productService.resolveLatestTslJson("prod-1", "tenant-A").contains("deployed_models"));
         assertTrue(productService.resolveEffectiveTslJson("prod-1", "tenant-A").contains("temperature"));

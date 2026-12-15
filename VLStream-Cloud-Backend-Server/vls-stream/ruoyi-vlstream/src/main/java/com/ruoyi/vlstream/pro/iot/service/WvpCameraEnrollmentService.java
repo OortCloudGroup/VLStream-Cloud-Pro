@@ -63,7 +63,9 @@ public class WvpCameraEnrollmentService {
         String cleanTargetProductId = StringUtils.trimToNull(targetProductId);
         if (cleanTargetProductId != null) {
             IotProduct targetProduct = products.selectById(cleanTargetProductId);
-            if (targetProduct == null) throw new ServiceException("目标产品不存在", 404);
+            if (targetProduct == null || Integer.valueOf(1).equals(targetProduct.getIsTemplate())) {
+                throw new ServiceException("目标产品不存在或是模板", 404);
+            }
             if (!tenant.equals(targetProduct.getTenantId())) throw new ServiceException("无权访问其他租户的产品", 403);
         }
         Catalog catalog = new Catalog(tenant, protocol);
@@ -76,7 +78,7 @@ public class WvpCameraEnrollmentService {
 
         Map<String, IotProduct> tenantProducts = new HashMap<>();
         List<IotProduct> prodRows = products.selectList(new QueryWrapper<IotProduct>()
-                .eq("tenant_id", tenant).eq("del_flag", "0"));
+                .eq("tenant_id", tenant).eq("is_template", 0).eq("del_flag", "0"));
         if (prodRows != null) {
             for (IotProduct p : prodRows) {
                 if (p != null && p.getId() != null) tenantProducts.put(p.getId(), p);
@@ -105,6 +107,9 @@ public class WvpCameraEnrollmentService {
             IotProduct boundProd = currentProductId == null ? null : tenantProducts.get(currentProductId);
             if (boundProd == null && currentProductId != null) {
                 boundProd = products.selectById(currentProductId);
+                if (boundProd != null && (!tenant.equals(boundProd.getTenantId()) || Integer.valueOf(1).equals(boundProd.getIsTemplate()))) {
+                    boundProd = null;
+                }
             }
             String currentProductName = boundProd != null
                     ? boundProd.getName()
@@ -155,7 +160,9 @@ public class WvpCameraEnrollmentService {
         IotProduct product;
         if (StringUtils.isNotBlank(targetProductId)) {
             product = products.selectById(targetProductId.trim());
-            if (product == null) throw new ServiceException("目标产品不存在", 404);
+            if (product == null || Integer.valueOf(1).equals(product.getIsTemplate())) {
+                throw new ServiceException("目标产品不存在或是模板", 404);
+            }
             if (!tenant.equals(product.getTenantId())) throw new ServiceException("无权导入到其他租户的产品", 403);
         } else {
             product = cameraProduct(tenant);
@@ -265,6 +272,7 @@ public class WvpCameraEnrollmentService {
 
     private IotProduct cameraProduct(String tenant) {
         IotProduct product = products.selectOne(new QueryWrapper<IotProduct>().eq("tenant_id", tenant)
+                .eq("is_template", 0)
                 .and(query -> query.likeRight("product_key", "VLS-AI-IPC").or().like("name", "AI 摄像机"))
                 .orderByAsc("is_template", "id").last("LIMIT 1"));
         if (product != null) return product;

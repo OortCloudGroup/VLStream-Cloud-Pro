@@ -22,17 +22,46 @@ public class IotTslValidator {
     private static final Set<String> VALID_DATA_TYPES = new HashSet<String>(Arrays.asList(
             "INT", "FLOAT", "DOUBLE", "NUMERIC", "STRING", "BOOL", "ENUM", "JSON"
     ));
+    private static final Set<String> NUMERIC_TYPES = new HashSet<>(Arrays.asList("INT", "FLOAT", "DOUBLE", "NUMERIC"));
+    private static final Set<String> VIEW_KEYS = new HashSet<>(Arrays.asList(
+            "detail", "telemetry", "shadow", "control", "alarms", "av"
+    ));
+    private static final Set<String> DETAIL_BASE_FIELDS = new HashSet<>(Arrays.asList(
+            "deviceName", "deviceId", "deviceModel", "online", "ipAddr", "firmwareVersion",
+            "bootTime", "onlineDuration", "lastHeartbeatTime", "capabilities", "location"
+    ));
 
-    public JSONObject normalizeAndValidateTsl(String rawTslJson) {
+    JSONObject parseTsl(String rawTslJson) {
         JSONObject root;
         try {
             root = StringUtils.isBlank(rawTslJson) ? new JSONObject() : JSONUtil.parseObj(rawTslJson);
         } catch (Exception ex) {
-            throw new ServiceException("TSL JSON 格式不合法: " + ex.getMessage(), 400);
+            throw new ServiceException("TSL JSON 格式不合法", 400);
         }
-        JSONArray properties = ensureArray(root, "properties");
-        JSONArray events = ensureArray(root, "events");
-        JSONArray services = ensureArray(root, "services");
+        for (String section : Arrays.asList("properties", "events", "services")) {
+            if (!root.containsKey(section)) {
+                root.set(section, new JSONArray());
+            }
+            if (!(root.get(section) instanceof JSONArray)) {
+                throw new ServiceException("物模型 " + section + " 必须是数组", 400);
+            }
+            for (Object definition : root.getJSONArray(section)) {
+                if (!(definition instanceof JSONObject)) {
+                    throw new ServiceException("物模型 " + section + " 中的定义必须是对象", 400);
+                }
+            }
+        }
+        return root;
+    }
+
+    public JSONObject normalizeAndValidateTsl(String rawTslJson) {
+        return validateSchema(parseTsl(rawTslJson));
+    }
+
+    JSONObject validateSchema(JSONObject root) {
+        JSONArray properties = root.getJSONArray("properties");
+        JSONArray events = root.getJSONArray("events");
+        JSONArray services = root.getJSONArray("services");
 
         Set<String> propIds = new HashSet<String>();
         for (int i = 0; i < properties.size(); i++) {
@@ -56,6 +85,14 @@ public class IotTslValidator {
             prop.set("accessMode", accessMode);
             if (!(prop.get("specs") instanceof JSONObject)) {
                 prop.set("specs", new JSONObject());
+            }
+            if (NUMERIC_TYPES.contains(dataType)) {
+                JSONObject specs = prop.getJSONObject("specs");
+                Double min = numericBound(specs, "min", id);
+                Double max = numericBound(specs, "max", id);
+                if (min != null && max != null && min > max) {
+                    throw new ServiceException("属性 " + id + " 的最小值不能大于最大值", 400);
+                }
             }
         }
 
@@ -92,7 +129,57 @@ public class IotTslValidator {
         normalized.set("properties", properties);
         normalized.set("events", events);
         normalized.set("services", services);
+        if (root.containsKey("viewConfig")) {
+            normalized.set("viewConfig", validateViewConfig(root.get("viewConfig"), propIds));
+        }
         return normalized;
+    }
+
+    private static Double numericBound(JSONObject specs, String key, String identifier) {
+        String raw = specs.getStr(key);
+        if (StringUtils.isBlank(raw)) return null;
+        Double bound = specs.getDouble(key);
+        if (bound == null || !Double.isFinite(bound)) {
+            throw new ServiceException("属性 " + identifier + " 的 " + key + " 必须是有效数值", 400);
+        }
+        return bound;
+    }
+
+    private static JSONObject validateViewConfig(Object value, Set<String> propertyIds) {
+        if (!(value instanceof JSONObject)) {
+            throw new ServiceException("界面配置必须是对象", 400);
+        }
+        JSONObject input = (JSONObject) value;
+        JSONObject config = new JSONObject();
+        if (input.containsKey("defaultViewKeys")) {
+            config.set("defaultViewKeys", checkedSelection(input.get("defaultViewKeys"), VIEW_KEYS, "默认界面"));
+        }
+        // Missing detail keeps the legacy layout. An explicit empty selection must survive publication.
+        if (input.containsKey("detail")) {
+            if (!(input.get("detail") instanceof JSONObject)) {
+                throw new ServiceException("设备详情配置必须是对象", 400);
+            }
+            JSONObject detail = input.getJSONObject("detail");
+            JSONObject selection = new JSONObject();
+            selection.set("baseFields", checkedSelection(detail.get("baseFields"), DETAIL_BASE_FIELDS, "基本信息"));
+            selection.set("properties", checkedSelection(detail.get("properties"), propertyIds, "物模型属性"));
+            config.set("detail", selection);
+        }
+        return config;
+    }
+
+    private static JSONArray checkedSelection(Object value, Set<String> allowed, String label) {
+        if (!(value instanceof JSONArray)) {
+            throw new ServiceException(label + "选择必须是数组", 400);
+        }
+        JSONArray keys = (JSONArray) value;
+        Set<String> seen = new HashSet<>();
+        for (Object key : keys) {
+            if (!(key instanceof String) || !allowed.contains(key) || !seen.add((String) key)) {
+                throw new ServiceException(label + "存在无效或重复的选项", 400);
+            }
+        }
+        return keys;
     }
 
     public Map<String, JSONObject> indexProperties(String tslJson) {
@@ -189,7 +276,7 @@ public class IotTslValidator {
         }
         String dataType = StringUtils.upperCase(propDef.getStr("dataType"));
         JSONObject specs = propDef.getJSONObject("specs");
-        if ("INT".equals(dataType) || "FLOAT".equals(dataType) || "DOUBLE".equals(dataType) || "NUMERIC".equals(dataType)) {
+        if (NUMERIC_TYPES.contains(dataType)) {
             double num;
             if (rawValue instanceof Number) {
                 num = ((Number) rawValue).doubleValue();
@@ -199,6 +286,9 @@ public class IotTslValidator {
                 } catch (NumberFormatException ex) {
                     throw new ServiceException("属性 " + identifier + " 需要数值类型", 400);
                 }
+            }
+            if (!Double.isFinite(num) || ("INT".equals(dataType) && num != Math.rint(num))) {
+                throw new ServiceException("属性 " + identifier + " 不是有效的 " + dataType + " 数值", 400);
             }
             if (specs != null) {
                 Double min = specs.getDouble("min");

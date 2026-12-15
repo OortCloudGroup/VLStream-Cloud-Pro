@@ -40,7 +40,10 @@ public class IotSandboxCodecRunner {
             result.setRawHex(hex);
             guard.validateCodecDefinition(codec, "inline", script);
             String definition = script == null ? "" : script.trim();
-            if (mappingJson != null) boundedJson(mappingJson);
+            if (mappingJson != null) {
+                guard.validateCodecDefinition(codec, "inline", mappingJson);
+                boundedJson(mappingJson);
+            }
             JSONObject mapping = mappingJson == null || mappingJson.trim().isEmpty() ? new JSONObject() : JSONUtil.parseObj(mappingJson);
             Map<String,Object> parsed;
             switch (codec) {

@@ -637,6 +637,7 @@ public class IotRuleEngineService {
             throw new ServiceException("编解码器名称不能为空", 400);
         }
         securityGuard.validateCodecDefinition(input.getCodecType(), input.getName(), input.getScriptContent());
+        securityGuard.validateCodecDefinition(input.getCodecType(), input.getName(), input.getMappingJson());
 
         Date now = new Date();
         IotProtocolCodec codec = StringUtils.isNotBlank(input.getId())
