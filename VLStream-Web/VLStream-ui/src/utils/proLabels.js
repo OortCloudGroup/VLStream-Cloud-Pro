@@ -3,7 +3,10 @@ export const PROTOCOL_OPTIONS = [
   { label: 'GB/T 28181 国标', value: 'GB28181' },
   { label: 'RTSP', value: 'RTSP' },
   { label: 'HTTP', value: 'HTTP_JSON' },
-  { label: 'TCP', value: 'TCP_RAW' }
+  { label: 'TCP', value: 'TCP_RAW' },
+  { label: 'Modbus', value: 'MODBUS' },
+  { label: 'SNMP', value: 'SNMP' },
+  { label: '自定义串口', value: 'SERIAL' }
 ]
 
 export function normalizeProtocolValue(code) {
@@ -20,7 +23,11 @@ export function formatProtocol(code) {
     ONVIF: 'ONVIF',
     HTTP_JSON: 'HTTP',
     TCP_RAW: 'TCP',
-    MODBUS: 'Modbus'
+    MODBUS: 'Modbus',
+    MODBUS_TCP: 'Modbus TCP',
+    MODBUS_RTU: 'Modbus RTU',
+    SNMP: 'SNMP',
+    SERIAL: '自定义串口'
   }[code] || (code || '-')
 }
 
@@ -144,6 +151,7 @@ export function formatCommandType(code) {
   return {
     SERVICE_INVOKE: '远程指令',
     PROPERTY_SET: '属性设置',
+    MODBUS_WRITE: 'Modbus 写入',
     SHADOW_DELTA: '状态同步'
   }[code] || (code || '-')
 }
@@ -227,13 +235,14 @@ export function formatGatewayProtocol(type) {
     TCP_JSON: 'TCP JSON',
     MODBUS_TCP: 'Modbus TCP',
     MODBUS_RTU: 'Modbus RTU (TCP)',
+    SNMP: 'SNMP (UDP)',
     COAP: 'CoAP (UDP)'
   }[String(type || '').toUpperCase()] || (type || '-')
 }
 
-export function formatGatewayStatus(status) {
+export function formatGatewayStatus(status, transportMode) {
   return {
-    RUNNING: '监听中',
+    RUNNING: transportMode === 'CLIENT_POLL' ? '轮询中' : '监听中',
     STOPPED: '已停止',
     ERROR: '异常'
   }[String(status || '').toUpperCase()] || (status || '-')

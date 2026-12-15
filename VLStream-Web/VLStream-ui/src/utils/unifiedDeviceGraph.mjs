@@ -7,7 +7,7 @@ const HUB_CATALOG = {
   ONVIF: { id: 'hub:ONVIF', label: 'ONVIF 局域发现网', protocol: 'ONVIF', tone: 'video' },
   ISUP: { id: 'hub:ISUP', label: 'ISUP / EHome 网关', protocol: 'ISUP', tone: 'video' },
   VLSTREAM: { id: 'hub:VLSTREAM', label: 'VLStream MQTT v3.0 总线', protocol: 'VLS_MQTT_V3', tone: 'iot' },
-  INDUSTRIAL: { id: 'hub:INDUSTRIAL', label: 'TCP / Modbus / CoAP 工业网关', protocol: 'TCP_RAW', tone: 'gateway' },
+  INDUSTRIAL: { id: 'hub:INDUSTRIAL', label: 'TCP / Modbus / SNMP / CoAP 工业网关', protocol: 'TCP_RAW', tone: 'gateway' },
   HTTP: { id: 'hub:HTTP', label: 'HTTP / Webhook 生态接入', protocol: 'HTTP_JSON', tone: 'iot' },
   CUSTOM: { id: 'hub:CUSTOM', label: '自定义协议接入域', protocol: 'CUSTOM', tone: 'video' }
 }
@@ -36,7 +36,7 @@ export function resolveProtocolBucket(protocolType, isVideoDevice) {
   if (p.includes('RTSP')) return 'RTSP'
   if (p.includes('ONVIF')) return 'ONVIF'
   if (p.includes('ISUP') || p.includes('EHOME')) return 'ISUP'
-  if (p.includes('MODBUS') || p.includes('TCP') || p.includes('COAP')) return 'INDUSTRIAL'
+  if (p.includes('MODBUS') || p.includes('TCP') || p.includes('COAP') || p === 'SNMP' || p === 'SERIAL') return 'INDUSTRIAL'
   if (p.includes('HTTP')) return 'HTTP'
   if (p.includes('CUSTOM')) return 'CUSTOM'
   if (p.includes('MQTT') || p.includes('VLS')) return 'VLSTREAM'
