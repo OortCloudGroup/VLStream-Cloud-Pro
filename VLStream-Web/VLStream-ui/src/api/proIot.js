@@ -115,9 +115,10 @@ export const saveIotProductTsl = (id, data) => request({
   data
 })
 
-export const publishIotProductTsl = (id) => request({
+export const publishIotProductTsl = (id, data) => request({
   url: `/vls/iot/products/${p(id)}/tsl/publish`,
-  method: 'post'
+  method: 'post',
+  ...(data !== undefined ? { data } : {})
 })
 
 export const getIotIntegrationDoc = (id) => request({
@@ -197,7 +198,8 @@ export const getIotSubDevices = (deviceId) => request({
   method: 'get'
 })
 
-export const getIotDeviceShadow = (deviceId) => request({
+export const getIotDeviceShadow = (deviceId, silentError = false) => request({
+  silentError,
   url: `/vls/iot/devices/${p(deviceId)}/shadow`,
   method: 'get'
 })
@@ -223,6 +225,12 @@ export const getIotDeviceTelemetry = (deviceId, params = {}) => request({
   url: `/vls/iot/devices/${p(deviceId)}/telemetry`,
   method: 'get',
   params
+})
+
+export const getIotDeviceDetailView = (deviceId) => request({
+  url: `/vls/iot/devices/${p(deviceId)}/detail-view`,
+  method: 'get',
+  silentError: true
 })
 
 export const listIotTriggers = (productId) => request({

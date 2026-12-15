@@ -127,28 +127,50 @@
             <el-tab-pane :label="`${$tp('子设备')} (${detailSubDevices.length})`" name="sub" />
           </el-tabs>
           <div v-show="detailSubDevices.length === 0 || detailActiveTab === 'main'">
-        <el-descriptions v-if="detailDevice" :column="2" border>
-          <el-descriptions-item :label="$tp('设备名称')">{{ detailDevice.deviceName || '-' }}</el-descriptions-item>
-          <el-descriptions-item :label="$tp('设备 ID')">{{ detailDevice.deviceId || '-' }}</el-descriptions-item>
-          <el-descriptions-item :label="$tp('设备型号')">{{ detailDevice.deviceModel || '-' }}</el-descriptions-item>
-          <el-descriptions-item :label="$tp('在线状态')">{{ detailDevice.online ? $tp('在线') : $tp('离线') }}</el-descriptions-item>
-          <el-descriptions-item :label="$tp('IP 地址')">{{ detailDevice.ipAddr || '-' }}</el-descriptions-item>
-          <el-descriptions-item :label="$tp('RootFS 版本')">
-            <div class="firmware-version-actions">
+        <el-descriptions v-if="detailDevice" :column="2" border class="device-detail-descriptions">
+          <el-descriptions-item
+            v-for="field in activeDetailView.baseFields"
+            :key="`base:${field.key}`"
+            :label="$tp(field.label)"
+            :span="baseFieldSpan(field.key)"
+          >
+            <div v-if="field.key === 'firmwareVersion'" class="firmware-version-actions">
               <span>{{ detailDevice.firmwareVersion || '-' }}</span>
               <el-button v-if="firmwareDetail?.availableUpgrades?.length > 0" type="primary" link @click="firmwareVisible = true">{{ $tp('固件升级') }}</el-button>
             </div>
+            <template v-else>{{ baseFieldText(field.key) }}</template>
           </el-descriptions-item>
-          <el-descriptions-item :label="$tp('开机时间')">
-            {{ deviceBootTimeText(detailDevice) }}
+          <el-descriptions-item
+            v-for="item in activeDetailView.properties"
+            :key="`prop:${item.identifier}`"
+            :label="item.label"
+            :span="item.isLong || (item.isStructured && item.text.length > 24) ? 2 : 1"
+          >
+            <el-tooltip
+              v-if="item.isLong"
+              placement="top-start"
+              :show-after="200"
+              :popper-style="{ maxWidth: '520px' }"
+            >
+              <template #content>
+                <div class="detail-prop-tooltip-content">{{ item.text }}</div>
+              </template>
+              <span class="detail-prop-value is-long" :class="{ 'is-structured': item.isStructured }">{{ item.text }}</span>
+            </el-tooltip>
+            <span
+              v-else
+              class="detail-prop-value"
+              :class="{ 'is-missing': item.missing, 'is-structured': item.isStructured }"
+              :title="item.text"
+            >{{ item.text }}</span>
           </el-descriptions-item>
-          <el-descriptions-item :label="$tp('在线时长')">{{ deviceOnlineDurationText(detailDevice, detailClock) }}</el-descriptions-item>
-          <el-descriptions-item :label="$tp('最后心跳')" :span="2">{{ formatDeviceTime(detailDevice.lastHeartbeatTime) }}</el-descriptions-item>
-          <el-descriptions-item :label="$tp('设备能力')" :span="2">{{ capabilityText(detailDevice.capabilitiesJson) }}</el-descriptions-item>
-          <el-descriptions-item :label="$tp('位置坐标')" :span="2">{{ deviceLocationText(detailDevice) }}</el-descriptions-item>
           <el-descriptions-item :label="$tp('设备管理后台')" :span="2">
             <div class="remote-management-entry">
               <div class="remote-management-toolbar">
+                <el-button
+                  v-if="!activeDetailView.baseFields.some(field => field.key === 'firmwareVersion') && firmwareDetail?.availableUpgrades?.length"
+                  type="primary" link @click="firmwareVisible = true"
+                >{{ $tp('固件升级') }}</el-button>
                 <span v-if="remoteManagementVisible" class="remote-management-status"
                   :class="{ 'is-ready': remoteManagementReady, 'is-warning': remoteManagementStatus?.featureEnabled && remoteManagementStatus?.configured && !remoteManagementReady }">
                   <span class="remote-management-status-dot" aria-hidden="true" />
@@ -301,6 +323,8 @@ import { queryDeviceModels, deleteDeviceModel } from '@/api/deviceModels'
 import { getDeviceModelTasks } from '@/api/deviceModelCatalog'
 import { captureComputeIdentity } from '@/utils/computeIdentityRequest'
 import { deviceDeploymentRows } from '@/utils/deviceModelDeployment.mjs'
+import { createDeviceDetailViewController, resolveDeviceDetailView } from '@/utils/deviceDetailView.mjs'
+import { getIotDeviceDetailView } from '@/api/proIot'
 import {
   changeIpcTunnelDesiredState,
   createIpcTunnelAccessSession,
@@ -367,6 +391,41 @@ const enrollmentVisible = ref(false)
 const enrollmentView = ref(null)
 const query = reactive({ pageNum: 1, pageSize: 10, keyword: '', online: undefined })
 const detailDevice = computed(() => firmwareDetail.value?.device || currentDevice.value)
+const FULL_SPAN_BASE_FIELDS = new Set(['lastHeartbeatTime', 'capabilities', 'location'])
+const detailViewState = ref({ deviceId: '', payload: null })
+const detailViewController = createDeviceDetailViewController({
+  fetchDetailView: deviceId => getIotDeviceDetailView(deviceId),
+  onChange: nextState => { detailViewState.value = nextState }
+})
+const activeDetailView = computed(() => {
+  const currentId = String(detailDevice.value?.deviceId || '').trim()
+  const state = detailViewState.value
+  const payload = currentId && state.deviceId === currentId ? state.payload : null
+  return resolveDeviceDetailView(payload, { translate: uiText, device: detailDevice.value })
+})
+
+function baseFieldSpan(key) {
+  return FULL_SPAN_BASE_FIELDS.has(key) ? 2 : 1
+}
+
+function baseFieldText(key) {
+  const device = detailDevice.value
+  if (!device) return '-'
+  switch (key) {
+    case 'deviceName': return device.deviceName || '-'
+    case 'deviceId': return device.deviceId || '-'
+    case 'deviceModel': return device.deviceModel || '-'
+    case 'online': return device.online ? uiText('在线') : uiText('离线')
+    case 'ipAddr': return device.ipAddr || '-'
+    case 'firmwareVersion': return device.firmwareVersion || '-'
+    case 'bootTime': return deviceBootTimeText(device)
+    case 'onlineDuration': return deviceOnlineDurationText(device, detailClock.value)
+    case 'lastHeartbeatTime': return formatDeviceTime(device.lastHeartbeatTime)
+    case 'capabilities': return capabilityText(device.capabilitiesJson)
+    case 'location': return deviceLocationText(device)
+    default: return '-'
+  }
+}
 
 const liveModels = ref(null)
 const modelBusy = ref('')
@@ -408,8 +467,14 @@ const remoteManagementBlockReason = computed(() => {
 
 watch(detailVisible, visible => {
   clearInterval(modelPollTimer)
-  if (!visible) { modelSession++; modelDeployVisible.value = false; modelTasks.value = [] }
-  else modelPollTimer = setInterval(() => refreshModelSection(), 5000)
+  if (!visible) {
+    modelSession++
+    modelDeployVisible.value = false
+    modelTasks.value = []
+    detailViewController.reset()
+  } else {
+    modelPollTimer = setInterval(() => refreshModelSection(), 5000)
+  }
 })
 
 function modelSessionCurrent(session) {
@@ -417,6 +482,7 @@ function modelSessionCurrent(session) {
   try { detailIdentity?.assertCurrent(); return true } catch {
     modelSession++
     modelTasks.value = []; liveModels.value = null; firmwareDetail.value = null
+    detailViewController.reset()
     currentDevice.value = null; detailVisible.value = false
     return false
   }
@@ -458,11 +524,27 @@ async function refreshModelSnapshot() {
   finally { if (session === modelSession) snapshotRefreshing = false }
 }
 
+async function refreshDetailView({ force = false, session = modelSession, deviceId = detailDevice.value?.deviceId } = {}) {
+  const targetId = String(deviceId || '').trim()
+  if ((!force && detailLoading.value) || !modelSessionCurrent(session) || !targetId) return
+  if (detailViewController.getState().deviceId !== targetId) {
+    detailViewController.open(targetId)
+  }
+  await detailViewController.load(targetId, {
+    force,
+    isActive: () => modelSessionCurrent(session) && String(detailDevice.value?.deviceId || '').trim() === targetId
+  })
+}
+
 async function refreshModelSection(queryDevice = false) {
   const session = modelSession
   if (!modelSessionCurrent(session)) return
   // Each channel has its own in-flight guard: a slow device reply must not delay task progress.
-  await Promise.allSettled([refreshModelTasks(), refreshModelSnapshot()])
+  await Promise.allSettled([
+    refreshModelTasks(),
+    refreshModelSnapshot(),
+    refreshDetailView({ force: queryDevice, session })
+  ])
   if (queryDevice && modelSessionCurrent(session) && !modelDeployVisible.value) await refreshModels()
 }
 
@@ -614,6 +696,11 @@ async function openDetail(device) {
   firmwareVisible.value = false
   detailVisible.value = true
   detailLoading.value = true
+  const initialDeviceId = String(device?.deviceId || '').trim()
+  detailViewController.open(initialDeviceId)
+  const initialDetailViewPromise = initialDeviceId
+    ? refreshDetailView({ force: true, session, deviceId: initialDeviceId })
+    : Promise.resolve()
   void loadDetailSubDevices(device, session, { force: true })
   try {
     const [streamsResult, detailResult] = await Promise.all([
@@ -627,7 +714,14 @@ async function openDetail(device) {
     // A saved heartbeat can still list an uninstalled model. Reconcile with the
     // online device on every open, independently of tasks and tunnel loading.
     refreshModels()
-    await loadRemoteManagementStatus(device.deviceId)
+    const resolvedDeviceId = String(detailResult?.data?.device?.deviceId || initialDeviceId).trim()
+    const detailViewPromise = resolvedDeviceId && resolvedDeviceId !== initialDeviceId
+      ? refreshDetailView({ force: true, session, deviceId: resolvedDeviceId })
+      : initialDetailViewPromise
+    await Promise.all([
+      loadRemoteManagementStatus(resolvedDeviceId || device.deviceId),
+      detailViewPromise
+    ])
   }
   catch (error) {
     if (!modelSessionCurrent(session)) return
@@ -704,7 +798,10 @@ async function reloadFirmwareDetail() {
   if (!currentDevice.value) return
   const session = modelSession
   const result = await getMqttDeviceDetail(currentDevice.value.id)
-  if (session === modelSession) firmwareDetail.value = result?.data || null
+  if (session === modelSession) {
+    firmwareDetail.value = result?.data || null
+    void refreshDetailView({ force: true, session })
+  }
 }
 
 async function openRemoteManagement() {
@@ -837,7 +934,7 @@ function releasePreview() {
 
 onMounted(() => { loadDevices(); loadMediaStatus() })
 onBeforeUnmount(releasePreview)
-onBeforeUnmount(() => { modelSession++; clearInterval(modelPollTimer) })
+onBeforeUnmount(() => { modelSession++; clearInterval(modelPollTimer); detailViewController.reset() })
 </script>
 
 <style scoped>
@@ -924,6 +1021,15 @@ onBeforeUnmount(() => { modelSession++; clearInterval(modelPollTimer) })
 .detail-device-tabs { margin: -8px 0 14px; }
 .detail-device-tabs :deep(.el-tabs__header) { margin: 0; }
 .detail-device-tabs :deep(.el-tabs__content) { display: none; }
+.device-detail-descriptions :deep(.el-descriptions__table) { width: 100%; }
+.device-detail-descriptions :deep(.el-descriptions__label) { width: 140px; min-width: 112px; word-break: break-word; }
+.device-detail-descriptions :deep(.el-descriptions__content) { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.detail-prop-value { display: inline-block; max-width: 100%; overflow-wrap: anywhere; word-break: break-word; white-space: pre-wrap; vertical-align: top; }
+.detail-prop-value.is-long { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.detail-prop-value.is-missing { color: var(--el-text-color-secondary); }
+.detail-prop-value.is-structured { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; line-height: 18px; }
+.detail-prop-tooltip-content { max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-size: 12px; line-height: 18px; }
 h4 { margin: 18px 0 10px; }
+@media (max-width: 1440px) { .device-detail-descriptions :deep(.el-descriptions__label) { width: 128px; } }
 @media (max-width: 1200px) { .filters { width: 100%; } .filters .el-input { flex: 1; width: auto; } }
 </style>
