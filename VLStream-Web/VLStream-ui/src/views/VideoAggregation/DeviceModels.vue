@@ -9,7 +9,7 @@
           </el-button>
 
           <div class="pro-pill-group">
-            <button type="button" class="pro-pill-item" @click="openTemplateDialog">
+            <button type="button" class="pro-pill-item" @click="templateLibrary.open()">
               <el-icon><Grid /></el-icon>
               <span>{{ $tp('物模型库') }}</span>
             </button>
@@ -17,7 +17,7 @@
             <button
               type="button"
               class="pro-pill-item"
-              :disabled="!selectedRows.length"
+              :disabled="!selectedRows.length || batchDeleting"
               @click="handleBatchDelete"
             >
               <el-icon><Delete /></el-icon>
@@ -70,8 +70,10 @@
       </div>
 
       <el-table
+        ref="productsTableRef"
         v-loading="loading"
         :data="pagedProducts"
+        :row-key="row => row?.product?.id"
         class="pro-table"
         @selection-change="onSelectionChange"
       >
@@ -133,7 +135,14 @@
         <el-table-column :label="$tp('操作')" width="250" align="right" fixed="right">
           <template #default="{ row }">
             <div class="pro-row-actions">
-              <el-button link type="primary" size="small" @click="handleSaveAsTemplate(row.product)">
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :loading="Boolean(savingTemplateIds[row.product.id])"
+                :disabled="Boolean(savingTemplateIds[row.product.id])"
+                @click="handleSaveAsTemplate(row.product)"
+              >
                 {{ $tp('另存为物模型库模板') }}
               </el-button>
               <el-button link type="primary" :title="$tp('编辑')" @click="goEditor(row.product.id)">
@@ -142,7 +151,14 @@
               <el-button link type="primary" :title="$tp('设备台账')" @click="openDeviceDrawer(row.product)">
                 <el-icon><Monitor /></el-icon>
               </el-button>
-              <el-button link type="danger" :title="$tp('删除')" @click="handleDelete(row.product)">
+              <el-button
+                link
+                type="danger"
+                :title="$tp('删除')"
+                :loading="Boolean(deletingProductIds[row.product.id])"
+                :disabled="Boolean(deletingProductIds[row.product.id]) || batchDeleting"
+                @click="handleDelete(row.product)"
+              >
                 <el-icon><Delete /></el-icon>
               </el-button>
             </div>
@@ -167,10 +183,14 @@
     <el-dialog
       v-model="createDialog.visible"
       :title="$tp('新建模型')"
-      width="560px"
+      width="min(560px, 92vw)"
       class="pro-dialog"
       append-to-body
       destroy-on-close
+      :close-on-click-modal="!createDialog.saving"
+      :close-on-press-escape="!createDialog.saving"
+      :show-close="!createDialog.saving"
+      @close="onCreateDialogClose"
     >
       <el-form label-width="110px">
         <el-form-item :label="$tp('模型名称')" required>
@@ -191,7 +211,7 @@
             <button
               type="button"
               class="pro-ai-btn"
-              :disabled="createDialog.aiGenerating"
+              :disabled="createDialog.aiGenerating || createDialog.saving"
               :title="$tp('点击使用 OortCloud AI 一键生成描述')"
               @click="handleGenerateCreateDescription"
             >
@@ -246,37 +266,12 @@
         </div>
       </el-form>
       <template #footer>
-        <el-button class="pro-btn-cancel" @click="createDialog.visible = false">{{ $tp('取消') }}</el-button>
-        <el-button class="pro-btn-confirm" :loading="createDialog.saving" @click="submitCreate">{{ $tp('确定') }}</el-button>
+        <el-button class="pro-btn-cancel" :disabled="createDialog.saving" @click="createDialog.visible = false">{{ $tp('取消') }}</el-button>
+        <el-button class="pro-btn-confirm" :loading="createDialog.saving" :disabled="createDialog.saving" @click="submitCreate">{{ $tp('确定') }}</el-button>
       </template>
     </el-dialog>
 
-    <!-- Template Library Dialog -->
-    <el-dialog
-      v-model="templateDialog.visible"
-      :title="$tp('官方与租户物模型库')"
-      width="780px"
-      class="pro-dialog"
-      append-to-body
-    >
-      <el-table v-loading="templateDialog.loading" :data="templateDialog.items" class="pro-table">
-        <el-table-column prop="name" :label="$tp('模板名称')" min-width="180" />
-        <el-table-column prop="nodeType" :label="$tp('节点类型')" width="120">
-          <template #default="{ row }">{{ $tp(formatNodeType(row.nodeType)) }}</template>
-        </el-table-column>
-        <el-table-column prop="protocolType" :label="$tp('接入协议')" width="140">
-          <template #default="{ row }">{{ $tp(formatProtocol(row.protocolType)) }}</template>
-        </el-table-column>
-        <el-table-column prop="description" :label="$tp('说明')" show-overflow-tooltip />
-        <el-table-column :label="$tp('操作')" width="140" align="right">
-          <template #default="{ row }">
-            <el-button class="pro-btn-soft" size="small" @click="handleCloneTemplate(row)">
-              {{ $tp('基于模板创建') }}
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-dialog>
+    <IotTemplateLibrary ref="templateLibrary" @created="onCreatedFromTemplate" />
 
     <!-- Device Instance Ledger Drawer -->
     <el-drawer
@@ -284,6 +279,7 @@
       :title="`${deviceDrawer.product?.name || ''} · ${$tp('统一设备台账')}`"
       size="68%"
       class="pro-drawer"
+      @close="onDeviceDrawerClose"
     >
       <div class="pro-toolbar">
         <div class="pro-toolbar-left" style="flex-wrap: wrap; gap: 8px;">
@@ -327,7 +323,14 @@
               <el-button link type="primary" size="small" @click="goDeviceDetail(row.deviceId)">
                 {{ $tp('详情面板') }}
               </el-button>
-              <el-button link type="danger" size="small" @click="handleDeleteDevice(row.deviceId)">
+              <el-button
+                link
+                type="danger"
+                size="small"
+                :loading="Boolean(deletingDeviceIds[row.deviceId])"
+                :disabled="Boolean(deletingDeviceIds[row.deviceId])"
+                @click="handleDeleteDevice(row.deviceId)"
+              >
                 {{ $tp('删除') }}
               </el-button>
             </div>
@@ -338,9 +341,12 @@
       <el-dialog
         v-model="deviceDrawer.registerVisible"
         :title="$tp('注册统一设备')"
-        width="480px"
+        width="min(480px, 92vw)"
         class="pro-dialog"
         append-to-body
+        :close-on-click-modal="!deviceDrawer.saving"
+        :close-on-press-escape="!deviceDrawer.saving"
+        :show-close="!deviceDrawer.saving"
       >
         <el-form label-width="115px">
           <el-form-item v-if="deviceDrawer.childMode" :label="$tp('子设备模型')" required>
@@ -370,8 +376,8 @@
           </el-form-item>
         </el-form>
         <template #footer>
-          <el-button class="pro-btn-cancel" @click="deviceDrawer.registerVisible = false">{{ $tp('取消') }}</el-button>
-          <el-button class="pro-btn-confirm" :loading="deviceDrawer.saving" @click="submitRegisterDevice">{{ $tp('确认注册') }}</el-button>
+          <el-button class="pro-btn-cancel" :disabled="deviceDrawer.saving" @click="deviceDrawer.registerVisible = false">{{ $tp('取消') }}</el-button>
+          <el-button class="pro-btn-confirm" :loading="deviceDrawer.saving" :disabled="deviceDrawer.saving" @click="submitRegisterDevice">{{ $tp('确认注册') }}</el-button>
         </template>
       </el-dialog>
     </el-drawer>
@@ -379,7 +385,7 @@
     <SubDeviceManagerDrawer
       v-model="subManager.visible"
       :parent-device="subManager.parentDevice"
-      @changed="loadDrawerDevices"
+      @changed="handleSubDevicesChanged"
     />
 
     <!-- Selective Camera Import Picker Dialog (Single or Multi-Select) -->
@@ -388,12 +394,22 @@
       :title="`${$tp('导入已有摄像机')} · ${deviceDrawer.product?.name || ''}`"
       width="min(920px, 95vw)"
       class="pro-dialog"
+      align-center
       append-to-body
       destroy-on-close
+      :close-on-click-modal="!cameraImportDialog.submitting"
+      :close-on-press-escape="!cameraImportDialog.submitting"
+      :show-close="!cameraImportDialog.submitting"
+      @close="onCameraImportDialogClose"
     >
       <div class="camera-import-toolbar">
         <div class="camera-import-filters">
-          <el-select v-model="cameraImportDialog.protocol" style="width: 150px" @change="loadCameraCandidates">
+          <el-select
+            v-model="cameraImportDialog.protocol"
+            style="width: 150px"
+            :disabled="cameraImportDialog.submitting"
+            @change="onCameraProtocolChange"
+          >
             <el-option :label="$tp('全部协议')" value="ALL" />
             <el-option label="VLStream" value="VLSTREAM" />
             <el-option :label="$tp('国标 GB28181')" value="GB28181" />
@@ -407,14 +423,20 @@
             v-model="cameraImportDialog.keyword"
             class="pro-search-pill"
             clearable
-            style="width: 240px"
+            style="width: min(240px, 100%)"
             :placeholder="$tp('搜索摄像机名称 / 编号')"
           >
             <template #prefix>
               <el-icon><Search /></el-icon>
             </template>
           </el-input>
-          <el-button class="pro-icon-btn" :loading="cameraImportDialog.loading" :title="$tp('刷新')" @click="loadCameraCandidates">
+          <el-button
+            class="pro-icon-btn"
+            :loading="cameraImportDialog.loading"
+            :disabled="cameraImportDialog.submitting"
+            :title="$tp('刷新')"
+            @click="loadCameraCandidates()"
+          >
             <el-icon><RefreshRight /></el-icon>
           </el-button>
         </div>
@@ -435,16 +457,42 @@
         type="error"
         :closable="false"
         show-icon
-        style="margin-bottom: 10px"
+        class="camera-import-alert"
       />
+
+      <el-alert
+        v-if="cameraImportDialog.warnings.length"
+        :title="cameraImportDialog.warnings.length === 1 ? cameraImportDialog.warnings[0] : `${$tp('后台告警')} (${cameraImportDialog.warnings.length})`"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="camera-import-alert"
+      >
+        <ul v-if="cameraImportDialog.warnings.length > 1" class="camera-import-alert-list">
+          <li v-for="(warning, idx) in cameraImportDialog.warnings" :key="`cam-warn-${idx}`">{{ warning }}</li>
+        </ul>
+      </el-alert>
+
+      <el-alert
+        v-if="cameraImportDialog.importFeedback"
+        :title="cameraImportDialog.importFeedback.title"
+        :type="cameraImportDialog.importFeedback.type"
+        show-icon
+        class="camera-import-alert"
+        @close="cameraImportDialog.importFeedback = null"
+      >
+        <ul v-if="cameraImportDialog.importFeedback.details?.length" class="camera-import-alert-list">
+          <li v-for="(detail, idx) in cameraImportDialog.importFeedback.details" :key="`cam-detail-${idx}`">{{ detail }}</li>
+        </ul>
+      </el-alert>
 
       <el-table
         ref="cameraImportTableRef"
         v-loading="cameraImportDialog.loading"
         :data="filteredCameraCandidates"
         row-key="deviceId"
-        max-height="420"
-        class="pro-table"
+        max-height="var(--camera-table-max-height)"
+        class="pro-table camera-import-table"
         @selection-change="onCameraSelectionChange"
       >
         <el-table-column type="selection" width="48" :selectable="row => !row.alreadyInTarget" :reserve-selection="true" />
@@ -489,10 +537,10 @@
       </el-table>
 
       <template #footer>
-        <el-button class="pro-btn-cancel" @click="cameraImportDialog.visible = false">{{ $tp('取消') }}</el-button>
+        <el-button class="pro-btn-cancel" :disabled="cameraImportDialog.submitting" @click="cameraImportDialog.visible = false">{{ $tp('取消') }}</el-button>
         <el-button
           class="pro-btn-confirm"
-          :disabled="!cameraImportDialog.selected.length"
+          :disabled="!cameraImportDialog.selected.length || cameraImportDialog.submitting"
           :loading="cameraImportDialog.submitting"
           @click="confirmCameraImport"
         >
@@ -505,7 +553,7 @@
 
 <script setup>
 import '@/assets/style/pro-design.scss'
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -525,7 +573,6 @@ import {
   VideoCamera
 } from '@element-plus/icons-vue'
 import {
-  cloneIotTemplate,
   createIotProduct,
   deleteIotDevice,
   deleteIotProduct,
@@ -533,7 +580,6 @@ import {
   getTelemetryStoreStatus,
   listIotDevices,
   listIotProducts,
-  listIotTemplates,
   listIotTraits,
   listWvpCameraCandidates,
   registerIotDevice,
@@ -542,6 +588,16 @@ import {
 } from '@/api/proIot'
 import { invalidateSubDeviceIndex } from '@/utils/subDeviceIndexStore'
 import {
+  buildCameraImportFeedback,
+  canApplyAsyncDraftBackfill,
+  createLatestRequestGuard,
+  parseCameraCandidatesResponse,
+  resolveCameraImportProtocol,
+  runBatchDeleteProducts,
+  runWithKeyLock,
+  summarizeCameraImportReceipt
+} from '@/utils/deviceModelsHelpers.mjs'
+import {
   PROTOCOL_OPTIONS,
   formatNodeType,
   formatOnlineStatus,
@@ -549,12 +605,15 @@ import {
 } from '@/utils/proLabels'
 import CommonExpressions from '@/components/commonExpressions.vue'
 import SubDeviceManagerDrawer from '@/components/SubDeviceManagerDrawer.vue'
+import IotTemplateLibrary from './IotTemplateLibrary.vue'
 import { translatePhrase as tp } from '@/i18n'
 
 defineOptions({ name: 'DeviceModelsCatalog' })
 
 const router = useRouter()
+const productsTableRef = ref(null)
 const loading = ref(false)
+const batchDeleting = ref(false)
 const keyword = ref('')
 const nodeTypeFilter = ref('')
 const products = ref([])
@@ -564,6 +623,17 @@ const pageSize = ref(10)
 const traitOptions = ref([])
 const gatewayOptions = ref([])
 const telemetryStore = ref(null)
+const savingTemplateIds = reactive({})
+const deletingProductIds = reactive({})
+const deletingDeviceIds = reactive({})
+
+let isUnmounted = false
+let createDialogSessionId = 0
+const productsGuard = createLatestRequestGuard()
+const drawerDevicesGuard = createLatestRequestGuard()
+const registerOptionsGuard = createLatestRequestGuard()
+const cameraCandidatesGuard = createLatestRequestGuard()
+const createAiGuard = createLatestRequestGuard()
 
 const pagedProducts = computed(() => {
   const start = (currentPage.value - 1) * pageSize.value
@@ -611,7 +681,7 @@ const nodeGuidance = {
     SUB_DEVICE: '子设备不独立直连云端，需挂载到任意联网主设备（含直连摄像头）或网关主设备名下，由主设备代理通信。'
 }
 const createProtocols = computed(() => createDialog.form.nodeType === 'DIRECT' ? PROTOCOL_OPTIONS :
-  [...PROTOCOL_OPTIONS.filter(option => ['VLS_MQTT_V3', 'TCP_RAW', 'HTTP_JSON'].includes(option.value)), { value: 'MODBUS', label: 'Modbus' }])
+  PROTOCOL_OPTIONS.filter(option => !['GB28181', 'RTSP'].includes(option.value)))
 function changeNodeType() {
   createDialog.showAdvanced = true
   if (!createProtocols.value.some(option => option.value === createDialog.form.protocolType)) createDialog.form.protocolType = 'VLS_MQTT_V3'
@@ -624,6 +694,8 @@ const cameraImportDialog = reactive({
   protocol: 'ALL',
   keyword: '',
   loadError: '',
+  warnings: [],
+  importFeedback: null,
   candidates: [],
   selected: []
 })
@@ -645,32 +717,91 @@ const migratingSelection = computed(() =>
 )
 
 async function openCameraImportDialog() {
-  if (!deviceDrawer.product?.id) return
+  const targetProductId = deviceDrawer.product?.id
+  if (!targetProductId) return
+  cameraCandidatesGuard.invalidate()
   cameraImportDialog.protocol = 'ALL'
   cameraImportDialog.keyword = ''
   cameraImportDialog.loadError = ''
+  cameraImportDialog.warnings = []
+  cameraImportDialog.importFeedback = null
   cameraImportDialog.candidates = []
   cameraImportDialog.selected = []
+  cameraImportDialog.submitting = false
   cameraImportDialog.visible = true
   await nextTick()
+  if (!cameraImportDialog.visible || isUnmounted || deviceDrawer.product?.id !== targetProductId) return
   cameraImportTableRef.value?.clearSelection()
   await loadCameraCandidates()
 }
 
-async function loadCameraCandidates() {
-  if (!deviceDrawer.product?.id) return
+function onCameraImportDialogClose() {
+  cameraCandidatesGuard.invalidate()
+  cameraImportDialog.loading = false
+  cameraImportDialog.loadError = ''
+  cameraImportDialog.warnings = []
+  cameraImportDialog.importFeedback = null
+  cameraImportDialog.selected = []
+}
+
+function onCameraProtocolChange() {
+  cameraImportDialog.candidates = []
+  void loadCameraCandidates()
+}
+
+async function loadCameraCandidates({ preserveFeedback = false } = {}) {
+  const targetProductId = deviceDrawer.product?.id
+  if (!targetProductId) return
+  const protocol = cameraImportDialog.protocol || 'ALL'
+  const reqToken = cameraCandidatesGuard.next()
   cameraImportDialog.loading = true
   cameraImportDialog.loadError = ''
+  cameraImportDialog.warnings = []
+  if (!preserveFeedback) {
+    cameraImportDialog.importFeedback = null
+  }
   try {
     const res = await listWvpCameraCandidates({
-      protocol: cameraImportDialog.protocol,
-      productId: deviceDrawer.product.id
+      protocol,
+      productId: targetProductId
     })
-    cameraImportDialog.candidates = Array.isArray(res?.data?.items) ? res.data.items : []
+    if (!cameraCandidatesGuard.isLatest(reqToken) || isUnmounted || !cameraImportDialog.visible || deviceDrawer.product?.id !== targetProductId) {
+      return
+    }
+    const parsed = parseCameraCandidatesResponse(res?.data, targetProductId)
+    cameraImportDialog.candidates = parsed.items
+    cameraImportDialog.warnings = parsed.warnings
+    if (cameraImportDialog.selected.length) {
+      const freshById = new Map(parsed.items.map(item => [item.deviceId, item]))
+      const newlyDisabled = []
+      cameraImportDialog.selected = cameraImportDialog.selected.reduce((acc, row) => {
+        const fresh = freshById.get(row?.deviceId)
+        if (!fresh) {
+          acc.push(row)
+        } else if (fresh.alreadyInTarget) {
+          newlyDisabled.push(fresh)
+        } else {
+          acc.push(fresh)
+        }
+        return acc
+      }, [])
+      if (newlyDisabled.length) {
+        await nextTick()
+        if (cameraCandidatesGuard.isLatest(reqToken) && cameraImportDialog.visible && deviceDrawer.product?.id === targetProductId) {
+          newlyDisabled.forEach(row => cameraImportTableRef.value?.toggleRowSelection(row, false))
+        }
+      }
+    }
   } catch (err) {
+    if (!cameraCandidatesGuard.isLatest(reqToken) || isUnmounted || !cameraImportDialog.visible || deviceDrawer.product?.id !== targetProductId) {
+      return
+    }
+    cameraImportDialog.candidates = []
     cameraImportDialog.loadError = err?.response?.data?.msg || err?.message || tp('加载可选摄像机失败')
   } finally {
-    cameraImportDialog.loading = false
+    if (cameraCandidatesGuard.isLatest(reqToken)) {
+      cameraImportDialog.loading = false
+    }
   }
 }
 
@@ -679,8 +810,17 @@ function onCameraSelectionChange(rows) {
 }
 
 async function confirmCameraImport() {
-  if (!deviceDrawer.product?.id || !cameraImportDialog.selected.length) return
-  const migrating = migratingSelection.value
+  if (cameraImportDialog.submitting || !deviceDrawer.product?.id || !cameraImportDialog.selected.length) return
+  const targetProduct = deviceDrawer.product
+  const targetProductId = targetProduct.id
+  const targetProductName = targetProduct.name || targetProduct.productKey || targetProductId
+  const selectedSnapshot = [...cameraImportDialog.selected]
+  const deviceIds = selectedSnapshot.map(d => d?.deviceId).filter(Boolean)
+  if (!deviceIds.length) return
+
+  const migrating = selectedSnapshot.filter(item => item?.enrolled && !item?.alreadyInTarget)
+  const submitProtocol = resolveCameraImportProtocol(selectedSnapshot, cameraImportDialog.protocol)
+
   if (migrating.length > 0) {
     const previewNames = migrating
       .slice(0, 3)
@@ -689,43 +829,92 @@ async function confirmCameraImport() {
     const suffix = migrating.length > 3 ? ` ${tp('等')}` : ''
     try {
       await ElMessageBox.confirm(
-        `${tp('所选设备中有')} ${migrating.length} ${tp('台已绑定在其他设备模型下')}：${previewNames}${suffix}。${tp('确认导入后将把它们的归属模型迁移至当前模型')}「${deviceDrawer.product.name}」，${tp('是否继续？')}`,
+        `${tp('所选设备中有')} ${migrating.length} ${tp('台已绑定在其他设备模型下')}：${previewNames}${suffix}。${tp('确认导入后将把它们的归属模型迁移至当前模型')}「${targetProductName}」，${tp('是否继续？')}`,
         tp('确认迁移模型归属'),
         { type: 'warning' }
       )
     } catch {
       return
     }
+    if (isUnmounted || !cameraImportDialog.visible || deviceDrawer.product?.id !== targetProductId || cameraImportDialog.submitting) {
+      return
+    }
   }
 
   cameraImportDialog.submitting = true
+  cameraImportDialog.importFeedback = null
   try {
-    const deviceIds = cameraImportDialog.selected.map(d => d.deviceId).filter(Boolean)
-    const { data } = await syncWvpCameras({
-      protocol: 'ALL',
-      productId: deviceDrawer.product.id,
+    const res = await syncWvpCameras({
+      protocol: submitProtocol,
+      productId: targetProductId,
       deviceIds,
       reassignExisting: migrating.length > 0
     })
     invalidateSubDeviceIndex()
-    const created = data?.created ?? data?.createdCount ?? 0
-    const reassigned = data?.reassigned ?? data?.reassignedCount ?? 0
-    const total = data?.synced ?? data?.syncedCount ?? (Number(created) + Number(data?.updatedCount ?? 0))
-    ElMessage.success(`${tp('已导入')}: ${total} · ${tp('新增')}: ${created} · ${tp('迁移')}: ${reassigned}`)
-    cameraImportDialog.visible = false
-    cameraImportDialog.selected = []
-    cameraImportTableRef.value?.clearSelection()
-    await Promise.all([loadDrawerDevices(), loadProducts()])
+
+    const receipt = summarizeCameraImportReceipt(res?.data || {}, {
+      requestedDeviceIds: deviceIds,
+      targetProductId,
+      targetProductName,
+      migratingDeviceIds: migrating.map(d => d.deviceId).filter(Boolean)
+    })
+    const feedback = buildCameraImportFeedback(receipt, tp)
+    if (isUnmounted) return
+
+    const stillSameDialog = cameraImportDialog.visible && deviceDrawer.product?.id === targetProductId
+    if (receipt.outcome === 'success') {
+      ElMessage.success(feedback.toastMessage)
+      if (stillSameDialog) {
+        cameraImportDialog.visible = false
+        cameraImportDialog.selected = []
+        cameraImportTableRef.value?.clearSelection()
+      }
+      const tasks = [loadProducts()]
+      if (deviceDrawer.visible && deviceDrawer.product?.id === targetProductId) {
+        tasks.push(loadDrawerDevices())
+      }
+      await Promise.all(tasks)
+    } else {
+      if (receipt.outcome === 'error') {
+        ElMessage.error(feedback.toastMessage)
+      } else {
+        ElMessage.warning(feedback.toastMessage)
+      }
+      if (stillSameDialog) {
+        cameraImportDialog.importFeedback = {
+          type: feedback.type,
+          title: feedback.title,
+          details: feedback.details
+        }
+        cameraImportDialog.selected = []
+        cameraImportTableRef.value?.clearSelection()
+        await Promise.all([
+          loadCameraCandidates({ preserveFeedback: true }),
+          loadDrawerDevices(),
+          loadProducts()
+        ])
+      } else {
+        const tasks = [loadProducts()]
+        if (deviceDrawer.visible && deviceDrawer.product?.id === targetProductId) {
+          tasks.push(loadDrawerDevices())
+        }
+        await Promise.all(tasks)
+      }
+    }
+  } catch (err) {
+    if (!isUnmounted && cameraImportDialog.visible && deviceDrawer.product?.id === targetProductId) {
+      cameraImportDialog.importFeedback = {
+        type: 'error',
+        title: err?.response?.data?.msg || err?.message || tp('摄像机导入失败'),
+        details: []
+      }
+    }
   } finally {
     cameraImportDialog.submitting = false
   }
 }
 
-const templateDialog = reactive({
-  visible: false,
-  loading: false,
-  items: []
-})
+const templateLibrary = ref(null)
 
 const subManager = reactive({
   visible: false,
@@ -769,53 +958,94 @@ function onSelectionChange(rows) {
 
 function handleFilterChange() {
   currentPage.value = 1
+  selectedRows.value = []
+  productsTableRef.value?.clearSelection()
   void loadProducts()
 }
 
 async function loadProducts() {
+  const reqToken = productsGuard.next()
   loading.value = true
   try {
     const res = await listIotProducts({
-      keyword: keyword.value || undefined,
+      keyword: keyword.value.trim() || undefined,
       nodeType: nodeTypeFilter.value || undefined
     })
+    if (!productsGuard.isLatest(reqToken) || isUnmounted) return
     products.value = Array.isArray(res?.data) ? res.data : []
     const maxPage = Math.max(1, Math.ceil(products.value.length / pageSize.value))
     if (currentPage.value > maxPage) currentPage.value = maxPage
+  } catch {
+    // Error toast is already displayed by the request interceptor.
   } finally {
-    loading.value = false
+    if (productsGuard.isLatest(reqToken)) {
+      loading.value = false
+    }
   }
 }
 
 function openCreateDialog() {
+  if (createDialog.saving) return
+  createDialogSessionId += 1
+  createAiGuard.invalidate()
   createDialog.form = { name: '', nodeType: 'DIRECT', protocolType: 'VLS_MQTT_V3', description: '' }
   createDialog.selectedTraits = ['basic_hardware']
   createDialog.showAdvanced = false
   createDialog.aiGenerating = false
+  createDialog.saving = false
   createDialog.visible = true
 }
 
+function onCreateDialogClose() {
+  createDialogSessionId += 1
+  createAiGuard.invalidate()
+  createDialog.aiGenerating = false
+}
+
 async function handleGenerateCreateDescription() {
-  if (!createDialog.form.name.trim()) {
+  if (createDialog.aiGenerating || createDialog.saving) return
+  const trimmedName = createDialog.form.name.trim()
+  if (!trimmedName) {
     ElMessage.warning(tp('请输入设备模型名称'))
     return
   }
+  const sessionId = createDialogSessionId
+  const reqToken = createAiGuard.next()
+  const initialDescription = createDialog.form.description
+  const initialName = trimmedName
   createDialog.aiGenerating = true
   try {
     const res = await generateIotModelDescriptionWithOortCloud({
-      name: createDialog.form.name.trim(),
+      name: trimmedName,
       nodeType: createDialog.form.nodeType,
       protocolType: createDialog.form.protocolType,
-      traitCodes: createDialog.selectedTraits,
-      existingText: createDialog.form.description,
+      traitCodes: [...createDialog.selectedTraits],
+      existingText: initialDescription,
       maxLength: 200,
       scene: 'CREATE_DESCRIPTION'
     })
-    if (res?.data?.text) {
-      createDialog.form.description = res.data.text
+    if (!canApplyAsyncDraftBackfill({
+      isLatestRequest: createAiGuard.isLatest(reqToken),
+      isDialogVisible: createDialog.visible,
+      isUnmounted,
+      requestSessionId: sessionId,
+      currentSessionId: createDialogSessionId,
+      initialName,
+      currentName: createDialog.form.name,
+      initialDescription,
+      currentDescription: createDialog.form.description
+    })) {
+      return
+    }
+    const generatedText = String(res?.data?.text || '').trim().slice(0, 200)
+    if (generatedText) {
+      createDialog.form.description = generatedText
       ElMessage.success(tp('已通过 OortCloud 生成描述'))
     }
   } catch (err) {
+    if (!createAiGuard.isLatest(reqToken) || !createDialog.visible || isUnmounted || sessionId !== createDialogSessionId) {
+      return
+    }
     const msg = String(err?.message || '')
     ElMessage.warning(
       msg.includes('OortCloud')
@@ -823,76 +1053,149 @@ async function handleGenerateCreateDescription() {
         : (msg || tp('生成描述失败'))
     )
   } finally {
-    createDialog.aiGenerating = false
+    if (createAiGuard.isLatest(reqToken)) {
+      createDialog.aiGenerating = false
+    }
   }
 }
 
 async function submitCreate() {
-  if (!createDialog.form.name.trim()) {
+  if (createDialog.saving) return
+  const trimmedName = createDialog.form.name.trim()
+  if (!trimmedName) {
     ElMessage.warning(tp('请输入设备模型名称'))
     return
   }
+  const sessionId = createDialogSessionId
+  createAiGuard.invalidate()
+  createDialog.aiGenerating = false
   createDialog.saving = true
   try {
     const res = await createIotProduct({
       ...createDialog.form,
+      name: trimmedName,
+      description: String(createDialog.form.description || '').trim(),
       traitCodesJson: JSON.stringify(createDialog.selectedTraits)
     })
+    if (isUnmounted) return
     ElMessage.success(tp('设备模型创建成功'))
-    createDialog.visible = false
-    await loadProducts()
-    if (res?.data?.id) {
-      goEditor(res.data.id, { tab: 'tsl', autoAiTsl: '1' })
+    if (sessionId === createDialogSessionId) {
+      createDialog.visible = false
     }
+    const createdId = res?.data?.id
+    if (createdId) {
+      void loadProducts()
+      goEditor(createdId, { tab: 'tsl', autoAiTsl: '1' })
+    } else {
+      await loadProducts()
+    }
+  } catch {
+    // Error toast is already displayed by the request interceptor.
   } finally {
     createDialog.saving = false
   }
 }
 
-async function openTemplateDialog() {
-  templateDialog.visible = true
-  templateDialog.loading = true
-  try {
-    const res = await listIotTemplates()
-    templateDialog.items = Array.isArray(res?.data) ? res.data : []
-  } finally {
-    templateDialog.loading = false
-  }
-}
-
-async function handleCloneTemplate(tpl) {
-  const res = await cloneIotTemplate(tpl.id)
-  ElMessage.success(tp('已从模板克隆创建设备模型'))
-  templateDialog.visible = false
-  await loadProducts()
-  if (res?.data?.id) {
-    goEditor(res.data.id)
-  }
+function onCreatedFromTemplate(id, template) {
+  if (id) goEditor(id, template?.endpointCount ? { tab: 'biz', panel: 'gateway' } : undefined)
+  else void loadProducts()
 }
 
 async function handleSaveAsTemplate(product) {
-  await saveIotProductAsTemplate(product.id)
-  ElMessage.success(tp('已另存为物模型库模板'))
+  const productId = product?.id
+  if (!productId) return
+  await runWithKeyLock(savingTemplateIds, productId, async () => {
+    try {
+      await saveIotProductAsTemplate(productId)
+      if (!isUnmounted) {
+        ElMessage.success(tp('已另存为物模型库模板'))
+      }
+    } catch {
+      // Error toast is already displayed by the request interceptor.
+    }
+  })
+}
+
+function closeDrawerAndChildModals() {
+  drawerDevicesGuard.invalidate()
+  registerOptionsGuard.invalidate()
+  cameraCandidatesGuard.invalidate()
+  deviceDrawer.visible = false
+  deviceDrawer.loading = false
+  deviceDrawer.registerVisible = false
+  deviceDrawer.devices = []
+  deviceDrawer.product = null
+  cameraImportDialog.visible = false
+  subManager.visible = false
 }
 
 async function handleDelete(product) {
-  await ElMessageBox.confirm(tp('确认删除该设备模型吗？'), tp('删除确认'), { type: 'warning' })
-  await deleteIotProduct(product.id)
-  ElMessage.success(tp('已删除'))
-  await loadProducts()
+  const productId = product?.id
+  if (!productId || batchDeleting.value) return
+  await runWithKeyLock(deletingProductIds, productId, async () => {
+    try {
+      await ElMessageBox.confirm(tp('确认删除该设备模型吗？'), tp('删除确认'), { type: 'warning' })
+    } catch {
+      return
+    }
+    try {
+      await deleteIotProduct(productId)
+      if (deviceDrawer.visible && deviceDrawer.product?.id === productId) {
+        closeDrawerAndChildModals()
+      }
+      if (!isUnmounted) {
+        ElMessage.success(tp('已删除'))
+      }
+      await loadProducts()
+    } catch {
+      // Error toast is already displayed by the request interceptor.
+    }
+  })
 }
 
 async function handleBatchDelete() {
-  if (!selectedRows.value.length) return
-  await ElMessageBox.confirm(tp('确认删除选中的设备模型吗？'), tp('删除确认'), { type: 'warning' })
-  for (const row of selectedRows.value) {
-    if (row?.product?.id) {
-      await deleteIotProduct(row.product.id)
-    }
+  if (batchDeleting.value || !selectedRows.value.length) return
+  const targets = selectedRows.value.filter(row => row?.product?.id)
+  if (!targets.length) return
+  const withDevicesCount = targets.filter(row => Number(row?.deviceCount || 0) > 0).length
+  const confirmMessage = withDevicesCount > 0
+    ? `${tp('确认删除选中的设备模型吗？')}（${tp('其中')} ${withDevicesCount} ${tp('个模型仍有关联设备，可能无法删除')}）`
+    : tp('确认删除选中的设备模型吗？')
+  try {
+    await ElMessageBox.confirm(confirmMessage, tp('删除确认'), { type: 'warning' })
+  } catch {
+    return
   }
-  selectedRows.value = []
-  ElMessage.success(tp('批量删除成功'))
-  await loadProducts()
+
+  batchDeleting.value = true
+  try {
+    const result = await runBatchDeleteProducts(targets, id => deleteIotProduct(id))
+    selectedRows.value = []
+    productsTableRef.value?.clearSelection()
+
+    if (deviceDrawer.visible && deviceDrawer.product?.id && result.succeededIds.has(deviceDrawer.product.id)) {
+      closeDrawerAndChildModals()
+    }
+
+    await loadProducts()
+
+    if (isUnmounted) return
+    if (result.succeeded.length > 0 && result.failed.length === 0) {
+      ElMessage.success(tp('批量删除成功'))
+    } else if (result.succeeded.length > 0 && result.failed.length > 0) {
+      const failedNames = result.failed.slice(0, 3).map(item => item.name).join('、')
+      const suffix = result.failed.length > 3 ? ` ${tp('等')}` : ''
+      ElMessage.warning(
+        `${tp('已删除')}: ${result.succeeded.length} · ${tp('失败')}: ${result.failed.length}（${failedNames}${suffix}）`
+      )
+    } else if (result.failed.length > 1) {
+      const failedNames = result.failed.slice(0, 3).map(item => item.name).join('、')
+      const suffix = result.failed.length > 3 ? ` ${tp('等')}` : ''
+      ElMessage.warning(`${tp('批量删除未完成')} · ${tp('失败')}: ${result.failed.length}（${failedNames}${suffix}）`)
+    }
+  } finally {
+    batchDeleting.value = false
+  }
 }
 
 function goEditor(id, query) {
@@ -907,57 +1210,126 @@ function goDeviceDetail(deviceId) {
 }
 
 async function openDeviceDrawer(product) {
+  if (!product?.id) return
+  const switchingProduct = deviceDrawer.product?.id !== product.id
+  drawerDevicesGuard.invalidate()
+  registerOptionsGuard.invalidate()
+  if (switchingProduct) {
+    cameraCandidatesGuard.invalidate()
+    deviceDrawer.devices = []
+    deviceDrawer.registerVisible = false
+    deviceDrawer.saving = false
+    gatewayOptions.value = []
+    cameraImportDialog.visible = false
+    subManager.visible = false
+  }
   deviceDrawer.product = product
   deviceDrawer.visible = true
   await loadDrawerDevices()
 }
 
+function onDeviceDrawerClose() {
+  drawerDevicesGuard.invalidate()
+  registerOptionsGuard.invalidate()
+  deviceDrawer.loading = false
+  deviceDrawer.registerVisible = false
+}
+
 async function loadDrawerDevices() {
-  if (!deviceDrawer.product) return
+  const targetProductId = deviceDrawer.product?.id
+  if (!targetProductId) return
+  const reqToken = drawerDevicesGuard.next()
   deviceDrawer.loading = true
   try {
-    const res = await listIotDevices({ productId: deviceDrawer.product.id })
+    const res = await listIotDevices({ productId: targetProductId })
+    if (!drawerDevicesGuard.isLatest(reqToken) || isUnmounted || !deviceDrawer.visible || deviceDrawer.product?.id !== targetProductId) {
+      return
+    }
     deviceDrawer.devices = Array.isArray(res?.data) ? res.data : []
+  } catch {
+    // Error toast is already displayed by the request interceptor.
   } finally {
-    deviceDrawer.loading = false
+    if (drawerDevicesGuard.isLatest(reqToken)) {
+      deviceDrawer.loading = false
+    }
   }
+}
+
+function handleSubDevicesChanged() {
+  invalidateSubDeviceIndex()
+  void Promise.all([loadDrawerDevices(), loadProducts()])
 }
 
 async function openRegisterDevice(parentGatewayDeviceId = '') {
+  const targetProduct = deviceDrawer.product
+  const targetProductId = targetProduct?.id
+  if (!targetProductId) return
+  const reqToken = registerOptionsGuard.next()
   deviceDrawer.childMode = Boolean(parentGatewayDeviceId)
   deviceDrawer.childProductId = null
+  deviceDrawer.childProducts = []
+  gatewayOptions.value = []
+  deviceDrawer.saving = false
   deviceDrawer.form = { deviceName: '', deviceId: '', parentGatewayDeviceId, address: '' }
-  if (deviceDrawer.childMode) {
-    const { data } = await listIotProducts({ nodeType: 'SUB_DEVICE' })
-    deviceDrawer.childProducts = (data || []).map(item => item?.product || item).filter(item => item?.nodeType === 'SUB_DEVICE')
+  try {
+    if (deviceDrawer.childMode) {
+      const { data } = await listIotProducts({ nodeType: 'SUB_DEVICE' })
+      if (!registerOptionsGuard.isLatest(reqToken) || isUnmounted || !deviceDrawer.visible || deviceDrawer.product?.id !== targetProductId) {
+        return
+      }
+      deviceDrawer.childProducts = (data || []).map(item => item?.product || item).filter(item => item?.nodeType === 'SUB_DEVICE')
+    }
+    if (targetProduct.nodeType === 'SUB_DEVICE') {
+      const res = await listIotDevices()
+      if (!registerOptionsGuard.isLatest(reqToken) || isUnmounted || !deviceDrawer.visible || deviceDrawer.product?.id !== targetProductId) {
+        return
+      }
+      const rows = Array.isArray(res?.data) ? res.data : []
+      rows.sort((a, b) => (a.nodeType === 'SUB_DEVICE' ? 1 : 0) - (b.nodeType === 'SUB_DEVICE' ? 1 : 0))
+      gatewayOptions.value = rows
+    }
+    if (!registerOptionsGuard.isLatest(reqToken) || isUnmounted || !deviceDrawer.visible || deviceDrawer.product?.id !== targetProductId) {
+      return
+    }
+    deviceDrawer.registerVisible = true
+  } catch {
+    // Error toast is already displayed by the request interceptor.
   }
-  if (deviceDrawer.product?.nodeType === 'SUB_DEVICE') {
-    const res = await listIotDevices()
-    const rows = Array.isArray(res?.data) ? res.data : []
-    rows.sort((a, b) => (a.nodeType === 'SUB_DEVICE' ? 1 : 0) - (b.nodeType === 'SUB_DEVICE' ? 1 : 0))
-    gatewayOptions.value = rows
-  }
-  deviceDrawer.registerVisible = true
 }
 
 async function submitRegisterDevice() {
-  if (!deviceDrawer.form.deviceName.trim()) {
+  if (deviceDrawer.saving || !deviceDrawer.product?.id) return
+  const trimmedName = deviceDrawer.form.deviceName.trim()
+  if (!trimmedName) {
     ElMessage.warning(tp('请输入设备名称'))
     return
   }
   if (deviceDrawer.childMode && !deviceDrawer.childProductId) return ElMessage.warning(tp('请选择子设备模型'))
   if (deviceDrawer.product.nodeType === 'SUB_DEVICE' && !deviceDrawer.form.parentGatewayDeviceId) return ElMessage.warning(tp('请选择所属主设备'))
+
+  const targetProductId = deviceDrawer.product.id
+  const payload = {
+    productId: deviceDrawer.childMode ? deviceDrawer.childProductId : targetProductId,
+    nodeType: deviceDrawer.childMode ? 'SUB_DEVICE' : deviceDrawer.product.nodeType,
+    deviceName: trimmedName,
+    deviceId: deviceDrawer.form.deviceId.trim() || undefined,
+    parentGatewayDeviceId: deviceDrawer.form.parentGatewayDeviceId || undefined,
+    address: deviceDrawer.form.address.trim() || undefined
+  }
   deviceDrawer.saving = true
   try {
-    await registerIotDevice({
-      productId: deviceDrawer.childMode ? deviceDrawer.childProductId : deviceDrawer.product.id,
-      nodeType: deviceDrawer.childMode ? 'SUB_DEVICE' : deviceDrawer.product.nodeType,
-      ...deviceDrawer.form
-    })
+    await registerIotDevice(payload)
+    invalidateSubDeviceIndex()
+    if (isUnmounted) return
     ElMessage.success(tp('设备注册成功'))
     deviceDrawer.registerVisible = false
-    await loadDrawerDevices()
-    await loadProducts()
+    const tasks = [loadProducts()]
+    if (deviceDrawer.visible && deviceDrawer.product?.id === targetProductId) {
+      tasks.push(loadDrawerDevices())
+    }
+    await Promise.all(tasks)
+  } catch {
+    // Error toast is already displayed by the request interceptor.
   } finally {
     deviceDrawer.saving = false
   }
@@ -970,22 +1342,53 @@ function onSelectCreatePhrase(phrase) {
 }
 
 async function handleDeleteDevice(deviceId) {
-  await ElMessageBox.confirm(tp('确认删除该设备吗？'), tp('删除确认'), { type: 'warning' })
-  await deleteIotDevice(deviceId)
-  ElMessage.success(tp('设备已删除'))
-  await loadDrawerDevices()
-  await loadProducts()
+  if (!deviceId) return
+  const targetProductId = deviceDrawer.product?.id
+  await runWithKeyLock(deletingDeviceIds, deviceId, async () => {
+    try {
+      await ElMessageBox.confirm(tp('确认删除该设备吗？'), tp('删除确认'), { type: 'warning' })
+    } catch {
+      return
+    }
+    try {
+      await deleteIotDevice(deviceId)
+      invalidateSubDeviceIndex()
+      if (!isUnmounted) {
+        ElMessage.success(tp('设备已删除'))
+      }
+      const tasks = [loadProducts()]
+      if (deviceDrawer.visible && targetProductId && deviceDrawer.product?.id === targetProductId) {
+        tasks.push(loadDrawerDevices())
+      }
+      await Promise.all(tasks)
+    } catch {
+      // Error toast is already displayed by the request interceptor.
+    }
+  })
 }
 
 onMounted(async () => {
   void loadProducts()
   try {
     const [traitsRes, storeRes] = await Promise.allSettled([listIotTraits(), getTelemetryStoreStatus()])
+    if (isUnmounted) return
     traitOptions.value = traitsRes.status === 'fulfilled' && Array.isArray(traitsRes.value?.data) ? traitsRes.value.data : []
     telemetryStore.value = storeRes.status === 'fulfilled' ? (storeRes.value?.data || null) : null
   } catch {
-    traitOptions.value = []
+    if (!isUnmounted) {
+      traitOptions.value = []
+    }
   }
+})
+
+onBeforeUnmount(() => {
+  isUnmounted = true
+  createDialogSessionId += 1
+  productsGuard.invalidate()
+  drawerDevicesGuard.invalidate()
+  registerOptionsGuard.invalidate()
+  cameraCandidatesGuard.invalidate()
+  createAiGuard.invalidate()
 })
 </script>
 
@@ -1062,6 +1465,29 @@ onMounted(async () => {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.camera-import-alert {
+  margin-bottom: 10px;
+}
+
+.camera-import-alert-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  max-height: 108px;
+  overflow-y: auto;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.camera-import-table {
+  --camera-table-max-height: min(360px, 44vh);
+}
+
+@media (min-height: 860px) {
+  .camera-import-table {
+    --camera-table-max-height: 420px;
+  }
 }
 
 .binding-cell {

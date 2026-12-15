@@ -66,6 +66,12 @@ export const listIotTemplates = () => request({
   method: 'get'
 })
 
+export const pageIotTemplates = params => request({
+  url: '/vls/iot/products/templates/page',
+  method: 'get',
+  params
+})
+
 export const getIotProduct = (id) => request({
   url: `/vls/iot/products/${p(id)}`,
   method: 'get'
@@ -364,6 +370,12 @@ export const stopIotGateway = (id) => request({
 export const pollIotGatewayNow = (id) => request({
   url: `/vls/iot/gateways/${p(id)}/poll-now`,
   method: 'post'
+})
+
+export const writeIotGateway = (id, data) => request({
+  url: `/vls/iot/gateways/${p(id)}/write`,
+  method: 'post',
+  data
 })
 
 export const simulateIotGateway = (id, data) => request({

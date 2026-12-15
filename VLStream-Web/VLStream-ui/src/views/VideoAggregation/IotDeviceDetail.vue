@@ -61,7 +61,7 @@
     <!-- Schema-Driven Properties & Desired State Control -->
     <div class="pro-surface">
       <div class="card-header">
-        <div class="pro-section-title">{{ $tp('实时属性与状态控制') }}</div>
+        <div ref="propertySection" class="pro-section-title">{{ $tp('实时属性与状态控制') }}</div>
         <span class="meta-text">
           {{ $tp('最新上报') }} v{{ shadow.reportedVersion || 0 }} · {{ $tp('期望下发') }} v{{ shadow.desiredVersion || 0 }}
           <span v-if="hasDelta" class="pro-status-pill is-amber" style="margin-left: 8px">{{ $tp('待同步') }}</span>
@@ -98,7 +98,7 @@
     <!-- Historical Trend SVG Chart -->
     <div class="pro-surface">
       <div class="card-header">
-        <div class="pro-section-title">{{ $tp('历史数据趋势') }}</div>
+        <div ref="telemetrySection" class="pro-section-title">{{ $tp('历史数据趋势') }}</div>
         <div class="header-right">
           <el-tooltip
             v-if="telemetryStore"
@@ -133,7 +133,7 @@
     <!-- Schema-Driven Service Control & Command Log -->
     <div class="two-col">
       <div class="pro-surface">
-        <div class="card-header"><div class="pro-section-title">{{ $tp('远程控制') }}</div></div>
+        <div ref="serviceSection" class="card-header"><div class="pro-section-title">{{ $tp('远程控制') }}</div></div>
         <div v-if="!tsl.services?.length" class="empty-chart">{{ $tp('该模型未定义控制服务') }}</div>
         <div v-else class="svc-list">
           <div v-for="svc in tsl.services" :key="svc.identifier" class="svc-item">
@@ -400,13 +400,16 @@ async function invokePtz(direction) {
   await invokeSimpleService('ptz_move', { direction, speed: 5 })
 }
 
-watch(deviceId, () => {
-  void loadAll()
-})
-
-onMounted(() => {
-  void loadAll()
-})
+const propertySection = ref(null)
+const telemetrySection = ref(null)
+const serviceSection = ref(null)
+async function openDeviceSection() {
+  await loadAll()
+  const sections = { property: propertySection, telemetry: telemetrySection, service: serviceSection }
+  sections[route.query.section]?.value?.scrollIntoView({ block: 'center' })
+}
+watch(deviceId, openDeviceSection)
+onMounted(openDeviceSection)
 </script>
 
 <style scoped>
