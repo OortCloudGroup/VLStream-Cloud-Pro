@@ -3,6 +3,8 @@
     <!-- Supplier HTTP headers/payloads can contain API and workspace secrets even at DEBUG. -->
     <logger name="org.apache.http.wire" level="OFF"/>
     <logger name="org.apache.http.headers" level="OFF"/>
+    <!-- Gateway SQL parameters contain encrypted SNMP credentials. -->
+    <logger name="com.ruoyi.vlstream.pro.iot.mapper.IotGatewayEndpointMapper" level="WARN"/>
     <property name="log.path" value="./logs"/>
     <property name="console.log.pattern"
               value="%red(%d{yyyy-MM-dd HH:mm:ss}) %green([%thread]) %highlight(%-5level) %boldMagenta(%logger{36}%n) - %msg%n"/>
