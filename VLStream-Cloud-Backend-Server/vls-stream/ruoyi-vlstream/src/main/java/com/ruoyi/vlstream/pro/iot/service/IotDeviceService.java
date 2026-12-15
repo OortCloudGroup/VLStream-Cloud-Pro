@@ -80,6 +80,63 @@ public class IotDeviceService {
         return requireOwnedDevice(deviceId, tenantId);
     }
 
+    /** Unbound cameras and legacy models keep the existing WVP detail layout. Never enroll on a read. */
+    public Map<String, Object> getPublishedDetailView(String deviceId, boolean canReadIot) {
+        validateDeviceId(deviceId);
+        IotDeviceMapper.DetailSource source = deviceMapper.selectPublishedDetail(
+            ProAuthContext.requireTenantId(), deviceId.trim());
+        if (source == null) return Collections.emptyMap();
+        if (!canReadIot) {
+            JSONObject ref = parseJsonObjectSafe(source.getExternalAdapterRefJson());
+            if (ref == null || !"VLSTREAM".equalsIgnoreCase(ref.getStr("wvpProtocol"))) {
+                return Collections.emptyMap();
+            }
+        }
+
+        JSONObject tsl = parseJsonObjectSafe(source.getTslJson());
+        JSONObject config = tsl != null ? tsl.getJSONObject("viewConfig") : null;
+        JSONObject detail = config != null ? config.getJSONObject("detail") : null;
+        if (detail == null || !(detail.get("baseFields") instanceof JSONArray)
+                || !(detail.get("properties") instanceof JSONArray)) {
+            return Collections.emptyMap();
+        }
+
+        Map<String, JSONObject> definitions = new HashMap<>();
+        JSONArray properties = tsl.getJSONArray("properties");
+        for (int i = 0; properties != null && i < properties.size(); i++) {
+            JSONObject prop = properties.getJSONObject(i);
+            definitions.put(prop.getStr("identifier"), prop);
+        }
+        JSONObject shadow = parseJsonObjectSafe(source.getReportedJson());
+        Map<String, Object> reported = new LinkedHashMap<>();
+        List<Map<String, Object>> selected = new ArrayList<>();
+        for (Object key : detail.getJSONArray("properties")) {
+            JSONObject prop = definitions.get(key);
+            if (prop == null) continue;
+            String id = prop.getStr("identifier");
+            Map<String, Object> field = new LinkedHashMap<>();
+            field.put("identifier", id);
+            field.put("name", prop.getStr("name", id));
+            field.put("dataType", prop.getStr("dataType"));
+            JSONObject specs = prop.getJSONObject("specs");
+            Map<String, Object> displaySpecs = new LinkedHashMap<>();
+            displaySpecs.put("unit", specs != null ? specs.getStr("unit", "") : "");
+            if (specs != null && specs.get("enumMap") instanceof JSONObject) {
+                displaySpecs.put("enumMap", specs.getJSONObject("enumMap"));
+            }
+            field.put("specs", displaySpecs);
+            selected.add(field);
+            if (shadow != null && shadow.containsKey(id)) reported.put(id, shadow.get(id));
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("productId", source.getProductId());
+        result.put("version", source.getVersion());
+        result.put("view", detail);
+        result.put("properties", selected);
+        result.put("reported", reported);
+        return result;
+    }
+
     public List<IotDevice> listSubDevices(String gatewayDeviceId) {
         String tenantId = ProAuthContext.requireTenantId();
         requireOwnedDevice(gatewayDeviceId, tenantId);

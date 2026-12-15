@@ -4,6 +4,7 @@ import com.ruoyi.vlstream.pro.iot.service.WvpCameraEnrollmentService;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
+import cn.dev33.satoken.stp.StpUtil;
 import com.ruoyi.vlstream.pro.common.ProAuthContext;
 import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
 import com.ruoyi.vlstream.pro.iot.service.IotCommandService;
@@ -127,6 +128,15 @@ public class IotDeviceController {
     @GetMapping("/{deviceId}")
     public R<?> detail(@PathVariable String deviceId) {
         return R.data(deviceService.getDevice(deviceId));
+    }
+
+    @SaCheckPermission(value = {"vls:iot:device:view", "vls:iot:device:list", "vls:iot:product:list",
+        "vls:menu:vlstream:device"}, mode = SaMode.OR)
+    @GetMapping("/{deviceId}/detail-view")
+    public R<?> detailView(@PathVariable String deviceId) {
+        boolean canReadIot = StpUtil.hasPermission("vls:iot:device:view")
+            || StpUtil.hasPermission("vls:iot:device:list") || StpUtil.hasPermission("vls:iot:product:list");
+        return R.data(deviceService.getPublishedDetailView(deviceId, canReadIot));
     }
 
     @SaCheckPermission(value = {"vls:iot:device:view", "vls:iot:device:list", "vls:iot:product:list"}, mode = SaMode.OR)
