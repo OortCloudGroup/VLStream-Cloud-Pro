@@ -137,7 +137,8 @@ public class IotCommandService {
             return false;
         }
         IotDeviceCommandLog cmd = findByMessageId(tenantId, deviceId, sourceMsgId.trim());
-        if (cmd == null) {
+        // A generic MQTT acknowledgement cannot prove a Modbus register write succeeded.
+        if (cmd == null || "MODBUS_WRITE".equals(cmd.getCommandType())) {
             return false;
         }
         cmd.setStatus(success ? "ACKED" : "FAILED");
