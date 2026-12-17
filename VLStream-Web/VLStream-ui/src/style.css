@@ -22,7 +22,7 @@
 
 body {
   font-family: 'Microsoft YaHei', '微软雅黑', 'Helvetica Neue', Helvetica, 'PingFang SC', 'Hiragino Sans GB', Arial, sans-serif;
-  background-color: var(--vls-page-bg, #f5f7fa);
+  background-color: var(--vls-page-bg, #f1f2f6);
   color: var(--el-text-color-primary, #303133);
 }
 
@@ -191,7 +191,7 @@ html.dark .vls-pearl-sheen {
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
-  background-color: var(--vls-page-bg, #f5f7fa);
+  background-color: var(--vls-page-bg, #f1f2f6);
 }
 
 .layout-container {
@@ -199,13 +199,13 @@ html.dark .vls-pearl-sheen {
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  background-color: var(--vls-page-bg, #f5f7fa);
+  background-color: var(--vls-page-bg, #f1f2f6);
 }
 
 .layout-header {
   flex-shrink: 0;
-  background: var(--vls-surface, #fff);
-  border-bottom: 1px solid var(--el-border-color, #dcdfe6);
+  background: var(--vls-shell-bg, var(--vls-page-bg, #f1f2f6));
+  border-bottom: none;
   box-shadow: none;
 }
 
@@ -214,13 +214,13 @@ html.dark .vls-pearl-sheen {
   min-height: 0;
   display: flex;
   overflow: hidden;
-  background-color: var(--vls-page-bg, #f5f7fa);
+  background-color: var(--vls-page-bg, #f1f2f6);
 }
 
 .layout-sidebar {
   width: 200px;
-  background: var(--vls-surface, #fff);
-  border-inline-end: 1px solid var(--el-border-color, #dcdfe6);
+  background: var(--vls-shell-bg, var(--vls-page-bg, #f1f2f6));
+  border-inline-end: none;
   height: 100%;
   overflow-y: auto;
   --el-menu-bg-color: transparent;
@@ -238,7 +238,7 @@ html.dark .vls-pearl-sheen {
   padding: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  background: var(--vls-page-bg, #f5f7fa);
+  background: var(--vls-page-bg, #f1f2f6);
   box-sizing: border-box;
   display: block;
   min-width: 0;
