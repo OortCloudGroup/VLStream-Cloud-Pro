@@ -13,12 +13,12 @@ export function normalizeVlsDevice(device) {
   }
 }
 
-export async function getVlsDeviceCatalog({ limit, keyword = '' } = {}) {
+export async function getVlsDeviceCatalog({ limit, keyword = '', online, orderByColumn } = {}) {
   const devices = []
   let pageNum = 1
   let total = Infinity
   while (devices.length < total && (!limit || devices.length < limit)) {
-    const result = await getMqttDevicePage({ pageNum, pageSize: limit || 100, keyword })
+    const result = await getMqttDevicePage({ pageNum, pageSize: limit || 100, keyword, online, orderByColumn })
     const rows = result?.rows || []
     total = Number(result?.total ?? rows.length)
     if (!rows.length) break
