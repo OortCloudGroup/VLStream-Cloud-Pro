@@ -1,42 +1,63 @@
 <template>
-  <div class="pro-page">
-    <!-- 3 MasterGo KPI Cards -->
-    <div class="pro-kpi-grid cols-3">
-      <div class="pro-kpi-card">
-        <div class="pro-kpi-badge tone-blue"><el-icon><Postcard /></el-icon></div>
-        <div>
-          <div class="pro-kpi-label">{{ $tp('在用 SIM 卡') }}</div>
-          <div class="pro-kpi-value-row">
-            <span class="pro-kpi-value">{{ summary.activeSimCount }}</span>
-            <span class="pro-kpi-unit">{{ $tp('张') }}</span>
-          </div>
-        </div>
+  <div class="pro-page service-mall-page">
+    <header class="mall-hero">
+      <div class="mall-hero-main">
+        <h1 class="mall-hero-title">{{ $tp('流量套餐') }}</h1>
+        <p class="mall-hero-desc">{{ $tp('管理 4G 设备的物联网卡，查看每张卡本月用量，流量快用完或快到期时及时续费。') }}</p>
       </div>
+      <dl class="mall-metrics">
+        <div class="mall-metric">
+          <dt><i class="mall-dot" />{{ $tp('在用 SIM 卡') }}</dt>
+          <dd><span class="num">{{ summary.activeSimCount }}</span><span class="unit">{{ $tp('张') }}</span></dd>
+        </div>
+        <div class="mall-metric">
+          <dt><i class="mall-dot tone-green" />{{ $tp('本月剩余流量') }}</dt>
+          <dd><span class="num">{{ formatMbToGb(summary.remainingTotalMb) }}</span><span class="unit">GB</span></dd>
+        </div>
+        <div class="mall-metric">
+          <dt><i class="mall-dot tone-amber" />{{ $tp('即将耗尽 / 到期') }}</dt>
+          <dd><span class="num">{{ summary.expiringOrNearLimitCount }}</span><span class="unit">{{ $tp('张卡') }}</span></dd>
+        </div>
+      </dl>
+    </header>
 
-      <div class="pro-kpi-card">
-        <div class="pro-kpi-badge tone-green"><el-icon><Odometer /></el-icon></div>
-        <div>
-          <div class="pro-kpi-label">{{ $tp('本月剩余流量') }}</div>
-          <div class="pro-kpi-value-row">
-            <span class="pro-kpi-value">{{ formatMbToGb(summary.remainingTotalMb) }}</span>
-            <span class="pro-kpi-unit">GB</span>
-          </div>
-        </div>
+    <section class="mall-section">
+      <div class="mall-section-head">
+        <h2 class="mall-section-title">{{ $tp('选择套餐') }}<span class="mall-section-note">{{ $tp('按卡计费，选中套餐后录入对应的 SIM 卡') }}</span></h2>
       </div>
+      <div v-if="plans.length" class="mall-plans">
+        <article
+          v-for="(sku, idx) in plans"
+          :key="sku.skuCode"
+          class="mall-plan"
+          :class="{ 'is-featured': idx === featuredIndex }"
+        >
+          <div class="mall-plan-body">
+            <div class="mall-plan-top">
+              <span class="mall-plan-name" :title="sku.name">{{ planTitle(sku.name) }}</span>
+              <span v-if="idx === featuredIndex" class="mall-plan-tag">{{ $tp('推荐') }}</span>
+            </div>
+            <div class="mall-plan-price">
+              <span class="cur">¥</span><span class="num">{{ priceYuan(sku.priceCents) }}</span><span class="per">{{ $tp(cycleSuffix(sku.billingCycle)) }}</span>
+            </div>
+            <p class="mall-plan-desc">{{ sku.description }}</p>
+            <ul class="mall-plan-specs">
+              <li v-if="parseSpec(sku).quotaMb">{{ $tp('每月') }} {{ formatMbToGb(parseSpec(sku).quotaMb).replace(/\.0$/, '') }} GB</li>
+              <li v-if="parseSpec(sku).network">{{ parseSpec(sku).network }} {{ $tp('网络') }}</li>
+            </ul>
+          </div>
+          <el-button class="mall-plan-cta" @click="openAddDialog(sku)">{{ $tp('按此套餐录入 SIM 卡') }}</el-button>
+        </article>
+      </div>
+      <div v-else class="mall-empty">{{ $tp('暂无可选的流量套餐') }}</div>
+    </section>
 
-      <div class="pro-kpi-card">
-        <div class="pro-kpi-badge tone-amber"><el-icon><Warning /></el-icon></div>
-        <div>
-          <div class="pro-kpi-label">{{ $tp('即将耗尽 / 到期') }}</div>
-          <div class="pro-kpi-value-row">
-            <span class="pro-kpi-value">{{ summary.expiringOrNearLimitCount }}</span>
-            <span class="pro-kpi-unit">{{ $tp('张卡') }}</span>
-          </div>
-        </div>
-      </div>
+    <section class="mall-section is-fill">
+    <div class="mall-section-head">
+      <h2 class="mall-section-title">{{ $tp('SIM 卡') }}<span class="mall-section-note">{{ $tp('共') }} {{ cards.length }} {{ $tp('条') }}</span></h2>
     </div>
 
-    <div class="pro-surface">
+    <div class="pro-surface service-mall-body">
       <DeviceClassificationLayout
         protocol-type="VLSTREAM"
         :show-assignment="false"
@@ -45,7 +66,7 @@
       >
         <div class="pro-toolbar">
           <div class="pro-toolbar-left">
-            <el-button class="pro-btn-primary" @click="addDialog.visible = true">
+            <el-button class="pro-btn-primary" @click="openAddDialog()">
               <el-icon><Plus /></el-icon>
               <span>{{ $tp('新增 SIM 卡') }}</span>
             </el-button>
@@ -204,6 +225,7 @@
         </div>
       </DeviceClassificationLayout>
     </div>
+    </section>
 
     <el-dialog
       v-model="addDialog.visible"
@@ -222,6 +244,9 @@
             <el-option :label="$tp('中国联通')" value="中国联通" />
             <el-option :label="$tp('中国电信')" value="中国电信" />
           </el-select>
+        </el-form-item>
+        <el-form-item :label="$tp('套餐名称')">
+          <el-input v-model="addDialog.form.planLabel" :placeholder="$tp('留空将按月配额自动命名')" />
         </el-form-item>
         <el-form-item :label="$tp('月配额 (MB)')">
           <el-input-number v-model="addDialog.form.monthlyQuotaMb" :min="1024" :step="10240" />
@@ -304,7 +329,7 @@
       v-model="carrierDrawer.visible"
       :title="$tp('运营商 HTTP 用量查询通道配置')"
       size="520px"
-      class="pro-drawer"
+      class="pro-drawer service-mall-drawer"
     >
       <el-alert
         type="info"
@@ -387,12 +412,15 @@
 
 <script setup>
 import '@/assets/style/pro-design.scss'
+import './service-mall.scss'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Odometer, Plus, Postcard, RefreshRight, Search, Setting, VideoCamera, Warning } from '@element-plus/icons-vue'
+import { Plus, RefreshRight, Search, Setting, VideoCamera } from '@element-plus/icons-vue'
+import { activePlans, cycleSuffix, featuredPlanIndex, parseSpec, planTitle, priceYuan } from './mallPlans'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
 import {
   createTrafficCard,
+  getMallCatalog,
   getSimCarrierConfig,
   getTrafficCards,
   getTrafficSummary,
@@ -429,6 +457,7 @@ const addDialog = reactive({
     carrier: '中国移动',
     monthlyQuotaMb: 51200,
     usedMb: 0,
+    planLabel: '',
     deviceId: '',
     deviceName: ''
   }
@@ -649,8 +678,36 @@ async function runCarrierConfigTest() {
   }
 }
 
+const catalog = ref([])
+const plans = computed(() => activePlans(catalog.value))
+const featuredIndex = computed(() => featuredPlanIndex(plans.value))
+
+async function loadCatalog() {
+  try {
+    const res = await getMallCatalog('TRAFFIC_PLAN')
+    catalog.value = Array.isArray(res?.data) ? res.data : []
+  } catch {
+    catalog.value = []
+  }
+}
+
+function openAddDialog(sku) {
+  const quotaMb = Number(parseSpec(sku).quotaMb || 0)
+  Object.assign(addDialog.form, {
+    iccid: '',
+    carrier: '中国移动',
+    monthlyQuotaMb: quotaMb > 0 ? quotaMb : 51200,
+    usedMb: 0,
+    planLabel: sku?.name || '',
+    deviceId: '',
+    deviceName: ''
+  })
+  addDialog.visible = true
+}
+
 onMounted(() => {
   void loadAll()
+  void loadCatalog()
 })
 </script>
 

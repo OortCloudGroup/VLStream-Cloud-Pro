@@ -1,53 +1,66 @@
 <template>
-  <div class="pro-page">
-    <!-- 4 MasterGo KPI Cards (with §3 fixed unit: 台 & real storage bytes) -->
-    <div class="pro-kpi-grid cols-4">
-      <div class="pro-kpi-card">
-        <div class="pro-kpi-badge tone-blue"><el-icon><Monitor /></el-icon></div>
-        <div>
-          <div class="pro-kpi-label">{{ $tp('已开通设备') }}</div>
-          <div class="pro-kpi-value-row">
-            <span class="pro-kpi-value">{{ summary.activatedDeviceCount }}</span>
-            <span class="pro-kpi-unit">{{ $tp('台') }}</span>
-          </div>
-        </div>
+  <div class="pro-page service-mall-page">
+    <header class="mall-hero">
+      <div class="mall-hero-main">
+        <h1 class="mall-hero-title">{{ $tp('云存储') }}</h1>
+        <p class="mall-hero-desc">{{ $tp('为摄像机开通云端录像，按保存天数选择套餐，到期前可续费。') }}</p>
       </div>
-
-      <div class="pro-kpi-card">
-        <div class="pro-kpi-badge tone-green"><el-icon><CircleCheck /></el-icon></div>
-        <div>
-          <div class="pro-kpi-label">{{ $tp('服务中') }}</div>
-          <div class="pro-kpi-value-row">
-            <span class="pro-kpi-value">{{ summary.activeServiceCount }}</span>
-            <span class="pro-kpi-unit">{{ $tp('台') }}</span>
-          </div>
+      <dl class="mall-metrics">
+        <div class="mall-metric">
+          <dt><i class="mall-dot" />{{ $tp('已开通设备') }}</dt>
+          <dd><span class="num">{{ summary.activatedDeviceCount }}</span><span class="unit">{{ $tp('台') }}</span></dd>
         </div>
-      </div>
-
-      <div class="pro-kpi-card">
-        <div class="pro-kpi-badge tone-amber"><el-icon><Warning /></el-icon></div>
-        <div>
-          <div class="pro-kpi-label">{{ $tp('即将到期') }}</div>
-          <div class="pro-kpi-value-row">
-            <span class="pro-kpi-value">{{ summary.expiringSoonCount }}</span>
-            <span class="pro-kpi-unit">{{ $tp('台') }}</span>
-          </div>
+        <div class="mall-metric">
+          <dt><i class="mall-dot tone-green" />{{ $tp('服务中') }}</dt>
+          <dd><span class="num">{{ summary.activeServiceCount }}</span><span class="unit">{{ $tp('台') }}</span></dd>
         </div>
-      </div>
-
-      <div class="pro-kpi-card">
-        <div class="pro-kpi-badge tone-purple"><el-icon><Cloudy /></el-icon></div>
-        <div>
-          <div class="pro-kpi-label">{{ $tp('录像存储量') }}</div>
-          <div class="pro-kpi-value-row">
-            <span class="pro-kpi-value">{{ formattedStorage.num }}</span>
-            <span class="pro-kpi-unit">{{ formattedStorage.unit }}</span>
-          </div>
+        <div class="mall-metric">
+          <dt><i class="mall-dot tone-amber" />{{ $tp('即将到期') }}</dt>
+          <dd><span class="num">{{ summary.expiringSoonCount }}</span><span class="unit">{{ $tp('台') }}</span></dd>
         </div>
-      </div>
-    </div>
+        <div class="mall-metric">
+          <dt><i class="mall-dot tone-purple" />{{ $tp('录像存储量') }}</dt>
+          <dd><span class="num">{{ formattedStorage.num }}</span><span class="unit">{{ formattedStorage.unit }}</span></dd>
+        </div>
+      </dl>
+    </header>
 
-    <el-drawer v-model="strategyVisible" :title="$tp('云存储策略与 OSS 归档')" size="min(920px, 95vw)" append-to-body>
+    <section class="mall-section">
+      <div class="mall-section-head">
+        <h2 class="mall-section-title">{{ $tp('选择套餐') }}<span class="mall-section-note">{{ $tp('按路计费，每路摄像机一个套餐') }}</span></h2>
+      </div>
+      <div v-if="plans.length" class="mall-plans">
+        <article
+          v-for="(sku, idx) in plans"
+          :key="sku.skuCode"
+          class="mall-plan"
+          :class="{ 'is-featured': idx === featuredIndex }"
+        >
+          <div class="mall-plan-body">
+            <div class="mall-plan-top">
+              <span class="mall-plan-name" :title="sku.name">{{ planTitle(sku.name) }}</span>
+              <span v-if="idx === featuredIndex" class="mall-plan-tag">{{ $tp('推荐') }}</span>
+            </div>
+            <div class="mall-plan-price">
+              <span class="cur">¥</span><span class="num">{{ priceYuan(sku.priceCents) }}</span><span class="per">{{ $tp(cycleSuffix(sku.billingCycle)) }}</span>
+            </div>
+            <p class="mall-plan-desc">{{ sku.description }}</p>
+            <ul class="mall-plan-specs">
+              <li v-if="parseSpec(sku).retentionDays">{{ $tp('录像保存') }} {{ parseSpec(sku).retentionDays }} {{ $tp('天') }}</li>
+              <li v-if="parseSpec(sku).resolution">{{ parseSpec(sku).resolution }}</li>
+              <li v-if="parseSpec(sku).mode === 'CONTINUOUS'">{{ $tp('全天录像') }}</li>
+              <li v-if="sku.trialDays > 0">{{ $tp('可免费试用') }} {{ sku.trialDays }} {{ $tp('天') }}</li>
+            </ul>
+          </div>
+          <el-button class="mall-plan-cta" @click="openSubscribeDialog(sku.skuCode)">
+            {{ sku.trialDays > 0 ? $tp('免费试用') : $tp('立即开通') }}
+          </el-button>
+        </article>
+      </div>
+      <div v-else class="mall-empty">{{ $tp('暂无可开通的套餐') }}</div>
+    </section>
+
+    <el-drawer v-model="strategyVisible" :title="$tp('云存储策略与 OSS 归档')" size="min(920px, 95vw)" class="service-mall-drawer" append-to-body>
       <div class="pro-surface strategy-policy-box">
         <div class="strategy-section-head">
           <strong>{{ $tp('平台录像门禁策略') }}</strong>
@@ -78,7 +91,11 @@
         <el-table-column prop="archivedAt" :label="$tp('归档时间')" min-width="160" show-overflow-tooltip />
       </el-table>
     </el-drawer>
-    <div class="pro-surface">
+    <section class="mall-section is-fill">
+    <div class="mall-section-head">
+      <h2 class="mall-section-title">{{ $tp('已开通设备') }}<span class="mall-section-note">{{ $tp('共') }} {{ rows.length }} {{ $tp('条') }}</span></h2>
+    </div>
+    <div class="pro-surface service-mall-body">
       <DeviceClassificationLayout
         protocol-type="VLSTREAM"
         :show-assignment="false"
@@ -220,6 +237,7 @@
         </div>
       </DeviceClassificationLayout>
     </div>
+    </section>
 
     <el-dialog
       v-model="subscribeDialog.visible"
@@ -342,9 +360,11 @@
 
 <script setup>
 import '@/assets/style/pro-design.scss'
+import './service-mall.scss'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { CircleCheck, Cloudy, Monitor, Plus, RefreshRight, Search, Setting, VideoCamera, Warning } from '@element-plus/icons-vue'
+import { Plus, RefreshRight, Search, Setting, VideoCamera } from '@element-plus/icons-vue'
+import { activePlans, cycleSuffix, featuredPlanIndex, parseSpec, planTitle, priceYuan } from './mallPlans'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
 import {
   bindCloudStorageDevice,
@@ -440,6 +460,9 @@ const pagedRows = computed(() => {
   return rows.value.slice(start, start + pageSize.value)
 })
 
+const plans = computed(() => activePlans(catalog.value))
+const featuredIndex = computed(() => featuredPlanIndex(plans.value))
+
 const formattedStorage = computed(() => {
   const num = Number(summary.value.totalStorageBytes || 0)
   if (num >= 1024 ** 4) return { num: (num / (1024 ** 4)).toFixed(2), unit: 'TB' }
@@ -529,8 +552,13 @@ async function loadBillingStatus() {
   }
 }
 
-async function openSubscribeDialog() {
+async function openSubscribeDialog(skuCode) {
   await Promise.allSettled([ensureCatalogLoaded(), loadBillingStatus()])
+  const picked = typeof skuCode === 'string' ? catalog.value.find(item => item.skuCode === skuCode) : null
+  if (picked) {
+    subscribeDialog.skuCode = picked.skuCode
+    subscribeDialog.grantMode = Number(picked.trialDays || 0) > 0 ? 'FREE_TRIAL' : 'PAID_OORTCLOUD'
+  }
   subscribeDialog.visible = true
 }
 

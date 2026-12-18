@@ -8,85 +8,33 @@
 <template>
   <div class="workspace">
     <div class="main-content">
-      <!-- + -->
-      <div class="top-greeting">
-        <div class="greeting-stats-card">
-          <div class="greeting-weather">
-            <div class="user-greeting">
-              <h1>{{ greetingLine }}</h1>
-            </div>
-            <div class="weather-section">
-              <img class="weather-icon" src="@/assets/img/workbench/weather.png" alt="weather" />
-              <div class="weather-content">
-                <div class="weather-temp">{{ weatherTemp }}</div>
-                <div class="weather-info">
-                  <div class="date">{{ currentDate }}</div>
-                  <div class="day">{{ currentDay }}</div>
-                </div>
-              </div>
-            </div>
-          </div>
+      <section class="ws-banner">
+        <div class="ws-banner-greet">
+          <h1 class="ws-banner-title">{{ greetingLine }}</h1>
+          <p class="ws-banner-meta">
+            <img class="ws-weather-icon" src="@/assets/img/workbench/weather.png" alt="" />
+            <span class="ws-weather-temp">{{ weatherTemp }}</span>
+            <span>{{ currentDate }}</span>
+            <span>{{ currentDay }}</span>
+          </p>
+        </div>
 
-          <div v-loading="approvalLoading" class="stats-section">
-            <div class="stat-card">
-              <div class="stat-label">{{ tp('待审批') }}</div>
-              <div class="stat-value-row">
-                <span class="stat-number">{{ approvalSummary.pendingCount }}</span>
-                <span class="stat-change">
-                  {{ tp('相较昨日') }}
-                  <em :class="approvalSummary.pendingDeltaYesterday >= 0 ? 'up' : 'down'">
-                    {{ formatDelta(approvalSummary.pendingDeltaYesterday) }}
-                  </em>
-                </span>
-              </div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-label">{{ tp('已审批') }}</div>
-              <div class="stat-value-row">
-                <span class="stat-number">{{ approvalSummary.approvedCount }}</span>
-                <span class="stat-change">
-                  {{ tp('相较昨日') }}
-                  <em :class="approvalSummary.approvedDeltaYesterday >= 0 ? 'up' : 'down'">
-                    {{ formatDelta(approvalSummary.approvedDeltaYesterday) }}
-                  </em>
-                </span>
-              </div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-label">{{ tp('所有申请') }}</div>
-              <div class="stat-value-row">
-                <span class="stat-number">{{ approvalSummary.totalCount }}</span>
-                <span class="stat-change">
-                  {{ tp('相较昨日') }}
-                  <em :class="approvalSummary.totalDeltaYesterday >= 0 ? 'up' : 'down'">
-                    {{ formatDelta(approvalSummary.totalDeltaYesterday) }}
-                  </em>
-                </span>
-              </div>
+        <div v-loading="approvalLoading" class="ws-banner-stats">
+          <div v-for="stat in approvalStats" :key="stat.label" class="ws-stat">
+            <div class="ws-stat-label">{{ tp(stat.label) }}</div>
+            <div class="ws-stat-number">{{ stat.value }}</div>
+            <div class="ws-stat-change">
+              {{ tp('相较昨日') }}
+              <em :class="stat.delta >= 0 ? 'up' : 'down'">{{ formatDelta(stat.delta) }}</em>
             </div>
           </div>
         </div>
 
-        <div class="vlstream-card">
-          <div class="card-content">
-            <div class="card-text">
-              <h3>VLStream Cloud</h3>
-              <el-button
-                type="primary"
-                size="small"
-                class="guide-btn"
-                tag="a"
-                :href="guideUrl"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {{ tp('查看引导手册') }}
-              </el-button>
-            </div>
-            <img class="guide-illustration" src="@/assets/img/workbench/guide_illustration.png" alt="guide" />
-          </div>
+        <div class="ws-banner-guide">
+          <img class="ws-guide-illustration" src="@/assets/img/workbench/guide_illustration.png" alt="" />
+          <a class="ws-guide-link" :href="guideUrl" target="_blank" rel="noopener noreferrer">{{ tp('查看引导手册') }}</a>
         </div>
-      </div>
+      </section>
 
       <!-- in can -->
       <div class="content-section">
@@ -408,6 +356,12 @@ const formatDelta = (delta) => {
   return num >= 0 ? `▲ ${num}` : `▼ ${Math.abs(num)}`
 }
 
+const approvalStats = computed(() => [
+  { label: '待审批', value: approvalSummary.value.pendingCount, delta: Number(approvalSummary.value.pendingDeltaYesterday || 0) },
+  { label: '已审批', value: approvalSummary.value.approvedCount, delta: Number(approvalSummary.value.approvedDeltaYesterday || 0) },
+  { label: '所有申请', value: approvalSummary.value.totalCount, delta: Number(approvalSummary.value.totalDeltaYesterday || 0) }
+])
+
 const handleDetail = (row) => {
   selectedApproval.value = row
   approvalDetailVisible.value = true
@@ -517,8 +471,8 @@ onBeforeUnmount(() => {
 }
 
 .workspace {
-  padding: 16px;
-  background-color: #f4f7f9;
+  padding: 20px 24px 28px;
+  background-color: #ffffff;
   min-height: 100%;
   box-sizing: border-box;
 }
@@ -533,289 +487,202 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
 }
 
-.top-greeting {
+.ws-banner {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 32%);
-  gap: 16px;
-  margin-bottom: 16px;
-  min-height: 160px;
-}
-
-.greeting-stats-card {
-  min-width: 0;
+  grid-template-columns: minmax(220px, 0.9fr) minmax(0, 1.5fr) auto;
+  align-items: center;
+  gap: 24px clamp(24px, 3vw, 56px);
+  min-height: 176px;
+  margin-bottom: 32px;
+  padding: 28px 8px 28px 36px;
+  border-radius: 20px;
+  background: #eef3fd;
   overflow: hidden;
-  background: #fff;
-  border-radius: 10px;
-  padding: 24px;
-  display: grid;
-  grid-template-columns: minmax(190px, .85fr) minmax(0, 2fr);
-  align-items: center;
-  justify-content: space-between;
-  gap: clamp(18px, 2vw, 32px);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
 }
 
-.greeting-weather {
+.ws-banner-greet {
   min-width: 0;
 }
 
-.user-greeting h1 {
-  margin: 0 0 27px;
-  font-size: 16px;
-  font-weight: bold;
-  letter-spacing: 0.85px;
-  color: #323233;
-}
-
-.weather-section {
-  display: flex;
-  align-items: center;
-  gap: 25px;
-}
-
-.weather-icon {
-  width: 55px;
-  height: 64px;
-  flex-shrink: 0;
-}
-
-.weather-content{
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-}
-
-.weather-temp {
+.ws-banner-title {
+  margin: 0;
+  color: #0e2a5a;
   font-size: 24px;
-  font-weight: bold;
-  letter-spacing: 1.28px;
-  color: #323233;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.5px;
 }
 
-.weather-info{
+.ws-banner-meta {
   display: flex;
   align-items: center;
-  gap: 18px;
-}
-
-.weather-info .date {
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 14px 0 0;
+  color: #5f6f8a;
   font-size: 14px;
   line-height: 20px;
-  color: #999999;
 }
 
-.weather-info .day {
-  font-size: 14px;
-  letter-spacing: 0.75px;
-  color: #999999;
+.ws-weather-icon {
+  width: 26px;
+  height: 30px;
+  object-fit: contain;
+  margin-right: -6px;
 }
 
-.stats-section {
+.ws-weather-temp {
+  color: #0e2a5a;
+  font-weight: 600;
+}
+
+.ws-banner-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: center;
-  gap: clamp(12px, 1.5vw, 24px);
+  gap: 16px clamp(16px, 2vw, 40px);
   min-width: 0;
 }
 
-.stat-card {
+.ws-stat {
   min-width: 0;
-  text-align: left;
 }
 
-.stat-label {
+.ws-stat-label {
+  color: #5f6f8a;
   font-size: 14px;
-  line-height: 22px;
-  letter-spacing: 0.75px;
-  color: #646566;
-  margin-bottom: 10px;
+  line-height: 20px;
 }
 
-.stat-value-row {
-  display: grid;
-  grid-template-columns: auto;
-  align-items: start;
-  gap: 2px;
-}
-
-.stat-number {
+.ws-stat-number {
+  margin-top: 6px;
+  color: #0e2a5a;
+  font-family: "Bahnschrift", "DIN Alternate", "Segoe UI", var(--vls-locale-font, sans-serif);
   font-size: 40px;
-  font-weight: bold;
-  line-height: normal;
-  letter-spacing: 0px;
-  color: #323233;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
-.stat-change {
-  font-size: 14px;
-  line-height: 24px;
-  letter-spacing: 0.75px;
-  color: #969799;
-  font-style: normal;
-  white-space: normal;
+.ws-stat-change {
+  margin-top: 8px;
+  color: #8792a6;
+  font-size: 12px;
+  line-height: 18px;
   overflow-wrap: anywhere;
 }
 
-.stat-change em {
-  font-style: normal;
-  font-weight: 500;
+.ws-stat-change em {
   margin-left: 2px;
-}
-
-.stat-change .up {
-  color: #f56c6c;
-}
-
-.stat-change .down {
-  color: #67c23a;
-}
-
-.vlstream-card {
-  width: auto;
-  min-width: 0;
-  border-radius: 10px;
-  position: relative;
-  overflow: hidden;
-  padding: 24px;
-  background-color: #fff;
-}
-
-.card-content {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  position: relative;
-  z-index: 1;
-  border-radius: 4px;
-  background: url(@/assets/img/workbench/guide_bg.png);
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
-}
-
-.card-text{
-  min-width: 0;
-  margin-inline-start: 24px;
-}
-
-.card-text h3 {
-  font-size: 18px;
-  font-weight: bold;
-  line-height: normal;
-  letter-spacing: 0.96px;
-  color: #323233;
-  margin-bottom: 10px;
-}
-
-.guide-btn {
-  width: 88px;
-  height: 24px;
-  background: #2278FF;
-  border: none;
-  border-radius: 1px;
-  padding: 3px 6px;
-  font-size: 12px;
+  font-style: normal;
   font-weight: 600;
-  color: #FFFFFF;
 }
 
-.guide-btn:hover {
-  background: #0040e6;
+.ws-stat-change .up {
+  color: #e5484d;
 }
 
-.guide-illustration {
-  width: 174px;
+.ws-stat-change .down {
+  color: #16a34a;
+}
+
+.ws-banner-guide {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  align-self: stretch;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.ws-guide-illustration {
+  width: clamp(150px, 14vw, 210px);
   height: auto;
+  margin: -12px 0 -28px;
   object-fit: contain;
-  flex-shrink: 0;
   mix-blend-mode: multiply;
-  margin-inline-end: 14px;
-  margin-bottom: -6px;
+}
+
+.ws-guide-link {
+  position: absolute;
+  left: -8px;
+  bottom: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 16px;
+  background: #0e2a5a;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.18s ease;
+}
+
+.ws-guide-link:hover,
+.ws-guide-link:focus-visible {
+  background: var(--el-color-primary, #4086F5);
 }
 
 @media (max-width: 1180px) {
-  .top-greeting {
-    grid-template-columns: minmax(0, 1fr) minmax(260px, 30%);
+  .ws-banner {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    padding-right: 28px;
+  }
+
+  .ws-banner-guide {
+    display: none;
   }
 
   .content-section {
     grid-template-columns: minmax(0, 1fr) minmax(260px, 30%);
-  }
-
-  .guide-illustration {
-    width: 130px;
-  }
-
-  .greeting-stats-card {
-    grid-template-columns: minmax(170px, .75fr) minmax(0, 2fr);
-    padding: 20px;
   }
 }
 
 @media (max-width: 960px) {
-  .top-greeting {
+  .ws-banner {
     grid-template-columns: 1fr;
+    padding: 24px;
   }
 
   .content-section {
     grid-template-columns: 1fr;
   }
-
-  .devices-panel {
-    height: auto;
-    max-height: 320px;
-  }
-
-  .vlstream-card {
-    min-height: 150px;
-  }
-
-  .greeting-stats-card {
-    grid-template-columns: 1fr;
-  }
 }
+
 
 .content-section {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(320px, 32%);
-  gap: 16px;
-  margin-bottom: 16px;
-  min-height: 276px;
+  gap: 24px 32px;
+  margin-bottom: 28px;
+  min-height: 260px;
 }
 
 .functions-panel {
   flex: 1;
   min-width: 0;
-  background: #fff;
-  border-radius: 10px;
-  padding: 20px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  background: transparent;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
 }
 
 .panel-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 
 .panel-header h3 {
   margin: 0;
-  font-size: 16px;
-  line-height: 22px;
-  color: #333333;
-  font-weight: normal;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.panel-header h3::before {
-  content: '';
-  display: inline-block;
-  width: 4px;
-  height: 18px;
-  background: #2278FF;
+  font-size: 17px;
+  line-height: 24px;
+  color: #1f2a3d;
+  font-weight: 600;
 }
 
 .more-link {
@@ -840,7 +707,7 @@ onBeforeUnmount(() => {
 }
 
 .function-card:hover {
-  background-color: #f5f8ff;
+  background-color: #f6f9ff;
   transform: translateY(-2px);
 }
 
@@ -856,8 +723,8 @@ onBeforeUnmount(() => {
   font-weight: normal;
   line-height: normal;
   text-align: center;
-  letter-spacing: 0.96px;
-  color: #323233;
+  letter-spacing: 0.5px;
+  color: #1f2a3d;
   white-space: nowrap;
 }
 
@@ -866,11 +733,11 @@ onBeforeUnmount(() => {
   flex-direction: column;
   width: auto;
   min-width: 0;
-  height: 276px;
-  background: #fff;
-  border-radius: 10px;
-  padding: 20px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  height: 260px;
+  background: transparent;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
 }
 
 .devices-list {
@@ -885,12 +752,15 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 0;
-  border-bottom: 1px solid #f0f0f0;
+  gap: 8px;
+  padding: 10px 8px;
+  border-radius: 8px;
+  border-bottom: none;
+  transition: background-color 0.18s ease;
 }
 
-.device-item:last-child {
-  border-bottom: none;
+.device-item:hover {
+  background-color: #f6f9ff;
 }
 
 .device-info {
@@ -909,7 +779,7 @@ onBeforeUnmount(() => {
 }
 
 .device-name {
-  color: #1a1a1a;
+  color: #1f2a3d;
   font-size: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -923,8 +793,8 @@ onBeforeUnmount(() => {
   height: 28px;
   padding: 0 12px;
   border: none;
-  border-radius: 4px;
-  background: #1a53ff;
+  border-radius: 14px;
+  background: var(--el-color-primary, #4086F5);
   color: #fff;
   font-size: 13px;
   cursor: pointer;
@@ -940,15 +810,15 @@ onBeforeUnmount(() => {
 }
 
 .play-btn:hover {
-  background: #0040e6;
+  background: var(--el-color-primary-dark-2, #336BC4);
 }
 
 .approval-panel {
   flex: 1;
-  background: #fff;
-  border-radius: 10px;
-  padding: 20px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  background: transparent;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
 }
 
 .table-container {
@@ -974,7 +844,7 @@ onBeforeUnmount(() => {
 }
 
 .operate-box .new_table_svg_group {
-  color: #1a53ff;
+  color: var(--el-color-primary, #4086F5);
   cursor: pointer;
 }
 
@@ -983,31 +853,91 @@ onBeforeUnmount(() => {
 }
 
 :deep(.approval-table) {
+  --el-table-border-color: transparent;
+  --el-table-header-bg-color: #ffffff;
+  --el-table-row-hover-bg-color: #f6f9ff;
   font-size: 14px;
   color: #333;
+  background: transparent;
+  border-radius: 0;
 }
 
-:deep(.approval_header_cell) {
-  background-color: #f5f8fc !important;
-  color: #333 !important;
-  font-weight: 600 !important;
-  border-bottom: 1px solid #eef2f6 !important;
+/* Pure-white header with a single hairline; beats the global #F7F8FB !important rules. */
+.approval-panel :deep(.approval-table .el-table__header .el-table__cell),
+.approval-panel :deep(.approval-table th.is-right.el-table-fixed-column--right.el-table__cell) {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  color: #8a94a6 !important;
+  font-weight: 500 !important;
+  font-size: 13px !important;
+  border-bottom: 1px solid #eef1f6 !important;
+  border-right: none !important;
 }
 
-:deep(.approval-table .el-table__row:hover > td) {
-  background-color: #f5f9ff !important;
+.approval-panel :deep(.approval-table .el-table__header .el-table__cell .cell) {
+  background: transparent !important;
+  color: #8a94a6 !important;
+  font-weight: 500 !important;
+}
+
+.approval-panel :deep(.approval-table td.el-table__cell) {
+  border-bottom: none !important;
+  border-right: none !important;
+}
+
+.approval-panel :deep(.approval-table .el-table__body tr:hover > td.el-table__cell) {
+  background-color: #f6f9ff !important;
 }
 
 :deep(.approval-table .el-table__body tr.current-row > td) {
   background-color: #eef5ff !important;
 }
 
-:deep(.approval-table td.el-table__cell) {
-  border-bottom: 1px solid #f0f2f5;
+.approval-panel :deep(.approval-table::before),
+.approval-panel :deep(.approval-table .el-table__inner-wrapper::before) {
+  display: none !important;
 }
 
-:deep(.approval-table::before) {
-  display: none;
+@media (max-width: 1480px) {
+  .workspace {
+    padding: 18px 20px 24px;
+  }
+
+  .ws-banner {
+    margin-bottom: 26px;
+    padding: 24px 8px 24px 28px;
+  }
+
+  .ws-banner-title {
+    font-size: 22px;
+  }
+
+  .ws-stat-number {
+    font-size: 34px;
+  }
+
+  .content-section {
+    gap: 20px 24px;
+    margin-bottom: 24px;
+  }
+}
+
+/* Repeated after the base .content-section rule so the narrower layouts actually win. */
+@media (max-width: 1180px) {
+  .content-section {
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 30%);
+  }
+}
+
+@media (max-width: 960px) {
+  .content-section {
+    grid-template-columns: 1fr;
+  }
+
+  .devices-panel {
+    height: auto;
+    max-height: 320px;
+  }
 }
 </style>
 
