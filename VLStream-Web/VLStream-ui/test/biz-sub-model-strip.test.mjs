@@ -211,3 +211,27 @@ test('DeviceModelEditor.vue enforces 3-tier layout and routes all 4 working tabs
     )
   }
 })
+
+test('pro underline tabs and DeviceModelEditor remove section divider lines', () => {
+  const proDesign = readFileSync(
+    new URL('../src/assets/style/pro-design.scss', import.meta.url),
+    'utf8'
+  )
+  const tabsBlock = proDesign.match(/\.pro-underline-tabs\s*\{[\s\S]*?\}/)?.[0] || ''
+  assert.ok(tabsBlock, 'expected .pro-underline-tabs block in pro-design.scss')
+  assert.ok(tabsBlock.includes('border-bottom: none;'), 'expected border-bottom: none on .pro-underline-tabs')
+  assert.equal(/border-bottom:\s*1px\b/.test(tabsBlock), false)
+
+  const editor = readFileSync(
+    new URL('../src/views/VideoAggregation/DeviceModelEditor.vue', import.meta.url),
+    'utf8'
+  )
+  for (const selector of ['.dme-detail-card', '.dme-detail-body', '.dme-detail-footer', '.m2m-ref-panel']) {
+    const escaped = selector.replace(/\./g, '\\.')
+    const block = editor.match(new RegExp(`${escaped}\\s*\\{[\\s\\S]*?\\}`))?.[0] || ''
+    assert.ok(block, `expected ${selector} block in DeviceModelEditor.vue`)
+    assert.equal(/border-(top|bottom):\s*1px\b/.test(block), false, `${selector} should not define 1px divider border`)
+  }
+  const protoTreeBlock = editor.match(/\.dme-page\s+\.pro-proto-tree\s*\{[\s\S]*?\}/)?.[0] || ''
+  assert.ok(protoTreeBlock.includes('border-right: none;'), 'expected border-right: none on .dme-page .pro-proto-tree')
+})

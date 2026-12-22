@@ -987,7 +987,7 @@
                         {{ $tp('试跑') }}
                       </el-button>
                       <el-button
-                        v-if="isLuaCodecScript(codec)"
+                        v-if="canOpenInLuaEditor(codec)"
                         link
                         type="primary"
                         size="small"
@@ -1026,10 +1026,22 @@
                       ? {{ $tp('协议标签规则') }}
                     </el-button>
                   </div>
-                  <div class="tag-preview-box">
-                    <span class="tag-preview-label">{{ $tp('当前协议') }}：</span>
-                    <code>{{ compiledProtoTagString || '[H:#AA] [S:,] [D?] [TE:0D0A]' }}</code>
+                  <div class="tag-preview-box tag-preview-flex">
+                    <div class="tag-preview-main">
+                      <span class="tag-preview-label">{{ $tp('当前协议') }}：</span>
+                      <code>{{ compiledProtoTagString || '[H:#AA] [S:,] [D?] [TE:0D0A]' }}</code>
+                      <span class="pro-status-pill is-green" style="margin-left: 8px">{{ $tp('底层统一由 Lua 沙箱编译执行') }}</span>
+                    </div>
+                    <div class="tag-preview-actions">
+                      <el-button link type="primary" size="small" @click="showProtoTagLuaPreview = !showProtoTagLuaPreview">
+                        {{ showProtoTagLuaPreview ? $tp('收起 Lua 预览') : $tp('查看生成的 Lua') }}
+                      </el-button>
+                      <el-button link type="primary" size="small" @click="openProtoTagsInLuaEditor">
+                        {{ $tp('转入 Lua 编辑器') }}
+                      </el-button>
+                    </div>
                   </div>
+                  <pre v-if="showProtoTagLuaPreview" class="pro-dark-terminal tag-lua-preview">{{ protoTagLuaPreview }}</pre>
 
                   <div class="proto-token-editor">
                     <div v-if="!protoTags.length" class="hint-caption">
@@ -1071,7 +1083,7 @@
                     </el-select>
                     <div class="pro-pill-group">
                       <button type="button" class="pro-pill-item" @click="saveProtoTagsAsCodec">
-                        {{ $tp('保存为规则') }}
+                        {{ $tp('保存为 Lua 规则') }}
                       </button>
                       <span class="pro-pill-divider" />
                       <button type="button" class="pro-pill-item" @click="clearProtoTags">
@@ -1194,7 +1206,9 @@
                           {{ $tp('执行试跑解析') }}
                         </el-button>
                         <span v-if="dryRun.result" class="pro-status-pill" :class="dryRun.result.success ? 'is-green' : 'is-red'">
-                          {{ dryRun.result.success ? `${$tp('解析成功')} · ${dryRun.result.elapsedMs ?? 0}ms` : $tp('校验失败') }}
+                          {{ dryRun.result.success
+                            ? `${$tp(dryRun.result.executionEngine === 'LUA' ? 'Lua 沙箱执行' : '解析成功')} · ${dryRun.result.elapsedMs ?? 0}ms`
+                            : $tp('校验失败') }}
                         </span>
                       </div>
                     </div>
@@ -1216,6 +1230,10 @@
                         </span>
                       </div>
                       <pre class="pro-dark-terminal dryrun-output-box">{{ dryRunOutputText }}</pre>
+                      <details v-if="dryRun.result?.compiledLua" class="dryrun-lua-details">
+                        <summary>{{ $tp('查看本次执行的 Lua 代码') }}</summary>
+                        <pre class="pro-dark-terminal dryrun-lua-box">{{ dryRun.result.compiledLua }}</pre>
+                      </details>
                     </div>
                   </div>
                 </div>
@@ -1853,7 +1871,7 @@
                   </div>
                 </div>
 
-                <div class="pro-surface" style="padding: 14px; margin-bottom: 14px; border: 1px solid #e2e8f0">
+                <div class="pro-surface dme-upload-surface" style="padding: 14px; margin-bottom: 14px">
                   <div class="pro-section-title" style="margin-bottom: 10px">{{ $tp('真实文件上传与完整性校验') }}</div>
                   <div class="meta-row" style="flex-wrap: wrap; gap: 10px">
                     <el-select v-model="fileUploadForm.deviceId" clearable :placeholder="$tp('关联设备（可选）')" style="width: 210px">
@@ -3576,7 +3594,7 @@ import {
   resolveSubModelLabel
 } from '@/utils/bizSubModelStrip.mjs'
 import { isSafeCodecText, readCodecText } from '@/utils/iotGateway.mjs'
-import { isLuaCodecScript } from '@/utils/iotLuaBuilder.mjs'
+import { compileProtoTagsPreviewLua, isLuaCodecScript } from '@/utils/iotLuaBuilder.mjs'
 import {
   Aim,
   ArrowDown,
@@ -3619,6 +3637,7 @@ import {
   deleteOpenApp,
   detachIotProductSubModel,
   createOpenApp,
+  compileIotCodecToLua,
   dryRunIotCodec,
   generateIotModelDescriptionWithOortCloud,
   generateIotTslWithOortCloud,
@@ -3945,6 +3964,7 @@ const videoIntegration = ref(null)
 const feedResult = ref(null)
 const protoTags = ref([])
 const presetProtoKey = ref('')
+const showProtoTagLuaPreview = ref(false)
 let protoTagSeq = 1
 
 const iconLibraryDialog = reactive({ visible: false })
@@ -5178,23 +5198,62 @@ function applyPresetProtocol(key) {
   }
 }
 
+const protoTagLuaPreview = computed(() =>
+  compileProtoTagsPreviewLua(compiledProtoTagString.value || '[H:#AA] [S:,] [D?] [TE:0D0A]', dryRun.mappingJson)
+)
+
 async function saveProtoTagsAsCodec() {
   const compiled = compiledProtoTagString.value.trim()
   if (!compiled) {
     ElMessage.warning(tp('请先添加协议标签序列'))
     return
   }
-  await saveIotCodec(activeWorkingProductId.value, {
-    name: `${tp('协议标签解析规则')} (${selectedProtocol.value})`,
+  const compiledRes = await compileIotCodecToLua(activeWorkingProductId.value, {
     codecType: 'TAG_RULE',
-    direction: 'UP',
-    enabled: 1,
     scriptContent: compiled,
     mappingJson: String(dryRun.mappingJson || '').trim() || '{}'
   })
-  ElMessage.success(tp('协议标签规则已保存并同步到解释器'))
+  const luaScript = compiledRes?.data?.luaScript
+  if (!luaScript) {
+    ElMessage.error(tp('协议标签编译 Lua 失败'))
+    return
+  }
+  await saveIotCodec(activeWorkingProductId.value, {
+    name: `${tp('协议标签解析规则')} (${selectedProtocol.value})`,
+    codecType: 'SANDBOX_SCRIPT',
+    direction: 'UPLINK',
+    enabled: 1,
+    scriptContent: luaScript,
+    mappingJson: '{}'
+  })
+  ElMessage.success(tp('已编译为 Lua 规则并保存到解释器'))
   const res = await listIotCodecs(activeWorkingProductId.value)
   codecs.value = res?.data || []
+}
+
+async function openProtoTagsInLuaEditor() {
+  const rule = compiledProtoTagString.value.trim() || '[H:#AA] [S:,] [D?] [TE:0D0A]'
+  const compiledRes = await compileIotCodecToLua(activeWorkingProductId.value, {
+    codecType: 'TAG_RULE',
+    scriptContent: rule,
+    mappingJson: String(dryRun.mappingJson || '').trim() || '{}'
+  })
+  const luaScript = compiledRes?.data?.luaScript
+  if (!luaScript) return
+  const sampleFormat = (rule.includes('[HE:') || rule.includes('[DE[') || rule.includes('[CRC')) ? 'HEX' : 'ASCII'
+  const samplePayload = (dryRun.payload?.trim() && dryRun.payloadFormat === sampleFormat)
+    ? dryRun.payload
+    : (sampleFormat === 'ASCII' ? '#AA,26.5,60\r\n' : '55 00 01 09 02 58 DD 7A')
+  recordFromSubTab.value = 'lua'
+  await nextTick()
+  luaEditorRef.value?.loadCodec({
+    id: '',
+    name: `${tp('协议标签解析规则')} (${selectedProtocol.value})`,
+    direction: 'UPLINK',
+    scriptContent: luaScript,
+    sampleFormat,
+    samplePayload
+  })
 }
 
 function openBatchTagDialog() {
@@ -7092,10 +7151,38 @@ function onSelectProtocolItem(key) {
   }
 }
 
+function canOpenInLuaEditor(codec) {
+  const type = String(codec?.codecType || '').toUpperCase()
+  return isLuaCodecScript(codec) || type === 'TAG_RULE' || type === 'PROTO_TAG' || type === 'JSONPATH'
+}
+
 async function openCodecInLuaEditor(codec) {
+  let targetCodec = codec
+  const type = String(codec?.codecType || '').toUpperCase()
+  if (!isLuaCodecScript(codec) && (type === 'TAG_RULE' || type === 'PROTO_TAG' || type === 'JSONPATH')) {
+    const compiledRes = await compileIotCodecToLua(activeWorkingProductId.value, {
+      codecType: type,
+      scriptContent: codec.scriptContent || '',
+      mappingJson: codec.mappingJson || '{}'
+    })
+    const luaScript = compiledRes?.data?.luaScript
+    if (!luaScript) return
+    const sampleFormat = type === 'JSONPATH'
+      ? 'JSON'
+      : (String(codec.scriptContent || '').includes('[HE:') ? 'HEX' : 'ASCII')
+    const samplePayload = sampleFormat === 'JSON'
+      ? JSON.stringify({ payload: { temp: 26.5, hum: 60 } }, null, 2)
+      : (sampleFormat === 'ASCII' ? '#AA,26.5,60\r\n' : '55 00 01 09 02 58 DD 7A')
+    targetCodec = {
+      ...codec,
+      scriptContent: luaScript,
+      sampleFormat,
+      samplePayload
+    }
+  }
   recordFromSubTab.value = 'lua'
   await nextTick()
-  luaEditorRef.value?.loadCodec(codec)
+  luaEditorRef.value?.loadCodec(targetCodec)
 }
 
 async function onLuaCodecSaved() {
@@ -7371,12 +7458,11 @@ onBeforeUnmount(() => {
   gap: 12px;
   margin-top: 24px;
   padding-top: 16px;
-  border-top: 1px solid #f1f5f9;
 }
 
 .trait-bar {
   background: #f8fafc;
-  border: 1px solid #eef2f7;
+  border: none;
   border-radius: 8px;
   padding: 10px 14px;
   margin-bottom: 16px;
@@ -7491,7 +7577,7 @@ onBeforeUnmount(() => {
 
 .notice-banner {
   background: #f0f6ff;
-  border: 1px solid #dbeafe;
+  border: none;
   color: #1e40af;
   padding: 10px 14px;
   border-radius: 8px;
@@ -7524,10 +7610,10 @@ onBeforeUnmount(() => {
 }
 
 .preview-card {
-  border: 1px solid #eef1f7;
+  border: none;
   border-radius: 8px;
   padding: 14px;
-  background: #fafbfd;
+  background: #f6f8fc;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -7548,7 +7634,7 @@ onBeforeUnmount(() => {
 .biz-split {
   display: grid;
   grid-template-columns: 185px 1fr;
-  gap: 16px;
+  gap: 20px;
   align-items: start;
 }
 
@@ -7615,6 +7701,49 @@ onBeforeUnmount(() => {
 .tag-preview-label {
   color: #64748b;
   margin-right: 8px;
+}
+
+.tag-preview-flex {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tag-preview-main,
+.tag-preview-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tag-lua-preview {
+  margin: -6px 0 14px;
+  max-height: 220px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.dryrun-lua-details {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #2468f2;
+}
+
+.dryrun-lua-details summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.dryrun-lua-box {
+  margin-top: 6px;
+  max-height: 200px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .tag-palette {
@@ -7989,7 +8118,7 @@ onBeforeUnmount(() => {
   margin-top: 16px;
   padding: 16px 18px;
   background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  border: none;
   border-radius: 10px;
 }
 
@@ -8063,9 +8192,8 @@ onBeforeUnmount(() => {
 }
 
 .m2m-ref-panel {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px dashed #cbd5e1;
+  margin-top: 24px;
+  padding-top: 0;
 }
 
 .m2m-ref-head {
@@ -8120,17 +8248,39 @@ onBeforeUnmount(() => {
   padding-bottom: 84px;
 }
 
+.dme-page > .pro-surface {
+  border: none;
+}
+
+.dme-page .pro-proto-tree {
+  border-right: none;
+  padding-right: 4px;
+}
+
+.dme-page .pro-view-card.is-secondary {
+  border-color: transparent;
+}
+
+.dme-page .pro-view-card.is-secondary:hover {
+  border-color: #2468f2;
+}
+
+.dme-upload-surface {
+  background: #f8fafc;
+  border: none;
+  box-shadow: none;
+}
+
 .dme-detail-card {
   background: transparent;
   border: none;
   border-radius: 0;
-  padding: 0 0 14px;
-  border-bottom: 1px solid #eef2f7;
-  margin-bottom: 14px;
+  padding: 0;
+  margin-bottom: 18px;
 }
 
 .dme-basic-tabs {
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .dme-detail-bar {
@@ -8257,9 +8407,8 @@ onBeforeUnmount(() => {
 }
 
 .dme-detail-body {
-  margin-top: 14px;
-  padding-top: 16px;
-  border-top: 1px solid #e6ecf5;
+  margin-top: 16px;
+  padding-top: 0;
 }
 
 .dme-detail-footer {
@@ -8268,8 +8417,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   margin-top: 8px;
-  padding-top: 12px;
-  border-top: 1px dashed #e2e8f0;
+  padding-top: 4px;
 }
 
 .dme-sub-banner {
@@ -8282,7 +8430,7 @@ onBeforeUnmount(() => {
   margin-bottom: 10px;
   border-radius: 8px;
   background: #f4f8ff;
-  border: 1px solid #d8e5ff;
+  border: none;
   font-size: 12px;
   color: #334155;
 }
@@ -8304,7 +8452,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: 10px;
+  margin-bottom: 14px;
 }
 
 .biz-model-chip {
@@ -8423,7 +8571,7 @@ onBeforeUnmount(() => {
   margin-bottom: 12px;
   border-radius: 8px;
   background: #f4f8ff;
-  border: 1px solid #d8e5ff;
+  border: none;
   font-size: 12px;
   color: #334155;
 }

@@ -5,6 +5,7 @@ import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.helper.TenantContextHolder;
+import com.ruoyi.vlstream.pro.iot.codec.IotPayloadCodecDecoder;
 import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
 import com.ruoyi.vlstream.pro.iot.entity.IotRuleAlarmLog;
 import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceMapper;
@@ -16,6 +17,7 @@ import com.ruoyi.vlstream.pro.iot.service.IotTslValidator;
 import com.ruoyi.vlstream.pro.iot.store.IotTelemetryStore;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -47,12 +49,24 @@ public class IotHttpIngestionController {
     private final IotTelemetryStore telemetryStore;
     private final IotRuleEngineService ruleEngineService;
 
+    @Autowired(required = false)
+    private IotPayloadCodecDecoder payloadCodecDecoder;
+
+    public ResponseEntity<Map<String, Object>> ingest(
+            String deviceId,
+            String deviceSecret,
+            String deviceProof,
+            String rawBody) {
+        return ingest(deviceId, deviceSecret, deviceProof, null, rawBody);
+    }
+
     @SaIgnore
     @PostMapping("/{deviceId}")
     public ResponseEntity<Map<String, Object>> ingest(
             @PathVariable("deviceId") String deviceId,
             @RequestHeader(value = "X-Device-Secret", required = false) String deviceSecret,
             @RequestHeader(value = "X-Device-Proof", required = false) String deviceProof,
+            @RequestHeader(value = "X-Payload-Format", required = false) String payloadFormat,
             @RequestBody(required = false) String rawBody) {
         if (StringUtils.isBlank(deviceId) || (StringUtils.isBlank(deviceSecret) && StringUtils.isBlank(deviceProof))) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
@@ -67,22 +81,43 @@ public class IotHttpIngestionController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(Collections.<String, Object>singletonMap("error", "设备凭证校验失败"));
         }
-        if (StringUtils.isBlank(rawBody) || !JSONUtil.isTypeJSONObject(rawBody)) {
+        if (StringUtils.isBlank(rawBody)) {
             return ResponseEntity.badRequest()
-                    .body(Collections.<String, Object>singletonMap("error", "请求体必须为有效 JSON 对象"));
+                    .body(Collections.<String, Object>singletonMap("error", "请求体不能为空"));
         }
 
         String previousTenant = TenantContextHolder.getTenantId();
         TenantContextHolder.setTenantId(device.getTenantId());
         try {
-            JSONObject root = JSONUtil.parseObj(rawBody);
-            JSONObject candidate = root.get("properties") instanceof JSONObject ? root.getJSONObject("properties") : root;
+            Map<String, Object> candidateMap = null;
+            if (payloadCodecDecoder != null) {
+                boolean isHex = "HEX".equalsIgnoreCase(StringUtils.trimToEmpty(payloadFormat));
+                byte[] rawBytes = isHex
+                        ? payloadCodecDecoder.parseHexPayload(rawBody)
+                        : rawBody.getBytes(StandardCharsets.UTF_8);
+                String rawText = isHex ? null : rawBody;
+                java.util.Optional<Map<String, Object>> decoded = payloadCodecDecoder.decodeWithActiveCodec(
+                        device.getTenantId(), device.getProductId(), rawBytes, rawText);
+                if (decoded.isPresent()) {
+                    candidateMap = decoded.get();
+                }
+            }
+            if (candidateMap == null) {
+                if (!JSONUtil.isTypeJSONObject(rawBody)) {
+                    return ResponseEntity.badRequest()
+                            .body(Collections.<String, Object>singletonMap("error", "请求体必须为有效 JSON 对象"));
+                }
+                JSONObject root = JSONUtil.parseObj(rawBody);
+                JSONObject candidate = root.get("properties") instanceof JSONObject ? root.getJSONObject("properties") : root;
+                candidateMap = new LinkedHashMap<String, Object>(candidate);
+            }
             String tslJson = productService.resolveEffectiveTslJson(device.getProductId(), device.getTenantId());
             Map<String, JSONObject> defs = tslValidator.indexProperties(tslJson);
             Map<String, Object> accepted = new LinkedHashMap<String, Object>();
-            for (String key : candidate.keySet()) {
+            for (Map.Entry<String, Object> entry : candidateMap.entrySet()) {
+                String key = entry.getKey();
                 JSONObject def = defs.get(key);
-                Object val = candidate.get(key);
+                Object val = entry.getValue();
                 if (def != null && !JSONUtil.isNull(val)) {
                     tslValidator.validatePropertyValue(key, def, val);
                     accepted.put(key, coerceValue(def.getStr("dataType"), val));

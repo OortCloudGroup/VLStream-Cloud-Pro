@@ -5,6 +5,7 @@ import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -1447,17 +1448,132 @@ public final class IotLuaSandboxEngine {
         bit.set("uint32le", (LuaFunc) (eval, args) -> Double.valueOf(ByteBuffer.wrap(readBytes(args, 4)).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL));
         bit.set("int32be", (LuaFunc) (eval, args) -> Double.valueOf(ByteBuffer.wrap(readBytes(args, 4)).order(ByteOrder.BIG_ENDIAN).getInt()));
         bit.set("int32le", (LuaFunc) (eval, args) -> Double.valueOf(ByteBuffer.wrap(readBytes(args, 4)).order(ByteOrder.LITTLE_ENDIAN).getInt()));
-        bit.set("float32be", (LuaFunc) (eval, args) -> Double.valueOf(finite(ByteBuffer.wrap(readBytes(args, 4)).order(ByteOrder.BIG_ENDIAN).getFloat())));
-        bit.set("float32le", (LuaFunc) (eval, args) -> Double.valueOf(finite(ByteBuffer.wrap(readBytes(args, 4)).order(ByteOrder.LITTLE_ENDIAN).getFloat())));
+        bit.set("float32be", (LuaFunc) (eval, args) -> Float.valueOf(finiteFloat(ByteBuffer.wrap(readBytes(args, 4)).order(ByteOrder.BIG_ENDIAN).getFloat())));
+        bit.set("float32le", (LuaFunc) (eval, args) -> Float.valueOf(finiteFloat(ByteBuffer.wrap(readBytes(args, 4)).order(ByteOrder.LITTLE_ENDIAN).getFloat())));
         bit.set("float32badc", (LuaFunc) (eval, args) -> {
             byte[] b = readBytes(args, 4);
             byte[] reordered = new byte[]{b[1], b[0], b[3], b[2]};
-            return Double.valueOf(finite(ByteBuffer.wrap(reordered).order(ByteOrder.BIG_ENDIAN).getFloat()));
+            return Float.valueOf(finiteFloat(ByteBuffer.wrap(reordered).order(ByteOrder.BIG_ENDIAN).getFloat()));
         });
         bit.set("float32cdab", (LuaFunc) (eval, args) -> {
             byte[] b = readBytes(args, 4);
             byte[] reordered = new byte[]{b[2], b[3], b[0], b[1]};
-            return Double.valueOf(finite(ByteBuffer.wrap(reordered).order(ByteOrder.BIG_ENDIAN).getFloat()));
+            return Float.valueOf(finiteFloat(ByteBuffer.wrap(reordered).order(ByteOrder.BIG_ENDIAN).getFloat()));
+        });
+
+        // Tag-rule helpers (1-based Lua indices)
+        bit.set("bytesMatch", (LuaFunc) (eval, args) -> {
+            require(args.size() >= 3 && args.get(0) instanceof LuaTable && args.get(2) instanceof LuaTable,
+                    "bit.bytesMatch 需要 (bytes, pos, pattern)");
+            LuaTable bytesTbl = (LuaTable) args.get(0);
+            int pos = (int) asLong(args.get(1));
+            LuaTable pat = (LuaTable) args.get(2);
+            return Boolean.valueOf(bytesMatchAt(bytesTbl, pos, pat));
+        });
+        bit.set("findBytes", (LuaFunc) (eval, args) -> {
+            require(args.size() >= 3 && args.get(0) instanceof LuaTable && args.get(2) instanceof LuaTable,
+                    "bit.findBytes 需要 (bytes, startPos, pattern)");
+            LuaTable bytesTbl = (LuaTable) args.get(0);
+            int start = (int) asLong(args.get(1));
+            LuaTable pat = (LuaTable) args.get(2);
+            int len = bytesTbl.arrayLength();
+            int patLen = pat.arrayLength();
+            if (start < 1 || patLen <= 0) return null;
+            for (int at = start; at + patLen - 1 <= len; at++) {
+                if (bytesMatchAt(bytesTbl, at, pat)) return Double.valueOf(at);
+            }
+            return null;
+        });
+        bit.set("isAutoSep", (LuaFunc) (eval, args) -> {
+            if (args.isEmpty() || args.get(0) == null) return Boolean.FALSE;
+            int b = (int) asLong(args.get(0));
+            return Boolean.valueOf(b == ',' || b == ';' || b == '\t' || b == ' ');
+        });
+        bit.set("findAutoSep", (LuaFunc) (eval, args) -> {
+            require(args.size() >= 2 && args.get(0) instanceof LuaTable, "bit.findAutoSep 需要 (bytes, startPos)");
+            LuaTable bytesTbl = (LuaTable) args.get(0);
+            int start = (int) asLong(args.get(1));
+            int len = bytesTbl.arrayLength();
+            if (start < 1) return null;
+            for (int at = start; at <= len; at++) {
+                int b = (int) asLong(bytesTbl.get(at));
+                if (b == ',' || b == ';' || b == '\t' || b == ' ') return Double.valueOf(at);
+            }
+            return null;
+        });
+        bit.set("sliceBytes", (LuaFunc) (eval, args) -> {
+            require(args.size() >= 3 && args.get(0) instanceof LuaTable, "bit.sliceBytes 需要 (bytes, startPos, endPos)");
+            LuaTable src = (LuaTable) args.get(0);
+            int start = (int) asLong(args.get(1));
+            int end = (int) asLong(args.get(2));
+            LuaTable out = new LuaTable();
+            if (start < 1 || end < start || end > src.arrayLength()) return out;
+            int outIdx = 1;
+            for (int i = start; i <= end; i++) {
+                out.set(outIdx++, src.get(i));
+            }
+            return out;
+        });
+        bit.set("sliceStr", (LuaFunc) (eval, args) -> {
+            require(args.size() >= 3 && args.get(0) instanceof LuaTable, "bit.sliceStr 需要 (bytes, startPos, endPos)");
+            LuaTable src = (LuaTable) args.get(0);
+            int start = (int) asLong(args.get(1));
+            int end = (int) asLong(args.get(2));
+            if (end < start) return "";
+            require(start >= 1 && end <= src.arrayLength(), "Truncated frame");
+            byte[] slice = new byte[end - start + 1];
+            for (int i = start; i <= end; i++) {
+                slice[i - start] = (byte) (asLong(src.get(i)) & 0xFF);
+            }
+            return new String(slice, StandardCharsets.UTF_8);
+        });
+        bit.set("readInt", (LuaFunc) (eval, args) -> {
+            require(args.size() >= 3 && args.get(0) instanceof LuaTable, "bit.readInt 需要 (bytes, pos, width [, order, signed])");
+            int width = (int) asLong(args.get(2));
+            require(width >= 1 && width <= 8, "Integer width must be 1..8");
+            byte[] data = readBytesAt((LuaTable) args.get(0), (int) asLong(args.get(1)), width);
+            String order = args.size() >= 4 && args.get(3) != null ? toLuaString(args.get(3)).trim() : "";
+            boolean signed = args.size() >= 5 && isTruthy(args.get(4));
+            if (!order.isEmpty()) {
+                data = reorderBytes(data, order);
+            }
+            return signed ? new BigInteger(data) : new BigInteger(1, data);
+        });
+        bit.set("parseNumber", (LuaFunc) (eval, args) -> {
+            require(!args.isEmpty(), "bit.parseNumber 需要字符串");
+            try {
+                return new BigDecimal(toLuaString(args.get(0)).trim());
+            } catch (NumberFormatException ex) {
+                throw new IllegalArgumentException("Invalid numeric token: " + toLuaString(args.get(0)));
+            }
+        });
+        bit.set("mulScale", (LuaFunc) (eval, args) -> {
+            require(args.size() >= 2, "bit.mulScale 需要 (value, scale)");
+            Object value = args.get(0);
+            require(value instanceof Number, "Scale requires number");
+            return new BigDecimal(value.toString()).multiply(new BigDecimal(toLuaString(args.get(1)).trim()));
+        });
+        bit.set("parseGps", (LuaFunc) (eval, args) -> {
+            require(!args.isEmpty(), "bit.parseGps 需要坐标文本");
+            String[] coords = toLuaString(args.get(0)).split(",", -1);
+            require(coords.length == 2 || coords.length == 4, "GPS requires lat,lon or lat,N/S,lon,E/W");
+            LuaTable gps = new LuaTable();
+            if (coords.length == 2) {
+                gps.set("lat", new BigDecimal(coords[0].trim()));
+                gps.set("lon", new BigDecimal(coords[1].trim()));
+            } else {
+                BigDecimal lat = new BigDecimal(coords[0].trim());
+                String ns = coords[1].trim().toUpperCase(Locale.ROOT);
+                BigDecimal lon = new BigDecimal(coords[2].trim());
+                String ew = coords[3].trim().toUpperCase(Locale.ROOT);
+                require(("N".equals(ns) || "S".equals(ns)) && ("E".equals(ew) || "W".equals(ew)),
+                        "GPS hemisphere must be N/S and E/W");
+                if ("S".equals(ns)) lat = lat.negate();
+                if ("W".equals(ew)) lon = lon.negate();
+                gps.set("lat", lat);
+                gps.set("lon", lon);
+            }
+            return gps;
         });
 
         // CRC helpers (optional 1-based start, end inclusive)
@@ -1733,6 +1849,35 @@ public final class IotLuaSandboxEngine {
             Object parsed = JSONUtil.parse(raw);
             return fromJavaValue(parsed, 0);
         });
+        json.set("getPath", (LuaFunc) (eval, args) -> {
+            require(args.size() >= 2, "json.getPath 需要 (obj, path)");
+            Object current = args.get(0);
+            String path = toLuaString(args.get(1)).trim();
+            if (path.startsWith("$.")) path = path.substring(2);
+            require(path.matches("[A-Za-z0-9_-]+(?:\\[\\d{1,6}\\]|\\.[A-Za-z0-9_-]+)*"), "Invalid JSON path");
+            int idx = 0;
+            while (idx < path.length() && current != null) {
+                if (path.charAt(idx) == '.') {
+                    idx++;
+                    continue;
+                }
+                if (path.charAt(idx) == '[') {
+                    int close = path.indexOf(']', idx);
+                    int arrIdx = Integer.parseInt(path.substring(idx + 1, close));
+                    if (!(current instanceof LuaTable)) return null;
+                    current = ((LuaTable) current).get(arrIdx + 1); // JSON 0-based -> Lua 1-based
+                    idx = close + 1;
+                } else {
+                    int end = idx;
+                    while (end < path.length() && path.charAt(end) != '.' && path.charAt(end) != '[') end++;
+                    String key = path.substring(idx, end);
+                    if (!(current instanceof LuaTable)) return null;
+                    current = ((LuaTable) current).get(key);
+                    idx = end;
+                }
+            }
+            return current;
+        });
         json.set("encode", (LuaFunc) (eval, args) -> {
             Object val = args.isEmpty() ? null : args.get(0);
             String out = JSONUtil.toJsonStr(toJavaValue(val, 0));
@@ -1765,6 +1910,12 @@ public final class IotLuaSandboxEngine {
         require(depth <= 48, "JSON 嵌套层级过深");
         if (value == null || JSONUtil.isNull(value)) return null;
         if (value instanceof Boolean || value instanceof String) return value;
+        if (value instanceof Integer || value instanceof Long || value instanceof BigInteger || value instanceof BigDecimal) {
+            return value;
+        }
+        if (value instanceof Float) {
+            return Float.valueOf(finiteFloat((Float) value));
+        }
         if (value instanceof Number) return Double.valueOf(finite(((Number) value).doubleValue()));
         if (value instanceof JSONObject) {
             LuaTable t = new LuaTable();
@@ -1835,6 +1986,57 @@ public final class IotLuaSandboxEngine {
 
     private static boolean isTruthy(Object value) {
         return value != null && !Boolean.FALSE.equals(value);
+    }
+
+    private static boolean bytesMatchAt(LuaTable bytesTbl, int pos, LuaTable pat) {
+        int patLen = pat.arrayLength();
+        if (pos < 1 || patLen <= 0 || pos + patLen - 1 > bytesTbl.arrayLength()) {
+            return false;
+        }
+        for (int i = 1; i <= patLen; i++) {
+            int actual = (int) asLong(bytesTbl.get(pos + i - 1)) & 0xFF;
+            int expected = (int) asLong(pat.get(i)) & 0xFF;
+            if (actual != expected) return false;
+        }
+        return true;
+    }
+
+    private static byte[] readBytesAt(LuaTable table, int start, int width) {
+        require(start >= 1 && start + width - 1 <= table.arrayLength(),
+                "Lua: 字节读取越界（start=" + start + ", width=" + width + ", len=" + table.arrayLength() + "）");
+        byte[] out = new byte[width];
+        for (int i = 0; i < width; i++) {
+            out[i] = (byte) (asLong(table.get(start + i)) & 0xFF);
+        }
+        return out;
+    }
+
+    private static byte[] reorderBytes(byte[] raw, String order) {
+        int width = raw.length;
+        String forward = "ABCDEFGH".substring(0, width);
+        String reverse = new StringBuilder(forward).reverse().toString();
+        if (order.equals(forward)) {
+            return raw;
+        }
+        if (order.equals(reverse)) {
+            byte[] out = new byte[width];
+            for (int i = 0; i < width; i++) {
+                out[i] = raw[width - 1 - i];
+            }
+            return out;
+        }
+        if (width == 4 && "BADC".equals(order)) {
+            return new byte[]{raw[1], raw[0], raw[3], raw[2]};
+        }
+        if (width == 4 && "CDAB".equals(order)) {
+            return new byte[]{raw[2], raw[3], raw[0], raw[1]};
+        }
+        throw new IllegalArgumentException("Invalid byte order: " + order);
+    }
+
+    private static float finiteFloat(float value) {
+        require(Float.isFinite(value), "Lua: 出现非有限数值 (NaN/Infinity)");
+        return value;
     }
 
     private static double finite(double value) {

@@ -4,6 +4,7 @@ import {
   LUA_PRESETS,
   applyLuaPreset,
   buildSampleInputForState,
+  compileProtoTagsPreviewLua,
   createConditionBlock,
   createDefaultLuaBuilderState,
   createEncodeBlock,
@@ -82,4 +83,17 @@ test('block helpers, formatter, and Lua script detection work cleanly', () => {
   assert.equal(isLuaCodecScript({ codecType: 'SANDBOX_SCRIPT', scriptContent: 'function decode(h,t,b)\n  local x = bit.int16be(b, 1)\n  return { x = x }\nend' }), true)
   assert.equal(isLuaCodecScript({ codecType: 'SANDBOX_SCRIPT', scriptContent: 'function decode(h,t,b){return {x:1};}' }), false)
   assert.equal(isLuaCodecScript({ codecType: 'TAG_RULE', scriptContent: '[D[2]]' }), false)
+})
+
+test('compileProtoTagsPreviewLua compiles tag sequence into readable Lua decode code', () => {
+  const lua = compileProtoTagsPreviewLua(
+    '[HE:55 00] [DE[2]|AB] [DE[2]|AB] [CRC16]',
+    '{"field0":{"identifier":"temperature","scale":0.1}}'
+  )
+  assert.match(lua, /function decode\(hex, text, bytes\)/)
+  assert.match(lua, /local lit_0 = \{ 85, 0 \}/)
+  assert.match(lua, /bit\.bytesMatch\(bytes, pos, lit_0\)/)
+  assert.match(lua, /bit\.readInt\(bytes, pos, 2, 'AB', false\)/)
+  assert.match(lua, /bit\.crc16\(bytes, 1, pos - 1\)/)
+  assert.match(lua, /identifier = 'temperature'/)
 })

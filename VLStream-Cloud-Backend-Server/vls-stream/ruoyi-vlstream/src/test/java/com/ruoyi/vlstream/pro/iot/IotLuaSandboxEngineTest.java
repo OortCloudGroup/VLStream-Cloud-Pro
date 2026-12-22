@@ -1,25 +1,45 @@
 package com.ruoyi.vlstream.pro.iot;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import cn.hutool.json.JSONObject;
 import com.ruoyi.common.helper.TenantContextHolder;
 import com.ruoyi.vlstream.pro.iot.codec.CodecExecutionResult;
 import com.ruoyi.vlstream.pro.iot.codec.IotCodecDryRunController;
 import com.ruoyi.vlstream.pro.iot.codec.IotLuaSandboxEngine;
+import com.ruoyi.vlstream.pro.iot.codec.IotPayloadCodecDecoder;
 import com.ruoyi.vlstream.pro.iot.codec.IotSandboxCodecRunner;
+import com.ruoyi.vlstream.pro.iot.controller.IotHttpIngestionController;
+import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
+import com.ruoyi.vlstream.pro.iot.entity.IotProtocolCodec;
+import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotProtocolCodecMapper;
+import com.ruoyi.vlstream.pro.iot.mqtt.VlsMqttV3Dispatcher;
+import com.ruoyi.vlstream.pro.iot.service.IotCommandService;
+import com.ruoyi.vlstream.pro.iot.service.IotDeviceService;
 import com.ruoyi.vlstream.pro.iot.service.IotProductService;
+import com.ruoyi.vlstream.pro.iot.service.IotRuleEngineService;
 import com.ruoyi.vlstream.pro.iot.service.IotSecurityGuard;
+import com.ruoyi.vlstream.pro.iot.service.IotShadowService;
+import com.ruoyi.vlstream.pro.iot.service.IotTslValidator;
+import com.ruoyi.vlstream.pro.iot.store.IotTelemetryStore;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.ResponseEntity;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @Tag("dev")
 class IotLuaSandboxEngineTest {
@@ -120,7 +140,7 @@ class IotLuaSandboxEngineTest {
         CodecExecutionResult jsonRes = runner.execute("SANDBOX_SCRIPT", jsonLua, null,
                 jsonText.getBytes(StandardCharsets.UTF_8), jsonText);
         assertTrue(jsonRes.isSuccess(), jsonRes.getError());
-        assertEquals(28.4, jsonRes.getParsedProperties().get("temp"));
+        assertEquals(28.4, ((Number) jsonRes.getParsedProperties().get("temp")).doubleValue(), 0.0001);
         assertEquals(true, jsonRes.getParsedProperties().get("ok"));
     }
 
@@ -182,6 +202,110 @@ class IotLuaSandboxEngineTest {
         CodecExecutionResult neErr = runner.execute("SANDBOX_SCRIPT", "function decode(h,t,b) if 1 != 2 then return {a=1} end end", new byte[0]);
         assertFalse(neErr.isSuccess());
         assertTrue(neErr.getError().contains("~="), neErr.getError());
+    }
+
+    @Test
+    void tagRuleAndJsonPathCompileToAndRunOnLuaEngine() throws Exception {
+        CodecExecutionResult tagRes = runner.execute(
+                "TAG_RULE",
+                "[HE:55 00] [DE[2]|AB] [DE[2]|AB] [CRC16]",
+                "{\"field0\":{\"identifier\":\"temperature\",\"scale\":0.1},\"field1\":{\"identifier\":\"humidity\",\"scale\":0.1}}",
+                new byte[]{0x55, 0x00, 0x01, 0x09, 0x02, 0x58, (byte) 0xDD, 0x7A},
+                null);
+        assertTrue(tagRes.isSuccess(), tagRes.getError());
+        assertEquals("LUA", tagRes.getExecutionEngine());
+        assertNotNull(tagRes.getCompiledLua());
+        assertTrue(tagRes.getCompiledLua().contains("function decode(hex, text, bytes)"));
+        assertEquals(26.5, ((Number) tagRes.getParsedProperties().get("temperature")).doubleValue(), 0.001);
+        assertEquals(60.0, ((Number) tagRes.getParsedProperties().get("humidity")).doubleValue(), 0.001);
+
+        CodecExecutionResult jsonRes = runner.execute(
+                "JSONPATH",
+                "{\"t\":\"$.payload.temp\",\"on\":\"payload.ok\"}",
+                "{\"payload\":{\"temp\":26,\"ok\":true}}".getBytes(StandardCharsets.UTF_8));
+        assertTrue(jsonRes.isSuccess(), jsonRes.getError());
+        assertEquals("LUA", jsonRes.getExecutionEngine());
+        assertEquals(26, jsonRes.getParsedProperties().get("t"));
+        assertEquals(true, jsonRes.getParsedProperties().get("on"));
+
+        IotProductService products = mock(IotProductService.class);
+        IotCodecDryRunController ctrl = new IotCodecDryRunController(products, runner);
+        IotCodecDryRunController.CompileLuaRequest req = new IotCodecDryRunController.CompileLuaRequest();
+        req.setCodecType("TAG_RULE");
+        req.setScriptContent("[HE:55 00] [DE[2]|AB] [DE[2]|AB] [CRC16]");
+        req.setMappingJson("{\"field0\":{\"identifier\":\"temperature\",\"scale\":0.1},\"field1\":{\"identifier\":\"humidity\",\"scale\":0.1}}");
+        TenantContextHolder.setTenantId("t1");
+        try {
+            Map<String, Object> compiled = ctrl.compileLua("p1", req).getData();
+            verify(products).requireOwnedProduct("p1", "t1");
+            String lua = String.valueOf(compiled.get("luaScript"));
+            CodecExecutionResult runCompiled = runner.execute("SANDBOX_SCRIPT", lua,
+                    new byte[]{0x55, 0x00, 0x01, 0x09, 0x02, 0x58, (byte) 0xDD, 0x7A});
+            assertTrue(runCompiled.isSuccess(), runCompiled.getError());
+            assertEquals("LUA", runCompiled.getExecutionEngine());
+            assertEquals(26.5, ((Number) runCompiled.getParsedProperties().get("temperature")).doubleValue(), 0.001);
+        } finally {
+            TenantContextHolder.clear();
+        }
+    }
+
+    @Test
+    void httpAndMqttDecodeRawFramesThroughActiveLuaCodec() {
+        IotProtocolCodecMapper codecMapper = mock(IotProtocolCodecMapper.class);
+        IotProtocolCodec active = new IotProtocolCodec();
+        active.setId("c1");
+        active.setName("temp-tag-lua");
+        active.setCodecType("TAG_RULE");
+        active.setDirection("UPLINK");
+        active.setEnabled(1);
+        active.setScriptContent("[HE:55 00] [DE[2]|AB] [DE[2]|AB] [CRC16]");
+        active.setMappingJson("{\"field0\":{\"identifier\":\"temperature\",\"scale\":0.1},\"field1\":{\"identifier\":\"humidity\",\"scale\":0.1}}");
+        when(codecMapper.selectOne(any())).thenReturn(active);
+        IotPayloadCodecDecoder decoder = new IotPayloadCodecDecoder(codecMapper, runner);
+
+        IotDeviceMapper deviceMapper = mock(IotDeviceMapper.class);
+        IotDeviceService deviceService = mock(IotDeviceService.class);
+        IotProductService productService = mock(IotProductService.class);
+        IotShadowService shadowService = mock(IotShadowService.class);
+        IotTelemetryStore telemetryStore = mock(IotTelemetryStore.class);
+        IotRuleEngineService ruleEngine = mock(IotRuleEngineService.class);
+        IotCommandService commandService = mock(IotCommandService.class);
+
+        IotDevice dev = new IotDevice();
+        dev.setTenantId("t1");
+        dev.setDeviceId("dev-lua-1");
+        dev.setProductId("p1");
+        dev.setDelFlag("0");
+        dev.setTenantBindingProof(IotDeviceService.computeBindingProof("dev-lua-1", "t1", "sec"));
+        when(deviceMapper.selectByDeviceIdUnscoped("dev-lua-1")).thenReturn(dev);
+        when(productService.resolveEffectiveTslJson("p1", "t1")).thenReturn(
+                "{\"properties\":[{\"identifier\":\"temperature\",\"dataType\":\"DOUBLE\",\"accessMode\":\"r\"},"
+                        + "{\"identifier\":\"humidity\",\"dataType\":\"DOUBLE\",\"accessMode\":\"r\"}],\"events\":[],\"services\":[]}");
+        when(shadowService.updateReported(eq("t1"), eq("dev-lua-1"), any()))
+                .thenReturn(Collections.<String, Object>singletonMap("reportedVersion", 1L));
+
+        IotHttpIngestionController http = new IotHttpIngestionController(
+                deviceMapper, deviceService, productService, new IotTslValidator(), shadowService, telemetryStore, ruleEngine);
+        ReflectionTestUtils.setField(http, "payloadCodecDecoder", decoder);
+        ResponseEntity<Map<String, Object>> httpRes = http.ingest("dev-lua-1", "sec", null, "HEX", "55 00 01 09 02 58 DD 7A");
+        assertEquals(200, httpRes.getStatusCodeValue());
+        assertEquals(2, httpRes.getBody().get("reportedCount"));
+
+        VlsMqttV3Dispatcher mqtt = new VlsMqttV3Dispatcher(
+                deviceMapper, deviceService, productService, new IotTslValidator(),
+                shadowService, telemetryStore, commandService, ruleEngine);
+        ReflectionTestUtils.setField(mqtt, "payloadCodecDecoder", decoder);
+        String proof = dev.getTenantBindingProof();
+        String rawMsg = "{\"protocolVersion\":\"3.0\",\"messageId\":\"m1\",\"deviceId\":\"dev-lua-1\",\"tenantBindingProof\":\""
+                + proof + "\",\"action\":\"raw.report\",\"data\":{\"payloadFormat\":\"HEX\",\"payload\":\"55 00 01 09 02 58 DD 7A\"}}";
+        JSONObject reply = mqtt.dispatch("vlstream/v3.0/dev/dev-lua-1/up", rawMsg);
+        assertEquals(200, reply.getInt("code"));
+        assertEquals(2, reply.getJSONObject("data").getInt("decodedCount"));
+
+        String propRawMsg = "{\"protocolVersion\":\"3.0\",\"messageId\":\"m2\",\"deviceId\":\"dev-lua-1\",\"tenantBindingProof\":\""
+                + proof + "\",\"action\":\"property.report\",\"data\":{\"rawHex\":\"55 00 01 09 02 58 DD 7A\"}}";
+        JSONObject propReply = mqtt.dispatch("vlstream/v3.0/dev/dev-lua-1/up", propRawMsg);
+        assertEquals(200, propReply.getInt("code"));
     }
 
     private static int crc16(byte[] data) {

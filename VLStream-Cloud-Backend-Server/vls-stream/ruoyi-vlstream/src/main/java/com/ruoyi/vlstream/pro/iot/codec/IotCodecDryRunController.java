@@ -5,11 +5,15 @@ import com.ruoyi.common.core.domain.R;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.pro.common.ProAuthContext;
 import com.ruoyi.vlstream.pro.iot.service.IotProductService;
+import com.ruoyi.vlstream.pro.iot.service.IotSecurityGuard;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/vls/iot/products/{productId}/codecs")
@@ -17,6 +21,44 @@ import java.util.Locale;
 public class IotCodecDryRunController {
     private final IotProductService productService;
     private final IotSandboxCodecRunner runner;
+
+    @Autowired(required = false)
+    private IotSecurityGuard securityGuard;
+
+    @PostMapping("/compile-lua")
+    @SaCheckPermission("vls:iot:product:edit")
+    public R<Map<String, Object>> compileLua(@PathVariable String productId, @RequestBody CompileLuaRequest request) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        String type = request.getCodecType() == null ? "TAG_RULE" : request.getCodecType().trim().toUpperCase(Locale.ROOT);
+        String script = request.getScriptContent() == null ? "" : request.getScriptContent().trim();
+        String mapping = request.getMappingJson();
+        if (script.length() > IotSandboxCodecRunner.MAX_INPUT || (mapping != null && mapping.length() > IotSandboxCodecRunner.MAX_INPUT)) {
+            throw new ServiceException("Codec definition too large", 400);
+        }
+        IotSecurityGuard guard = securityGuard != null ? securityGuard : new IotSecurityGuard();
+        guard.validateCodecDefinition(type, "inline", script);
+        if (mapping != null) {
+            guard.validateCodecDefinition(type, "inline", mapping);
+        }
+        try {
+            IotCodecLuaCompiler.CompiledCodec compiled;
+            if ("TAG_RULE".equals(type) || "PROTO_TAG".equals(type)) {
+                compiled = IotCodecLuaCompiler.compileTagRule(script, mapping);
+            } else if ("JSONPATH".equals(type)) {
+                compiled = IotCodecLuaCompiler.compileJsonPath(script, mapping);
+            } else {
+                throw new ServiceException("仅支持将 TAG_RULE 或 JSONPATH 编译为 Lua 脚本", 400);
+            }
+            Map<String, Object> payload = new LinkedHashMap<String, Object>();
+            payload.put("luaScript", compiled.getLuaScript());
+            payload.put("matchedTokens", compiled.getMatchedTokens());
+            payload.put("sourceCodecType", type);
+            return R.ok(payload);
+        } catch (IllegalArgumentException ex) {
+            throw new ServiceException(ex.getMessage(), 400);
+        }
+    }
 
     @PostMapping("/dry-run")
     @SaCheckPermission("vls:iot:product:edit")
@@ -42,6 +84,13 @@ public class IotCodecDryRunController {
             default: throw new ServiceException("Expected HEX, ASCII or JSON",400);
         }
         return R.ok(runner.execute(request.getCodecType(), request.getScriptContent(), request.getMappingJson(), bytes, text, dir));
+    }
+
+    @Data
+    public static class CompileLuaRequest {
+        private String codecType;
+        private String scriptContent;
+        private String mappingJson;
     }
 
     @Data

@@ -55,30 +55,33 @@ public class IotSandboxCodecRunner {
             JSONObject mapping = mappingJson == null || mappingJson.trim().isEmpty() ? new JSONObject() : JSONUtil.parseObj(mappingJson);
             Map<String,Object> parsed;
             switch (codec) {
-                case "PROTO_TAG": case "TAG_RULE":
-                    parsed = new Tags(bytes, mapping, result.getMatchedTokens()).decode(definition); break;
-                case "JSONPATH":
-                    boundedJson(text); boundedJson(definition);
-                    JSONObject input = JSONUtil.parseObj(text);
-                    if (mapping.isEmpty()) mapping = JSONUtil.parseObj(definition);
-                    require(!mapping.isEmpty(), "JSONPATH mapping required");
-                    parsed = new LinkedHashMap<>();
-                    for (String key : mapping.keySet()) {
-                        String path = mapping.getStr(key);
-                        if (path.startsWith("$.")) path = path.substring(2);
-                        require(path.matches("[A-Za-z0-9_-]+(?:\\[\\d{1,6}\\]|\\.[A-Za-z0-9_-]+)*"), "Invalid JSON path");
-                        parsed.put(key, input.getByPath(path));
-                    }
+                case "PROTO_TAG": case "TAG_RULE": {
+                    IotCodecLuaCompiler.CompiledCodec compiled = IotCodecLuaCompiler.compileTagRule(definition, mappingJson);
+                    result.setCompiledLua(compiled.getLuaScript());
+                    result.setExecutionEngine("LUA");
+                    parsed = IotLuaSandboxEngine.decode(compiled.getLuaScript(), hex, text, bytes);
+                    result.getMatchedTokens().addAll(compiled.getMatchedTokens());
                     break;
+                }
+                case "JSONPATH": {
+                    boundedJson(text);
+                    IotCodecLuaCompiler.CompiledCodec compiled = IotCodecLuaCompiler.compileJsonPath(definition, mappingJson);
+                    result.setCompiledLua(compiled.getLuaScript());
+                    result.setExecutionEngine("LUA");
+                    parsed = IotLuaSandboxEngine.decode(compiled.getLuaScript(), hex, text, bytes);
+                    break;
+                }
                 case "LUA": case "LUA_SCRIPT": case "SANDBOX_SCRIPT":
                     require(!UNSAFE.matcher(definition).find(), "Forbidden codec API or native library");
                     boolean useLua = isLuaScript(codec, definition);
+                    result.setExecutionEngine(useLua ? "LUA" : "JS");
                     if (isEncode) {
                         require(useLua, "当前下行编码试跑仅支持 Lua 沙箱脚本");
                         boundedJson(text);
                         Map<String, Object> cmd = text.trim().isEmpty()
                                 ? Collections.<String, Object>emptyMap()
                                 : JSONUtil.parseObj(text);
+                        result.setCompiledLua(definition);
                         IotLuaSandboxEngine.EncodeResult encoded = IotLuaSandboxEngine.encode(definition, cmd);
                         result.setEncodedHex(encoded.getEncodedHex());
                         result.setEncodedText(encoded.getEncodedText());
@@ -90,9 +93,12 @@ public class IotSandboxCodecRunner {
                         }
                         parsed = summary;
                     } else {
-                        parsed = useLua
-                                ? IotLuaSandboxEngine.decode(definition, hex, text, bytes)
-                                : javascript(definition, hex, text, bytes);
+                        if (useLua) {
+                            result.setCompiledLua(definition);
+                            parsed = IotLuaSandboxEngine.decode(definition, hex, text, bytes);
+                        } else {
+                            parsed = javascript(definition, hex, text, bytes);
+                        }
                     }
                     break;
                 default: throw new IllegalArgumentException("Unsupported codec: " + codec);

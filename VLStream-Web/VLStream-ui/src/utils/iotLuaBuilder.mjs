@@ -623,3 +623,119 @@ export function isLuaCodecScript(codec) {
   if (/function\s+\w+\s*\([^)]*\)\s*\{|\b(?:var|const|let)\b|=>/.test(src)) return false
   return /^\s*(?:--|local\s)|\b(?:function\s+(?:decode|encode)\s*\(|then\b|end\b|bit\.|json\.|string\.|tonumber\s*\()|\breturn\s*\{\s*[A-Za-z_]\w*\s*=(?!=)/m.test(src)
 }
+
+function tagLiteralToBytes(token) {
+  const colon = token.indexOf(':')
+  const kind = token.slice(0, colon)
+  const raw = token.slice(colon + 1)
+  if (kind.endsWith('E')) {
+    return parseHexBytes(raw)
+  }
+  return Array.from(raw).map(ch => ch.charCodeAt(0) & 0xFF)
+}
+
+function formatByteArr(bytes) {
+  return `{ ${bytes.join(', ')} }`
+}
+
+function emitMappingPreview(mappingJson) {
+  if (!mappingJson || !String(mappingJson).trim()) return '{}'
+  try {
+    const obj = JSON.parse(mappingJson)
+    const parts = Object.entries(obj).map(([k, v]) => {
+      if (v && typeof v === 'object') {
+        const inner = []
+        if (v.identifier != null) inner.push(`identifier = ${luaString(v.identifier)}`)
+        if (v.scale != null) inner.push(`scale = ${luaString(String(v.scale))}`)
+        return `[${luaString(k)}] = { ${inner.join(', ')} }`
+      }
+      return `[${luaString(k)}] = ${luaString(String(v))}`
+    })
+    return parts.length ? `{ ${parts.join(', ')} }` : '{}'
+  } catch {
+    return '{}'
+  }
+}
+
+export function compileProtoTagsPreviewLua(tagRule, mappingJson = '') {
+  const rule = String(tagRule || '').trim()
+  const tokens = []
+  const re = /\[((?:[A-Z]+\[\d+\](?:\|[A-Z]+)?)|(?:[^\[\]]+))\]/g
+  let m
+  while ((m = re.exec(rule)) !== null) {
+    tokens.push(m[1])
+  }
+  if (!tokens.length) {
+    return '-- 请先添加有效的协议标签序列'
+  }
+  const lines = [
+    '-- 协议标签自动编译为 Lua 脚本（预览，保存与运行以服务端编译结果为准）',
+    `-- 协议标签规则: ${rule.replace(/[\r\n]+/g, ' ')}`,
+    'function decode(hex, text, bytes)',
+    '  local pos = 1',
+    '  local sep = nil',
+    '  local fields = {}',
+    '  local fieldIdx = 0',
+    `  local mapping = ${emitMappingPreview(mappingJson)}`
+  ]
+  const isLit = tok => /^(?:H|HE|S|SE|T|TE):/.test(tok)
+  tokens.forEach((tok, idx) => {
+    const next = idx + 1 < tokens.length ? tokens[idx + 1] : ''
+    if (isLit(tok)) {
+      const litBytes = tagLiteralToBytes(tok)
+      lines.push(`  local lit_${idx} = ${formatByteArr(litBytes)}`)
+      lines.push(`  if not bit.bytesMatch(bytes, pos, lit_${idx}) then error(${luaString(`Mismatch: [${tok}]`)}) end`)
+      if (tok.startsWith('S')) lines.push(`  sep = lit_${idx}`)
+      lines.push(`  pos = pos + ${litBytes.length}`)
+    } else if (tok === 'S?') {
+      lines.push("  if pos > #bytes or not bit.isAutoSep(bytes[pos]) then error('Expected ASCII separator') end")
+      lines.push('  sep = { bytes[pos] }')
+      lines.push('  pos = pos + 1')
+    } else if (tok === 'CRC16') {
+      lines.push("  if pos + 1 > #bytes or bit.crc16(bytes, 1, pos - 1) ~= bit.uint16le(bytes, pos) then error('CRC16 校验失败') end")
+      lines.push('  pos = pos + 2')
+    } else if (tok === 'CRC8') {
+      lines.push("  if pos > #bytes or bit.crc8(bytes, 1, pos - 1) ~= bytes[pos] then error('CRC8 校验失败') end")
+      lines.push('  pos = pos + 1')
+    } else if (tok === 'D?' || tok === 'STR?' || tok === 'GPS') {
+      if (next.startsWith('CRC')) {
+        lines.push(`  local stop_${idx} = #bytes - ${next === 'CRC16' ? 2 : 1}`)
+      } else if (isLit(next)) {
+        lines.push(`  local hit_${idx} = bit.findBytes(bytes, pos, ${formatByteArr(tagLiteralToBytes(next))})`)
+        lines.push(`  local stop_${idx} = (hit_${idx} or (#bytes + 1)) - 1`)
+      } else if (next === 'S?') {
+        lines.push(`  local hit_${idx} = bit.findAutoSep(bytes, pos)`)
+        lines.push(`  local stop_${idx} = (hit_${idx} or (#bytes + 1)) - 1`)
+      } else {
+        lines.push(`  local stop_${idx} = #bytes`)
+      }
+      if (tok === 'GPS') {
+        lines.push(`  fields['field' .. fieldIdx] = bit.parseGps(bit.sliceStr(bytes, pos, stop_${idx}))`)
+      } else {
+        const fn = tok === 'STR?' ? 'segStr' : 'bit.parseNumber(segStr)'
+        lines.push(`  -- 切分变长字段 [${tok}] (${fn})`)
+      }
+      lines.push(`  pos = stop_${idx} + 1`)
+    } else {
+      const fm = /^(SN|D|DE|DEC|DSF)\[(\d{1,5})\](?:\|([A-Z]+))?$/.exec(tok)
+      if (fm) {
+        const [, kind, wStr, order = ''] = fm
+        const w = Number(wStr)
+        if (kind === 'SN') {
+          lines.push(`  pos = pos + ${w}`)
+        } else if (kind === 'DSF') {
+          const fn = order === 'DCBA' ? 'float32le' : (order === 'BADC' ? 'float32badc' : (order === 'CDAB' ? 'float32cdab' : 'float32be'))
+          lines.push(`  putField(bit.${fn}(bytes, pos))`)
+          lines.push(`  pos = pos + ${w}`)
+        } else {
+          lines.push(`  putField(bit.readInt(bytes, pos, ${w}, ${luaString(order)}, ${kind === 'D' ? 'true' : 'false'}))`)
+          lines.push(`  pos = pos + ${w}`)
+        }
+      }
+    }
+  })
+  lines.push("  if pos ~= #bytes + 1 then error('Unconsumed payload bytes') end")
+  lines.push('  return fields')
+  lines.push('end')
+  return lines.join('\n')
+}

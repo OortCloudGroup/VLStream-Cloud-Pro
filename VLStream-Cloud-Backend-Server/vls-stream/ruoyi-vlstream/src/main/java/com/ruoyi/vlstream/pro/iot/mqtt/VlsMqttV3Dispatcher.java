@@ -4,6 +4,7 @@ import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.ruoyi.common.helper.TenantContextHolder;
+import com.ruoyi.vlstream.pro.iot.codec.IotPayloadCodecDecoder;
 import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
 import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceMapper;
 import com.ruoyi.vlstream.pro.iot.service.IotCommandService;
@@ -16,12 +17,15 @@ import com.ruoyi.vlstream.pro.iot.store.IotTelemetryStore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -40,6 +44,9 @@ public class VlsMqttV3Dispatcher {
     private final IotTelemetryStore telemetryStore;
     private final IotCommandService commandService;
     private final IotRuleEngineService ruleEngineService;
+
+    @Autowired(required = false)
+    private IotPayloadCodecDecoder payloadCodecDecoder;
 
     public JSONObject dispatch(String topic, String rawPayload) {
         if (!VlsMqttV3Protocol.isUpTopic(topic) || StringUtils.isBlank(rawPayload)) {
@@ -111,7 +118,7 @@ public class VlsMqttV3Dispatcher {
         deviceService.updateOnlineStatus(tenantId, deviceId, "ONLINE", now);
 
         if (VlsMqttV3Protocol.ACTION_PROPERTY_REPORT.equals(action)) {
-            Map<String, Object> props = toMap(data);
+            Map<String, Object> props = decodePropertyReport(tenantId, device.getProductId(), data);
             String tslJson = productService.resolveEffectiveTslJson(device.getProductId(), tenantId);
             tslValidator.validateReportedProperties(tslJson, props);
             Map<String, Object> shadow = shadowService.updateReported(tenantId, deviceId, props);
@@ -119,6 +126,34 @@ public class VlsMqttV3Dispatcher {
             ruleEngineService.evaluateTelemetry(tenantId, device.getProductId(), deviceId, props, 0);
             JSONObject replyData = new JSONObject();
             replyData.set("reportedVersion", shadow.get("reportedVersion"));
+            return ackReply(envelope, deviceId, action, replyData);
+        }
+
+        if ("raw.report".equals(action)) {
+            if (payloadCodecDecoder == null) {
+                return errorReply(envelope, deviceId, 400, "当前环境未启用 Lua 编解码器服务");
+            }
+            if (data == null || StringUtils.isBlank(data.getStr("payload"))) {
+                return errorReply(envelope, deviceId, 400, "raw.report 缺少 payload 字段");
+            }
+            String fmt = StringUtils.defaultIfBlank(data.getStr("payloadFormat"), "HEX").trim();
+            String rawPayload = data.getStr("payload");
+            boolean isHex = "HEX".equalsIgnoreCase(fmt);
+            byte[] rawBytes = isHex ? payloadCodecDecoder.parseHexPayload(rawPayload) : rawPayload.getBytes(StandardCharsets.UTF_8);
+            String rawText = isHex ? null : rawPayload;
+            Optional<Map<String, Object>> decoded = payloadCodecDecoder.decodeWithActiveCodec(tenantId, device.getProductId(), rawBytes, rawText);
+            if (!decoded.isPresent()) {
+                return errorReply(envelope, deviceId, 400, "当前设备模型未启用可用的上行 Lua 解释器");
+            }
+            Map<String, Object> props = decoded.get();
+            String tslJson = productService.resolveEffectiveTslJson(device.getProductId(), tenantId);
+            tslValidator.validateReportedProperties(tslJson, props);
+            Map<String, Object> shadow = shadowService.updateReported(tenantId, deviceId, props);
+            telemetryStore.writeTelemetry(tenantId, deviceId, device.getProductId(), props, Instant.now());
+            ruleEngineService.evaluateTelemetry(tenantId, device.getProductId(), deviceId, props, 0);
+            JSONObject replyData = new JSONObject();
+            replyData.set("reportedVersion", shadow.get("reportedVersion"));
+            replyData.set("decodedCount", props.size());
             return ackReply(envelope, deviceId, action, replyData);
         }
 
@@ -222,6 +257,28 @@ public class VlsMqttV3Dispatcher {
         }
 
         return errorReply(envelope, deviceId, 400, "不支持的协议 action: " + action);
+    }
+
+    private Map<String, Object> decodePropertyReport(String tenantId, String productId, JSONObject data) {
+        if (payloadCodecDecoder != null && data != null) {
+            byte[] rawBytes;
+            String rawText;
+            if (StringUtils.isNotBlank(data.getStr("rawHex"))) {
+                rawBytes = payloadCodecDecoder.parseHexPayload(data.getStr("rawHex"));
+                rawText = null;
+            } else if (StringUtils.isNotBlank(data.getStr("rawPayload"))) {
+                rawText = data.getStr("rawPayload");
+                rawBytes = rawText.getBytes(StandardCharsets.UTF_8);
+            } else {
+                rawText = data.toString();
+                rawBytes = rawText.getBytes(StandardCharsets.UTF_8);
+            }
+            Optional<Map<String, Object>> decoded = payloadCodecDecoder.decodeWithActiveCodec(tenantId, productId, rawBytes, rawText);
+            if (decoded.isPresent()) {
+                return decoded.get();
+            }
+        }
+        return toMap(data);
     }
 
     private IotDevice requireOwnedGatewayChild(IotDevice gateway, String subDeviceId) {

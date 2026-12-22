@@ -1660,5 +1660,13 @@ export const proEnglish = {
   '执行试跑': 'Run Dry-Run',
   '解析成功': 'Decode Succeeded',
   '编码成功': 'Encode Succeeded',
-  '执行失败': 'Execution Failed'
+  '执行失败': 'Execution Failed',
+  '底层统一由 Lua 沙箱编译执行': 'Compiled and executed by Lua sandbox',
+  '查看生成的 Lua': 'View Generated Lua',
+  '收起 Lua 预览': 'Hide Lua Preview',
+  '转入 Lua 编辑器': 'Open in Lua Editor',
+  '保存为 Lua 规则': 'Save as Lua Rule',
+  '查看本次执行的 Lua 代码': 'Inspect Executed Lua Code',
+  'Lua 沙箱执行': 'Executed in Lua Sandbox',
+  '已编译为 Lua 规则并保存到解释器': 'Compiled to Lua rule and saved to codecs'
 }

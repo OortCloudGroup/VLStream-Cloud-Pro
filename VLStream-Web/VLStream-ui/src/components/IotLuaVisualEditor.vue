@@ -537,6 +537,7 @@ const saving = ref(false)
 const editorMountRef = ref(null)
 let cmView = null
 let applyingExternalCode = false
+let externalSample = null
 
 const initialSample = buildSampleInputForState(state)
 const dryRun = reactive({
@@ -662,6 +663,7 @@ async function confirmOverwriteIfManual() {
 
 async function syncFromBlocks(explicit = false) {
   if (explicit && !(await confirmOverwriteIfManual())) return
+  externalSample = null
   manualCodeDirty.value = false
   setEditorCode(generateLuaFromBlocks(state))
   if (explicit) ElMessage.success('已按可视化积木重新生成 Lua 代码')
@@ -671,6 +673,7 @@ async function switchDirection(dir) {
   if (state.direction === dir) return
   if (!(await confirmOverwriteIfManual())) return
   state.direction = dir
+  externalSample = null
   manualCodeDirty.value = false
   setEditorCode(generateLuaFromBlocks(state))
   fillSampleInput()
@@ -680,6 +683,7 @@ async function switchDirection(dir) {
 async function onSelectPreset(presetKey) {
   if (!(await confirmOverwriteIfManual())) return
   applyLuaPreset(state, presetKey)
+  externalSample = null
   manualCodeDirty.value = false
   setEditorCode(generateLuaFromBlocks(state))
   fillSampleInput()
@@ -689,6 +693,7 @@ async function onSelectPreset(presetKey) {
 function onSourceFormatChange(fmt) {
   if (state.sourceFormat === fmt) return
   state.sourceFormat = fmt
+  externalSample = null
   state.blocks = [createExtractBlock(props.tslProperties?.[0] || null, fmt, [])]
   if (!manualCodeDirty.value) {
     setEditorCode(generateLuaFromBlocks(state))
@@ -700,6 +705,7 @@ function onSourceFormatChange(fmt) {
 function onTargetFormatChange(fmt) {
   if (state.targetFormat === fmt) return
   state.targetFormat = fmt
+  externalSample = null
   if (!manualCodeDirty.value) {
     setEditorCode(generateLuaFromBlocks(state))
   }
@@ -770,6 +776,11 @@ function insertSnippet(snippet) {
 }
 
 function fillSampleInput() {
+  if (externalSample?.payload) {
+    dryRun.payloadFormat = externalSample.format
+    dryRun.payload = externalSample.payload
+    return
+  }
   const sample = buildSampleInputForState(state)
   dryRun.payloadFormat = sample.format
   dryRun.payload = sample.payload
@@ -838,6 +849,14 @@ function loadCodec(codec) {
   state.direction = (dir === 'DOWNLINK' || dir === 'ENCODE') ? 'ENCODE' : 'DECODE'
   manualCodeDirty.value = true
   setEditorCode(codec.scriptContent || '')
+  if (codec.samplePayload) {
+    externalSample = {
+      format: codec.sampleFormat || dryRun.payloadFormat || 'HEX',
+      payload: codec.samplePayload
+    }
+  } else {
+    externalSample = null
+  }
   fillSampleInput()
   dryRun.result = null
 }

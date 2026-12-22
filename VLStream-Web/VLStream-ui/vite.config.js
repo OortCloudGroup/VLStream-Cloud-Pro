@@ -145,7 +145,14 @@ export default defineConfig(async ({ mode }) => {
       host: '0.0.0.0',
       allowedHosts: true,
       watch: {
-        ignored: ['**/codex/**', '**/Antigravity/**']
+        ignored: [
+          '**/dist/**',
+          '**/logs/**',
+          '**/.idea/**',
+          '**/.playwright-mcp/**',
+          '**/codex/**',
+          '**/Antigravity/**'
+        ]
       },
       proxy: {
         '/wvp-api': {

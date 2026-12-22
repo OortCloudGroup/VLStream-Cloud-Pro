@@ -378,6 +378,12 @@ export const dryRunIotCodec = (productId, data) => request({
   data
 })
 
+export const compileIotCodecToLua = (productId, data) => request({
+  url: `/vls/iot/products/${p(productId)}/codecs/compile-lua`,
+  method: 'post',
+  data
+})
+
 export const getTelemetryStoreStatus = () => request({
   url: '/vls/iot/system/telemetry-store',
   method: 'get',

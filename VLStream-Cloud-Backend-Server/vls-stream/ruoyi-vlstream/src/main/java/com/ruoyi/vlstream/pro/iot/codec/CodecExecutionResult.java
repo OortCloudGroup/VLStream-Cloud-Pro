@@ -13,5 +13,7 @@ public class CodecExecutionResult {
     private String rawHex;
     private String encodedHex;
     private String encodedText;
+    private String compiledLua;
+    private String executionEngine;
     private long elapsedMs;
 }
