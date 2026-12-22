@@ -144,6 +144,7 @@ public class VlsMqttV3Dispatcher {
             eventMarker.set("lastEvent", identifier);
             eventMarker.set("lastEventParams", params);
             shadowService.updateReported(tenantId, deviceId, toMap(eventMarker));
+            ruleEngineService.evaluateEvent(tenantId, device.getProductId(), deviceId, identifier, toMap(params));
             return ackReply(envelope, deviceId, action, new JSONObject().set("identifier", identifier));
         }
 
@@ -225,12 +226,33 @@ public class VlsMqttV3Dispatcher {
 
     private IotDevice requireOwnedGatewayChild(IotDevice gateway, String subDeviceId) {
         IotDevice sub = deviceMapper.selectByDeviceIdUnscoped(subDeviceId);
-        if (sub == null
-                || !StringUtils.equals(gateway.getTenantId(), sub.getTenantId())
-                || !StringUtils.equals(gateway.getDeviceId(), sub.getParentGatewayDeviceId())) {
+        if (sub == null || !StringUtils.equals(gateway.getTenantId(), sub.getTenantId())) {
             throw new IllegalArgumentException("子设备不属于当前主设备或跨租户越权: " + subDeviceId);
         }
-        return sub;
+        if (isAncestorGateway(gateway.getTenantId(), gateway.getDeviceId(), sub, 3)) {
+            return sub;
+        }
+        throw new IllegalArgumentException("子设备不属于当前主设备或跨租户越权: " + subDeviceId);
+    }
+
+    private boolean isAncestorGateway(String tenantId, String gatewayDeviceId, IotDevice candidate, int maxDepth) {
+        String parentId = StringUtils.trimToEmpty(candidate.getParentGatewayDeviceId());
+        java.util.Set<String> visited = new java.util.HashSet<String>();
+        visited.add(candidate.getDeviceId());
+        for (int depth = 0; depth < maxDepth && !parentId.isEmpty(); depth++) {
+            if (StringUtils.equals(gatewayDeviceId, parentId)) {
+                return true;
+            }
+            if (!visited.add(parentId)) {
+                break;
+            }
+            IotDevice parent = deviceMapper.selectByDeviceIdUnscoped(parentId);
+            if (parent == null || !StringUtils.equals(tenantId, parent.getTenantId())) {
+                break;
+            }
+            parentId = StringUtils.trimToEmpty(parent.getParentGatewayDeviceId());
+        }
+        return false;
     }
 
     private static Map<String, Object> toMap(JSONObject obj) {

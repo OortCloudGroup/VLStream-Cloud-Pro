@@ -2,10 +2,10 @@ package com.ruoyi.vlstream.pro.iot.notify;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import cn.dev33.satoken.annotation.SaMode;
 import lombok.RequiredArgsConstructor;
 import org.springblade.core.tool.api.R;
 import org.springframework.web.bind.annotation.*;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/vls/iot/notification-channels")
@@ -14,7 +14,7 @@ import java.util.Map;
 public class IotNotificationChannelController {
     private final IotAlertNotificationService service;
 
-    @SaCheckPermission("vls:iot:linkage:list")
+    @SaCheckPermission(value = {"vls:iot:linkage:list", "vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)
     @GetMapping
     public R<?> list() { return R.data(service.list()); }
 

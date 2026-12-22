@@ -9,12 +9,20 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.Date;
+import java.util.List;
+
 @Mapper
 public interface IotDeviceMapper extends BaseMapper<IotDevice> {
 
     @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT * FROM iot_device WHERE device_id = #{deviceId} AND del_flag = '0' LIMIT 1")
     IotDevice selectByDeviceIdUnscoped(@Param("deviceId") String deviceId);
+
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT * FROM iot_device WHERE del_flag = '0' AND online_status = 'ONLINE' " +
+            "AND last_heartbeat_at IS NOT NULL AND last_heartbeat_at < #{cutoff} LIMIT 500")
+    List<IotDevice> selectOnlineHeartbeatExpiredUnscoped(@Param("cutoff") Date cutoff);
 
     // One snapshot for each dialog refresh. The enrollment version may predate later publications.
     @Select("SELECT d.product_id, d.external_adapter_ref_json, m.version, m.tsl_json, s.reported_json " +

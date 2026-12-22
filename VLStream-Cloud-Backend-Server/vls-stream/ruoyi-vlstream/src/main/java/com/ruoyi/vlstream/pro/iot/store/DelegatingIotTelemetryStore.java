@@ -89,7 +89,7 @@ public class DelegatingIotTelemetryStore implements IotTelemetryStore {
         status.put("tdengineConfigured", configured);
         status.put("tdengineHealthy", version != null);
         status.put("tdengineVersion", version);
-        status.put("database", tdengine.getDatabase());
+        status.put("database", mode == Mode.MYSQL ? "MySQL" : tdengine.getDatabase());
         status.put("fallbackActive", mode != Mode.MYSQL && (version == null || reason != null));
         status.put("lastError", reason);
         return status;

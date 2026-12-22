@@ -55,7 +55,10 @@ public class IotSimulationController {
 
         if (body != null && StringUtils.isNotBlank(body.getDeviceId()) && !Boolean.TRUE.equals(body.getDryRun())) {
             String deviceId = body.getDeviceId().trim();
-            deviceService.requireOwnedDevice(deviceId, tenantId);
+            com.ruoyi.vlstream.pro.iot.entity.IotDevice target = deviceService.requireOwnedDevice(deviceId, tenantId);
+            if (!product.getId().equals(target.getProductId())) {
+                throw new com.ruoyi.common.exception.ServiceException("所选设备不属于当前设备模型", 400);
+            }
             deviceService.updateOnlineStatus(tenantId, deviceId, "ONLINE", new Date());
             Map<String, Object> shadow = shadowService.updateReported(tenantId, deviceId, props);
             telemetryStore.writeTelemetry(tenantId, deviceId, product.getId(), props, Instant.now());

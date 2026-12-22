@@ -150,7 +150,7 @@ public class IotScheduleDispatcherJob {
         }
 
         task.setLastRunAt(nowDate);
-        if ("ONCE".equalsIgnoreCase(task.getExecMode())) {
+        if ("ONCE".equalsIgnoreCase(task.getExecMode()) || "IMMEDIATE".equalsIgnoreCase(task.getExecMode())) {
             task.setEnabled(0);
         }
         task.setUpdateTime(nowDate);
@@ -199,6 +199,9 @@ public class IotScheduleDispatcherJob {
         LocalDateTime localNow = zonedNow.toLocalDateTime();
         LocalTime triggerTime = parseTriggerTime(task.getTriggerTime());
 
+        if ("IMMEDIATE".equalsIgnoreCase(task.getExecMode())) {
+            return task.getLastRunAt() == null;
+        }
         if ("ONCE".equalsIgnoreCase(task.getExecMode())) {
             if (task.getLastRunAt() != null) {
                 return false;
@@ -215,10 +218,14 @@ public class IotScheduleDispatcherJob {
         if (task.getLastRunAt() == null) {
             return true;
         }
+        LocalDateTime lastRunLocal = LocalDateTime.ofInstant(task.getLastRunAt().toInstant(), zone);
+        if ("MONTHLY".equalsIgnoreCase(task.getCycleType())) {
+            LocalDateTime nextDue = lastRunLocal.toLocalDate().plusMonths(1).atTime(triggerTime);
+            return !localNow.isBefore(nextDue);
+        }
         int stepDays = "WEEKLY".equalsIgnoreCase(task.getCycleType())
                 ? 7
                 : Math.max(1, task.getIntervalDays() == null ? 1 : task.getIntervalDays());
-        LocalDateTime lastRunLocal = LocalDateTime.ofInstant(task.getLastRunAt().toInstant(), zone);
         LocalDateTime cutoff = localNow.toLocalDate().minusDays(stepDays - 1L).atTime(triggerTime);
         return lastRunLocal.isBefore(cutoff);
     }

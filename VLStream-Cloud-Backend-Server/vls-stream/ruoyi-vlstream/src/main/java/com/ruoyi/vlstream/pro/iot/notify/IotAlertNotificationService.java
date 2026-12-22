@@ -110,15 +110,33 @@ public class IotAlertNotificationService {
         try {
             String secret = cipher.decryptSecret(channel.getSecretEncrypted());
             long now = System.currentTimeMillis();
+            List<String> contacts = new ArrayList<>();
+            Object rawContacts = extra.get("contacts");
+            if (rawContacts instanceof Collection) {
+                for (Object item : (Collection<?>) rawContacts) {
+                    if (item != null && StringUtils.isNotBlank(String.valueOf(item))) {
+                        contacts.add(String.valueOf(item).trim());
+                    }
+                }
+            }
             Map<String, Object> message = new LinkedHashMap<>();
             message.put("title", title); message.put("message", content); message.put("tenantId", channel.getTenantId());
             message.put("deviceId", extra.get("deviceId")); message.put("sourceType", extra.get("sourceType"));
+            if (!contacts.isEmpty()) message.put("contacts", contacts);
             message.put("timestamp", now); message.put("payload", extra.getOrDefault("payload", extra));
             String body = new JSONObject(message, false).toString();
+            String effectiveContent = contacts.isEmpty() ? content : content + "\n通知联系人: " + String.join(", ", contacts);
             if ("SMTP_EMAIL".equals(type)) {
                 JSONObject config = JSONUtil.parseObj(StringUtils.defaultIfBlank(channel.getExtraConfigJson(), "{}"));
                 if (StringUtils.isBlank(config.getStr("host", endpoint))) return result(channel.getId(), false, 0, "", "SMTP host missing");
-                smtp.send(endpoint, config, secret, title, content);
+                List<String> emails = new ArrayList<>();
+                for (String c : contacts) {
+                    if (c.contains("@")) emails.add(c);
+                }
+                if (!emails.isEmpty()) {
+                    config.set("to", String.join(",", emails));
+                }
+                smtp.send(endpoint, config, secret, title, effectiveContent);
                 return result(channel.getId(), true, 0, "", null);
             }
             if ("UNIFIED_MSG".equals(type)) {
@@ -134,7 +152,7 @@ public class IotAlertNotificationService {
                 }
                 JSONObject markdown = new JSONObject();
                 if (ding) markdown.set("title", title);
-                markdown.set(ding ? "text" : "content", "**" + title + "**\n" + content);
+                markdown.set(ding ? "text" : "content", "**" + title + "**\n" + effectiveContent);
                 body = new JSONObject().set("msgtype", "markdown").set("markdown", markdown).toString();
             } else if (!"WEBHOOK".equals(type)) return result(channel.getId(), false, 0, "", "Unknown channel type");
             GuardedHttpClient.Reply reply = http.request(endpoint, "POST", Collections.emptyMap(), body, 5000);

@@ -311,12 +311,22 @@ public class IotRuleEngineService {
                     continue;
                 }
                 Object rawVal = values.get(trigger.getIdentifier());
+                String durationKey = tenantId + ":" + trigger.getId() + ":" + deviceId;
                 if (!matchesCondition(trigger, rawVal)) {
+                    conditionMatchSince.remove(durationKey);
                     continue;
+                }
+                int durationMinutes = trigger.getDurationMinutes() == null ? 0 : Math.max(0, trigger.getDurationMinutes());
+                if (durationMinutes > 0) {
+                    long firstMatched = conditionMatchSince.computeIfAbsent(durationKey, k -> now.getTime());
+                    if (now.getTime() - firstMatched < durationMinutes * 60_000L) {
+                        continue;
+                    }
                 }
                 if (isInCooldown(trigger, now)) {
                     continue;
                 }
+                conditionMatchSince.remove(durationKey);
                 IotRuleAlarmLog logEntry = new IotRuleAlarmLog();
                 logEntry.setId(UUID.randomUUID().toString());
                 logEntry.setTenantId(tenantId);
@@ -335,6 +345,9 @@ public class IotRuleEngineService {
                         if (!channels.isEmpty()) {
                             Map<String, Object> extra = new java.util.LinkedHashMap<>();
                             extra.put("deviceId", deviceId); extra.put("sourceType", "PROPERTY"); extra.put("payload", values);
+                            if (StringUtils.isNotBlank(trigger.getNotifyContactsJson())) {
+                                extra.put("contacts", JSONUtil.toList(trigger.getNotifyContactsJson(), String.class));
+                            }
                             boolean failed = alertNotifications.notifyChannels(tenantId, channels, "IoT alert", logEntry.getAlarmMessage(), extra)
                                     .stream().anyMatch(result -> !Boolean.TRUE.equals(result.get("success")));
                             if (failed) logEntry.setSendStatus("FAILED");

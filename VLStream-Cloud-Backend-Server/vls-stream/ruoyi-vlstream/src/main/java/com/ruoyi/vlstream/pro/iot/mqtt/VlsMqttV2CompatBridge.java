@@ -5,6 +5,7 @@ import com.ruoyi.common.helper.TenantContextHolder;
 import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
 import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceMapper;
 import com.ruoyi.vlstream.pro.iot.service.IotDeviceService;
+import com.ruoyi.vlstream.pro.iot.service.IotRuleEngineService;
 import com.ruoyi.vlstream.pro.iot.service.IotShadowService;
 import com.ruoyi.vlstream.pro.iot.store.IotTelemetryStore;
 import com.ruoyi.vlstream.test.vlstream.service.VlsMqttProtocol;
@@ -32,6 +33,9 @@ public class VlsMqttV2CompatBridge {
 
     @Autowired(required = false)
     private IotSceneLinkageService sceneLinkageService;
+
+    @Autowired(required = false)
+    private IotRuleEngineService ruleEngineService;
 
     private final IotDeviceMapper deviceMapper;
     private final IotDeviceService deviceService;
@@ -72,6 +76,7 @@ public class VlsMqttV2CompatBridge {
                 }
                 shadowService.updateReported(device.getTenantId(), deviceId, props);
                 telemetryStore.writeTelemetry(device.getTenantId(), deviceId, device.getProductId(), props, Instant.now());
+                if (ruleEngineService != null) ruleEngineService.evaluateTelemetry(device.getTenantId(), device.getProductId(), deviceId, props, 0);
                 if (sceneLinkageService != null) sceneLinkageService.evaluateTelemetry(device.getTenantId(), device.getProductId(), deviceId, props, SceneIngressContext.from(v2Envelope));
             } else if (VlsMqttProtocol.AI_BIZ.equals(mainBiz)
                     && (VlsMqttProtocol.FACE_EVENT.equals(subBiz) || VlsMqttProtocol.STRUCT_EVENT.equals(subBiz))) {
@@ -85,6 +90,7 @@ public class VlsMqttV2CompatBridge {
                     }
                 }
                 telemetryStore.writeEvent(device.getTenantId(), deviceId, device.getProductId(), eventId, eventMap, Instant.now());
+                if (ruleEngineService != null) ruleEngineService.evaluateEvent(device.getTenantId(), device.getProductId(), deviceId, eventId, eventMap);
                 if (sceneLinkageService != null) sceneLinkageService.evaluateAiEvent(device.getTenantId(), device.getProductId(), deviceId, eventId, eventMap, SceneIngressContext.from(v2Envelope));
             } else if (VlsMqttProtocol.AI_BIZ.equals(mainBiz) && VlsMqttProtocol.MODEL_DEPLOY.equals(subBiz)) {
                 if (payload != null) {
