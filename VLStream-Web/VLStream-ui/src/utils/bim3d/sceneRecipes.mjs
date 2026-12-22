@@ -20,7 +20,7 @@ function gradedRoad(width, ...stations) {
   }))
 }
 
-function props(type, x, z, columns, rows, spacingX, spacingZ) {
+export function props(type, x, z, columns, rows, spacingX, spacingZ) {
   const items = Array.from({ length: columns * rows }, (_, index) => ({
     x: x + (index % columns) * spacingX, z: z + Math.floor(index / columns) * spacingZ, rot: 0
   }))
@@ -32,15 +32,11 @@ const siteColors = {
   flat: '#9daf99', hills: '#819663', valley: '#739477', coast: '#dcc99c', river: '#96ac83', mountain: '#829184'
 }
 
-function buildScene(industryId, code, name, hero, heroLabel, accent, config) {
-  const { terrain = 'flat', waters = [], mode = 'exterior', dynamics = [], roads, props: dressing, entities: structures, strata } = config
-  const id = industryId + '-' + code
-  const levels = strata.map(([label, elevation], index) => ({ index, label, elevation }))
-  const entities = structures.map((structure, index) => ({
-    ...structure, id: id + '-e' + (index + 1), pickable: true,
+export function deriveSceneGeometry(industryId, levels, structures) {
+  const entities = structures.map(structure => ({
+    ...structure,
     levels: levels.filter(({ elevation }) => elevation >= structure.params.baseY && elevation < structure.params.baseY + structure.params.h).map(level => level.index)
   }))
-  const main = entities[0]
   const zones = levels.flatMap(level => {
     const structuresHere = entities.filter(item => item.levels.includes(level.index))
     return structuresHere.map(item => {
@@ -66,6 +62,17 @@ function buildScene(industryId, code, name, hero, heroLabel, accent, config) {
       }
     })
   })
+  return { entities, zones }
+}
+
+function buildScene(industryId, code, name, hero, heroLabel, accent, config) {
+  const { terrain = 'flat', waters = [], mode = 'exterior', dynamics = [], roads, props: dressing, entities: structures, strata } = config
+  const id = industryId + '-' + code
+  const levels = strata.map(([label, elevation], index) => ({ index, label, elevation }))
+  const { entities, zones } = deriveSceneGeometry(industryId, levels, structures.map((structure, index) => ({
+    ...structure, id: id + '-e' + (index + 1), pickable: true
+  })))
+  const main = entities[0]
   const boundsHeight = Math.max(...entities.map(item => item.params.h + item.params.baseY))
   const target = [main.x * 0.3, boundsHeight * 0.28, main.z * 0.3]
   const distance = 250 + boundsHeight * 0.6

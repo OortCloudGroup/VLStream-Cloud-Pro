@@ -79,7 +79,7 @@ export const BIM_INDUSTRIES = industryMetadata.map(({ id, name, accent }) => ({
   id, name, accent, count: SCENE_RECIPES.filter(recipe => recipe.industryId === id).length
 }))
 
-function floorSlots(floor) {
+export function floorSlots(floor) {
   const anchorsPerZone = Math.ceil(6 / floor.zones.length)
   return floor.zones.flatMap(zone => Array.from({ length: anchorsPerZone }, (_, index) => {
     const angle = (index + 0.5) * 2 * Math.PI / anchorsPerZone

@@ -19,8 +19,12 @@ export function resetVideoSquareScene(mode, data, options) {
     return request({ ...options, url: path(mode) + '/reset', method: 'post', data, silentError: true })
 }
 
-export async function generateVideoSquareScene(mode, data, options, onPreview) {
-    const config = { ...options, baseURL: getBaseURL(), url: path(mode), headers: { 'Content-Type': 'application/json' } }
+export function generateVideoSquareScene(mode, data, options, onPreview) {
+    return streamSceneUpdates(path(mode), data, options, onPreview)
+}
+
+export async function streamSceneUpdates(url, data, options, onPreview = () => {}) {
+    const config = { ...options, baseURL: getBaseURL(), url, headers: { 'Content-Type': 'application/json' } }
     applyPlatformGatewayHeaders(config)
     applyAuthHeaders(config)
     const response = await fetch(config.baseURL.replace(/\/$/, '') + config.url, {

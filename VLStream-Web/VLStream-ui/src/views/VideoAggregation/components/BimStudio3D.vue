@@ -1,9 +1,9 @@
 <template>
-  <div class="bim-studio" :class="'theme-' + stylePreset" :style="{ '--bim-accent': activeTemplate.accent }">
+  <div class="bim-studio" :class="'theme-' + stylePreset" :style="{ '--bim-accent': effectiveTemplate.accent }">
     <input ref="glbInputRef" type="file" accept=".glb,.gltf" style="display:none" @change="handleGlbFileChange" />
 
     <div class="studio-viewport" v-loading="iotLoading || layoutLoading || starting">
-      <div ref="container" class="studio-canvas" :aria-label="$tp(activeTemplate.name)" />
+      <div ref="container" class="studio-canvas" :aria-label="$tp(effectiveTemplate.name)" />
 
       <div v-if="editMode" class="edit-banner" role="status">
         <span>{{ $tp('拖动点位调整位置，完成后保存') }}</span>
@@ -29,7 +29,7 @@
         :indicator-tone="indicatorTone"
       >
         <template #header-actions>
-          <span class="bim-head-wrap" :class="'theme-' + stylePreset" :style="{ '--bim-accent': activeTemplate.accent }">
+          <span class="bim-head-wrap" :class="'theme-' + stylePreset" :style="{ '--bim-accent': effectiveTemplate.accent }">
             <button
               type="button"
               class="bim-head-icon-btn"
@@ -42,16 +42,22 @@
           </span>
         </template>
 
-        <div class="bim-tools-content" :class="'theme-' + stylePreset" :style="{ '--bim-accent': activeTemplate.accent }">
+        <div class="bim-tools-content" :class="'theme-' + stylePreset" :style="{ '--bim-accent': effectiveTemplate.accent }">
         <section class="bim-tool-section">
           <div class="bim-tool-label">{{ $tp('场景模板') }}</div>
           <button type="button" class="tpl-picker-btn is-block" @click="openTemplateGallery">
-            <i class="tpl-accent-dot" :style="{ background: activeTemplate.accent }" />
-            <span class="tpl-ind">{{ $tp(activeTemplate.industryName) }}</span>
+            <i class="tpl-accent-dot" :style="{ background: effectiveTemplate.accent }" />
+            <span class="tpl-ind">{{ $tp(effectiveTemplate.industryName) }}</span>
             <span class="tpl-sep">/</span>
-            <strong class="tpl-title">{{ $tp(activeTemplate.name) }}</strong>
+            <strong class="tpl-title">{{ $tp(effectiveTemplate.name) }}</strong>
             <span class="tpl-matrix-badge">{{ $tp('110套模板库') }} ▾</span>
           </button>
+          <div v-if="templateCustomized" class="bim-pill-wrap">
+            <span class="coverage-pill">{{ $tp('已由助手调整') }}</span>
+            <button class="action-pill" type="button" :disabled="restoringTemplate" @click="emit('restore-template')">
+              {{ $tp('还原初始模板') }}
+            </button>
+          </div>
           <div class="bim-pill-wrap">
             <span class="coverage-pill" :title="$tp('当前所有设备均已自动或手动落位到建筑内')">
               {{ $tp('已落位') }} <strong>{{ placement.placedCount }}</strong> / {{ filteredDevices.length }}
@@ -141,7 +147,7 @@
               {{ $tp('全楼总览') }}
             </button>
             <button
-              v-for="fl in activeTemplate.floors"
+              v-for="fl in effectiveTemplate.floors"
               :key="fl.index"
               type="button"
               class="action-pill"
@@ -280,6 +286,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { BIM_TEMPLATES, BIM_THEMES, getBimTemplateById } from '@/utils/bimTemplateCatalog.mjs'
+import { applyBimTemplatePatch, buildTemplateSnapshot } from '@/utils/bim3d/bimTemplatePatch.mjs'
 import { placeDevicesOnBimTemplate } from '@/utils/bimAutoPlacement.mjs'
 import { deleteStoredGlb, loadStoredGlb, MAX_GLB_BYTES, saveCustomGlb } from '@/utils/bim3d/glbImporter.js'
 import { getBimLayout, resetBimLayout, saveBimLayout } from '@/api/proIot'
@@ -288,10 +295,14 @@ import BimTemplateGalleryDialog from './BimTemplateGalleryDialog.vue'
 import SceneFloatingTools from './SceneFloatingTools.vue'
 
 const props = defineProps({
+  templatePatch: { type: Object, default: null },
+  templateCustomized: { type: Boolean, default: false },
+  patchRevision: { type: Number, default: 0 },
+  restoringTemplate: { type: Boolean, default: false },
   deviceMap: { type: Map, default: () => new Map() }, unifiedGraph: Object, iotLoading: Boolean,
   themeMode: { type: String, default: 'light' }, active: { type: Boolean, default: true }, selected: String,
 })
-const emit = defineEmits(['select', 'open-iot', 'refresh', 'clear', 'webgl-unavailable'])
+const emit = defineEmits(['select', 'open-iot', 'refresh', 'clear', 'webgl-unavailable', 'template-change', 'restore-template'])
 const TEMPLATE_STORAGE_KEY = 'vls.pro.bim.activeTemplateId'
 function readStoredTemplateId() {
   try {
@@ -304,7 +315,10 @@ function readStoredTemplateId() {
 }
 
 const activeTemplateId = ref(readStoredTemplateId())
-const activeTemplate = computed(() => getBimTemplateById(activeTemplateId.value))
+const baseTemplate = computed(() => getBimTemplateById(activeTemplateId.value))
+const patchedResult = computed(() => applyBimTemplatePatch(baseTemplate.value, props.templatePatch))
+const effectiveTemplate = computed(() => patchedResult.value.template)
+let manualStylePreset = 'night'
 const stylePreset = ref('night')
 const activeFloorIndex = ref(null)
 const filterCategory = ref('ALL')
@@ -321,6 +335,7 @@ const selectedPin = ref(null)
 const toolsOpen = ref(false)
 const floatingTone = computed(() => (stylePreset.value === 'day' ? 'light' : 'dark'))
 const hasToolIndicator = computed(() =>
+  props.templateCustomized ||
   editMode.value ||
   hasUnsavedChanges.value ||
   activeFloorIndex.value !== null ||
@@ -360,8 +375,20 @@ const filteredDevices = computed(() => {
 })
 
 
+function getTemplateSnapshot({ fresh = false } = {}) {
+  return buildTemplateSnapshot(fresh ? baseTemplate.value : effectiveTemplate.value, {
+    stylePreset: fresh ? manualStylePreset : stylePreset.value, devices: filteredDevices.value
+  })
+}
+defineExpose({ getTemplateSnapshot })
+
+function announceTemplate() {
+  emit('template-change', { templateId: activeTemplateId.value, templateName: baseTemplate.value.name,
+    baseTemplate: baseTemplate.value, effectiveTemplate: effectiveTemplate.value })
+}
+
 const placement = computed(() => placeDevicesOnBimTemplate({
-  template: activeTemplate.value,
+  template: effectiveTemplate.value,
   devices: filteredDevices.value,
   overrides: pinOverrides.value,
   activeFloorIndex: activeFloorIndex.value,
@@ -385,8 +412,9 @@ async function loadSavedLayout(templateId) {
     pinOverrides.value = data.pins && typeof data.pins === 'object' ? { ...data.pins } : {}
     layoutSaved.value = Boolean(data.saved)
     hasUnsavedChanges.value = false
-    if (data.saved && data.stylePreset && BIM_THEMES[data.stylePreset] && themeTouchedSeq !== seq) {
-      stylePreset.value = data.stylePreset
+    if (data.saved && Object.hasOwn(BIM_THEMES, data.stylePreset) && themeTouchedSeq !== seq) {
+      manualStylePreset = data.stylePreset
+      stylePreset.value = patchedResult.value.stylePreset || manualStylePreset
     }
   } catch {
     if (seq !== layoutLoadSeq) return
@@ -452,13 +480,19 @@ function syncPins() { engine?.setPins({ ...placement.value, selectedId: selected
 function mountScene() {
   if (!engine) return
   try {
-    engine.loadTemplate(activeTemplate.value)
+    engine.loadTemplate(effectiveTemplate.value)
     engine.setTheme(stylePreset.value)
     engine.setActiveLevel(activeFloorIndex.value)
     engine.setEditMode(editMode.value && !savingLayout.value && !layoutLoading.value)
     syncModelControls()
     syncPins()
-    modelBusy.value = true; void restoreModel(activeTemplateId.value, ++modelSequence)
+    modelSequence++
+    modelBusy.value = !patchedResult.value.customized
+    if (modelBusy.value) void restoreModel(activeTemplateId.value, modelSequence)
+    const view = patchedResult.value.view
+    const focus = view?.focusEntity && buildings.value.find(item => item.buildingId === view.focusEntity || item.label === view.focusEntity)
+    if (focus) changeCamera(focus.buildingId)
+    else if (view?.cameraPreset) changeCamera(view.cameraPreset)
   } catch (error) { unavailable(error) }
 }
 function changeCamera(id) {
@@ -470,12 +504,27 @@ function holdInspector() { clearTimeout(hoverTimer) }
 function releaseInspector() { holdInspector(); hoverTimer = setTimeout(() => { hoveredPin.value = null }, 300) }
 function clearInspector() { holdInspector(); selectedPin.value = hoveredPin.value = null; emit('clear') }
 watch(activeTemplateId, nextId => {
+  manualStylePreset = stylePreset.value = 'night'
   activeFloorIndex.value = expandedClusterId.value = null
   clearInspector(); editMode.value = false
   pinOverrides.value = {}; hasUnsavedChanges.value = layoutSaved.value = false
   try { localStorage.setItem(TEMPLATE_STORAGE_KEY, nextId) } catch {}
+  announceTemplate()
   loadSavedLayout(nextId); mountScene()
   nextTick(() => engine?.resize?.())
+}, { flush: 'sync' })
+watch([() => props.templatePatch, () => props.patchRevision], ([patch, revision], [previous, previousRevision]) => {
+  if (patch?.templateId && patch.templateId !== activeTemplateId.value) return
+  if (!patch && previous?.templateId && previous.templateId !== activeTemplateId.value) return
+  if (revision !== previousRevision || patch !== previous) {
+    const { stylePreset: preset, view } = patchedResult.value
+    stylePreset.value = preset || manualStylePreset
+    const floor = view?.activeFloorIndex
+    activeFloorIndex.value = effectiveTemplate.value.floors.some(item => item.index === floor) ? floor : null
+    expandedClusterId.value = null
+    clearInspector()
+    mountScene()
+  }
 })
 watch(stylePreset, id => engine?.setTheme(id))
 watch(activeFloorIndex, index => engine?.setActiveLevel(index))
@@ -505,7 +554,7 @@ onMounted(async () => {
         hasUnsavedChanges.value = true
       },
     } })
-    mountScene(); loadSavedLayout(activeTemplateId.value)
+    mountScene(); loadSavedLayout(activeTemplateId.value); announceTemplate()
     nextTick(() => engine?.resize?.())
   } catch (error) { unavailable(error) } finally { starting.value = false }
 })
@@ -523,7 +572,7 @@ async function handleSelectTemplate(tpl) {
 function changeTheme(presetId) {
   if (savingLayout.value || stylePreset.value === presetId) return
   themeTouchedSeq = layoutLoadSeq
-  stylePreset.value = presetId
+  manualStylePreset = stylePreset.value = presetId
   hasUnsavedChanges.value = true
 }
 
@@ -564,7 +613,7 @@ async function handleSaveLayout() {
   savingLayout.value = true
   try {
     const res = await saveBimLayout(activeTemplateId.value, {
-      stylePreset: stylePreset.value,
+      stylePreset: manualStylePreset,
       pins: pinOverrides.value
     })
     if (request !== layoutLoadSeq) return
@@ -592,7 +641,8 @@ async function handleResetLayout() {
     pinOverrides.value = {}
     layoutSaved.value = false
     hasUnsavedChanges.value = false
-    stylePreset.value = 'night'
+    manualStylePreset = 'night'
+    stylePreset.value = patchedResult.value.stylePreset || manualStylePreset
     ElMessage.success(translatePhrase('已重置为模板自动落位默认布局'))
   } catch (err) {
     if (request !== layoutLoadSeq) return

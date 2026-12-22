@@ -46,7 +46,7 @@ export function buildSceneFromTemplate(templateOrRecipe, options = {}) {
   const thumbnail = quality === 'medium' && !!lib
   const ctx = { mats: library.mats, themeId, quality, sunDir, surroundingKind: surroundingKind(recipe),
     enableReflectiveWater: quality !== 'low' && (options.enableReflectiveWater ?? (typeof document !== 'undefined' && !thumbnail)),
-    explicitParticles: Array.isArray(recipe.particles), registerFacade: mat => facades.push(mat), addAnimator: fn => animators.push(fn) }
+    explicitParticles: Array.isArray(recipe.particles) && !recipe.additiveParticles, registerFacade: mat => facades.push(mat), addAnimator: fn => animators.push(fn) }
   const pickMaterial = new THREE.MeshBasicMaterial({ visible: false })
   let disposed = false
   function dispose() {

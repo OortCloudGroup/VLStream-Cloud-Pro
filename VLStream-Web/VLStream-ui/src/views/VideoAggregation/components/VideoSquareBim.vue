@@ -79,7 +79,9 @@
         </div>
     </div>
 
-    <BimStudio3D v-else :device-map="deviceMap" :unified-graph="unifiedGraph" :iot-loading="iotLoading"
+    <BimStudio3D v-else ref="studio" :device-map="deviceMap" :unified-graph="unifiedGraph" :iot-loading="iotLoading"
+      :template-patch="templatePatch" :template-customized="templateCustomized" :patch-revision="patchRevision" :restoring-template="restoringTemplate"
+      @template-change="emit('template-change', $event)" @restore-template="emit('restore-template')"
       :theme-mode="themeMode" :active="active" :selected="selected" @select="emit('select', $event)" @open-iot="emit('open-iot', $event)"
       @refresh="emit('refresh')" @clear="emit('clear')" @webgl-unavailable="webglFallback = true">
       <template #toolbar-extra><slot name="studio-extra" /></template>
@@ -95,8 +97,14 @@ const BimStudio3D = defineAsyncComponent(() => import('./BimStudio3D.vue'))
 
 defineOptions({ name: 'VideoSquareBim' })
 const webglFallback = ref(false)
+const studio = ref(null)
+defineExpose({ getTemplateSnapshot: options => studio.value?.getTemplateSnapshot(options) })
 
 const props = defineProps({
+  templatePatch: { type: Object, default: null },
+  templateCustomized: { type: Boolean, default: false },
+  patchRevision: { type: Number, default: 0 },
+  restoringTemplate: { type: Boolean, default: false },
   scene: { type: Object, default: () => ({ buildings: [] }) },
   deviceMap: { type: Map, default: () => new Map() },
   unifiedGraph: { type: Object, default: null },
@@ -108,7 +116,7 @@ const props = defineProps({
   selected: String
 })
 
-const emit = defineEmits(['select', 'open-iot', 'refresh', 'clear'])
+const emit = defineEmits(['select', 'open-iot', 'refresh', 'clear', 'template-change', 'restore-template'])
 
 const drawingId = 'square-building-' + useId()
 const roomColors = ['#e8e8df', '#e0e6e7', '#e8e0d1', '#dfe9e2']

@@ -68,16 +68,16 @@ export const sceneStarters = {
         '按楼层分组展示摄像头和网络设备，支持按名称搜索设备并定位高亮。',
     ],
     bim: [
-        '生成可旋转的三维园区：三栋高度不同的楼、道路、绿化和摄像头点位，支持昼夜切换，点击点位看实时视频。',
-        '绘制一栋五层办公楼的剖面，每层显示房间和摄像头，提供楼层切换按钮。',
-        '做一个楼层监控台：左侧楼层列表，中间二层平面图，摄像头点位标在房间里，点击可看实时视频。',
+        '在广场南侧新增一栋玻璃幕墙展示楼和一片树林，并切换到白昼模式',
+        '把当前场景切换到暗夜模式，拉近主建筑并增加环绕视角',
+        '在空地新增一座喷泉广场和两排路灯，保留现有设备和点位',
     ],
 }
 
 // One-tap follow-ups that edit the current page.
 export const sceneFollowUps = {
     topology: ['点击任一摄像头，仅高亮它到录像机的完整路径，同时打开实时预览', '增加按名称搜索设备并定位', '增加昼夜配色切换按钮'],
-    bim: ['保留园区，加一个二层剖面', '点击楼栋时镜头拉近并显示楼层列表', '增加自动环绕巡航按钮'],
+    bim: ['切换到蓝图模式并显示二层剖面', '拉近镜头，聚焦主建筑', '在入口两侧增设路灯和绿化带'],
 }
 
 /** The last few lines of the streaming page, shown as a live code ticker. */
@@ -101,7 +101,11 @@ export function repairPrompt(errors, translate = text => text) {
 export function restoredMessages(saved) {
     const scene = saved?.scene
     if (!scene) return []
-    const log = Array.isArray(scene.log) ? scene.log : []
+    let log = Array.isArray(scene.log) ? scene.log : []
+    if (!log.length && scene.templateId && (scene.prompt || saved.prompt)) {
+        log = [{ prompt: scene.prompt || saved.prompt, title: scene.title, summary: scene.summary,
+            edit: scene.edit || 'patch', edits: scene.lastOpsCount ?? scene.edits, model: scene.generatedWith, seconds: scene.seconds }]
+    }
     if (!log.length) {
         return saved.prompt ? [{ role: 'user', text: saved.prompt, state: 'restored' },
             { role: 'assistant', state: 'saved', text: '已载入上次保存的视图。', title: scene.title || '' }] : []
@@ -109,8 +113,9 @@ export function restoredMessages(saved) {
     return log.flatMap(entry => entry.kind === 'undo'
         ? [{ role: 'system', text: '已回退到上一版', title: entry.title || '' }]
         : [{ role: 'user', text: entry.prompt, state: 'restored' },
-            { role: 'assistant', state: 'saved', text: '已生成并保存视图。', title: entry.title || '',
-                meta: { edit: entry.edit, edits: entry.edits, model: entry.model } }])
+            { role: 'assistant', state: 'saved', text: scene.templateId ? '已调整并保存模板。' : '已生成并保存视图。', title: entry.title || '',
+                ...(entry.summary != null ? { summary: entry.summary } : {}),
+                meta: { edit: entry.edit, edits: entry.edits, model: entry.model, ...(entry.seconds != null ? { seconds: entry.seconds } : {}) } }])
 }
 
 // Legacy structured scenes (before generated pages) still render through the old components.

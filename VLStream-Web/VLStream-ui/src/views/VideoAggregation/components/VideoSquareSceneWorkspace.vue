@@ -7,28 +7,16 @@
                     <VideoSquareGeneratedPage v-if="showGeneratedPage" :scene="pageScene" :devices="devices" :draft="draft"
                         :active="active && visible" :theme="theme" :preview-id="point?.key || null" :toolbar-inset="toolbarInset"
                         @select="openPreview" @denied="onDenied" @close-preview="point = null" @runtime-error="onRuntimeError" />
-                    <VideoSquareScenePage v-else-if="showLegacyScene" class="legacy-page" :block="shown.page || defaultPage" @select="openPreview">
-                        <template #canvas>
-                            <VideoSquareTopology v-if="mode === 'topology' && shown.nodes?.length" :scene="shown" :device-map="deviceMap"
-                                :selected="point?.key" force-legacy @select="openPreview" />
-                            <VideoSquareBim v-else-if="mode === 'bim' && shown.buildings?.length" :scene="shown" :device-map="deviceMap"
-                                :selected="point?.key" force-legacy @select="openPreview" @clear="point = null" />
-                        </template>
-                        <template #preview><span /></template>
-                    </VideoSquareScenePage>
                     <div v-else class="unified-stage">
                         <VideoSquareTopology v-if="mode === 'topology'" :unified-graph="unifiedGraph" :iot-loading="iotGraphLoading"
                             :device-map="deviceMap" :selected="point?.key" :theme-mode="theme" :active="active"
                             @select="openPreview" @open-iot="openIotDrawer" @refresh="loadIotGraph" />
-                        <VideoSquareBim v-else-if="mode === 'bim'" :scene="shown.buildings?.length ? shown : sceneSamples.bim"
+                        <VideoSquareBim v-else-if="mode === 'bim'" :key="bimIdentityKey" ref="bimRef" :scene="sceneSamples.bim"
+                            :template-patch="bimPatch" :template-customized="bimCustomized" :patch-revision="revision" :restoring-template="phase === 'loading'"
+                            @template-change="onBimTemplateChange" @restore-template="requestRestoreDefault"
                             :unified-graph="unifiedGraph" :iot-loading="iotGraphLoading" :device-map="deviceMap" :selected="point?.key"
                             :theme-mode="theme" :active="active" @select="openPreview" @open-iot="openIotDrawer" @refresh="loadIotGraph" @clear="point = null" />
                     </div>
-                    <button v-if="(hasSavedAiPage || hasSavedLegacyScene) && phase !== 'generating'" type="button" class="stage-mode-pill"
-                        @click="preferAiPage = !preferAiPage">
-                        <MagicStick aria-hidden="true" />
-                        <span>{{ $tp(preferAiPage ? (mode === 'bim' ? '切换到 3D 模板全设备视图' : '切换到实时全设备视图') : '查看 AI 定制视图') }}</span>
-                    </button>
                     <Transition name="toast">
                         <div v-if="toast" class="stage-toast" role="status">{{ $tp(toast) }}</div>
                     </Transition>
@@ -36,7 +24,7 @@
             </section>
             <Teleport :to="portal">
             <Transition name="scene-card">
-                <aside v-if="panelOpen" ref="panelEl" :id="panelId" class="chat-panel" :class="{ 'is-dragging-card': isDragging }"
+                <aside v-if="panelOpen || confirmRestoreOpen" ref="panelEl" :id="panelId" class="chat-panel" :class="{ 'is-dragging-card': isDragging }"
                     :data-theme="theme" :style="panelStyle" role="dialog" :aria-labelledby="panelId + '-title'" @keydown.esc.stop="closeOnEscape">
                     <header class="chat-head" data-drag-handle :title="$tp('拖动可全局移动 · 双击恢复默认位置')"
                         @pointerdown="onHeaderPointerDown" @dblclick="onHeaderDblClick">
@@ -71,15 +59,15 @@
                     </header>
                     <div class="chat-subbar">
                         <div class="subbar-left">
-                            <span class="mode-pill"><i aria-hidden="true" />{{ $tp(mode === 'bim' ? 'BIM视图' : '拓扑视图') }}</span>
+                            <span class="mode-pill" :title="modeLabel"><i aria-hidden="true" /><span>{{ modeLabel }}</span></span>
                             <button v-if="hasCustomPosition" type="button" class="reset-pos-pill" :title="$tp('重置窗口位置')"
                                 :aria-label="$tp('重置窗口位置')" @click="resetPanelPosition">
                                 <Aim aria-hidden="true" /><span>{{ $tp('复位') }}</span>
                             </button>
                         </div>
-                        <button ref="restorePillBtn" type="button" class="restore-pill" :disabled="!saved || busy || needsReload"
+                        <button ref="restorePillBtn" type="button" class="restore-pill" :disabled="!canRestore || busy || needsReload"
                             @click="requestRestoreDefault">
-                            <Refresh aria-hidden="true" /><span>{{ $tp('恢复默认布局') }}</span>
+                            <Refresh aria-hidden="true" /><span>{{ $tp(isBim ? '一键还原最初版本' : '恢复默认布局') }}</span>
                         </button>
                     </div>
                     <Transition name="sw-pos-toast">
@@ -89,8 +77,8 @@
                     </Transition>
                     <div ref="thread" class="chat-thread" @scroll="trackScroll">
                         <div v-if="!messages.length && phase !== 'loading'" class="starter">
-                            <h4>{{ $tp(mode === 'bim' ? '描述你想要的三维场景' : '描述你想要的拓扑页面') }}</h4>
-                            <p>{{ $tp('用自然语言决定页面长什么样、点击后发生什么。生成后可以继续对话，在当前页面上修改。') }}</p>
+                            <h4>{{ $tp(isBim ? '想怎么调整当前模板？' : '描述你想要的拓扑页面') }}</h4>
+                            <p>{{ $tp(isBim ? '描述建筑、景观或视角的变化，设备和手动点位会保留。' : '用自然语言决定页面长什么样、点击后发生什么。生成后可以继续对话，在当前页面上修改。') }}</p>
                             <button v-for="example in starters" :key="example" type="button" class="starter-card" @click="useSuggestion(example)">
                                 <span>{{ $tp(example) }}</span><TopRight aria-hidden="true" />
                             </button>
@@ -105,8 +93,8 @@
                                 <div v-else-if="message.state === 'pending'" class="card pending">
                                     <div class="card-head"><span class="spinner" aria-hidden="true" />{{ progressLabel(message.progress) }}
                                         <span class="elapsed">{{ Math.max(0, Math.round((now - message.progress.started) / 1000)) }}s</span></div>
-                                    <p v-if="message.progress.notice" class="card-note" data-i18n-ignore>{{ message.progress.notice }}</p>
-                                    <pre v-if="message.progress.tail" class="code-tail" aria-hidden="true">{{ message.progress.tail }}</pre>
+                                    <p v-if="message.progress.notice" class="card-note" data-i18n-ignore>{{ $tp(message.progress.notice) }}</p>
+                                    <pre v-if="!isBim && message.progress.tail" class="code-tail" aria-hidden="true">{{ message.progress.tail }}</pre>
                                     <div class="progress-track" aria-hidden="true"><i /></div>
                                 </div>
                                 <div v-else-if="message.state === 'issue'" class="card issue" role="alert">
@@ -127,10 +115,12 @@
                                         <component :is="message.state === 'saved' ? CircleCheck : Warning" aria-hidden="true" />{{ $tp(message.text) }}
                                     </div>
                                     <strong v-if="message.title" class="result-title" data-i18n-ignore>{{ message.title }}</strong>
+                                    <p v-if="isBim && message.summary" class="result-summary" data-i18n-ignore>{{ message.summary }}</p>
                                     <div v-if="message.meta" class="meta">
-                                        <span v-if="message.meta.edit">{{ message.meta.edit === 'patch' ? $tp('局部修改 {count} 处', { count: message.meta.edits || 1 }) : $tp('整页生成') }}</span>
+                                        <span v-if="isBim">{{ $tp('调整 {count} 项', { count: message.meta.edits || 0 }) }}</span>
+                                        <span v-else-if="message.meta.edit">{{ message.meta.edit === 'patch' ? $tp('局部修改 {count} 处', { count: message.meta.edits || 1 }) : $tp('整页生成') }}</span>
                                         <span v-if="message.meta.model" data-i18n-ignore>{{ message.meta.model }}</span>
-                                        <span v-if="message.meta.seconds">{{ message.meta.seconds }}s</span>
+                                        <span v-if="message.meta.seconds != null">{{ message.meta.seconds }}s</span>
                                     </div>
                                     <div v-if="message.state === 'failed' && message.retry" class="card-actions">
                                         <button type="button" :disabled="busy" @click="retryMessage(message)">{{ $tp('重试') }}</button>
@@ -159,14 +149,14 @@
                         </div>
                         <form class="composer" :class="{ 'is-fresh': fresh }" @submit.prevent="submit()">
                             <textarea ref="field" v-model="prompt" maxlength="2000" rows="3" :aria-label="$tp('视图描述')"
-                                :placeholder="$tp(fresh ? '描述要从头设计的新页面…' : saved ? '描述想增加的功能，或修改当前画面…' : '输入场景描述…')" @keydown="composerKeys" />
+                                :placeholder="$tp(isBim ? (fresh ? '描述要对原版模板做的调整…' : '描述要对当前模板做的调整…') : fresh ? '描述要从头设计的新页面…' : saved ? '描述想增加的功能，或修改当前画面…' : '输入场景描述…')" @keydown="composerKeys" />
                             <div v-click-outside="closeToolMenu" class="composer-tools">
                                 <div class="composer-tools-left">
-                                    <button v-if="saved" type="button" class="tool-pill fresh-toggle" :aria-pressed="fresh" :disabled="busy"
-                                        :title="$tp('下一次生成不参考当前页面，当前页面仍可回退')" @click="toggleFresh">
+                                    <button v-if="canRestore" type="button" class="tool-pill fresh-toggle" :aria-pressed="fresh" :disabled="busy"
+                                        :title="$tp(isBim ? '忽略本模板此前的 AI 调整，直接从最初原版模板按新描述修改；原修改仍可回退' : '下一次生成不参考当前页面，当前页面仍可回退')" @click="toggleFresh">
                                         <i class="pill-dot" aria-hidden="true" />
                                         <DocumentAdd aria-hidden="true" />
-                                        <span>{{ $tp('新页面') }}</span>
+                                        <span>{{ $tp(isBim ? '基于原版重改' : '新页面') }}</span>
                                     </button>
                                     <button v-if="devices.length && selectedCandidateIds === null" type="button" class="tool-pill camera-trigger"
                                         :title="$tp('插入摄像头')" :aria-label="$tp('插入摄像头')" aria-haspopup="listbox"
@@ -239,15 +229,15 @@
                             <div class="confirm-card">
                                 <div class="confirm-head">
                                     <span class="confirm-icon" aria-hidden="true"><Warning /></span>
-                                    <h4 :id="panelId + '-confirm-title'">{{ $tp('确认恢复默认布局') }}</h4>
+                                    <h4 :id="panelId + '-confirm-title'">{{ $tp(isBim ? '确认还原最初版本' : '确认恢复默认布局') }}</h4>
                                 </div>
-                                <p :id="panelId + '-confirm-desc'">{{ $tp('恢复此视图的默认布局？当前模式的个人布局和历史版本将被清除。') }}</p>
+                                <p :id="panelId + '-confirm-desc'">{{ restoreDescription }}</p>
                                 <div class="confirm-actions">
                                     <button ref="cancelRestoreBtn" type="button" class="confirm-cancel" @click="cancelRestoreDefault">
                                         {{ $tp('取消') }}
                                     </button>
                                     <button type="button" class="confirm-danger" :disabled="busy" @click="confirmRestoreDefault">
-                                        {{ $tp('确认恢复') }}
+                                        {{ $tp(isBim ? '确认还原' : '确认恢复') }}
                                     </button>
                                 </div>
                             </div>
@@ -270,15 +260,15 @@ import { authManager } from '@/utils/auth'
 import { anchorFromRect, computeAnchoredPosition, exceedsDragThreshold } from '@/utils/assistantShellState.mjs'
 import { translatePhrase } from '@/i18n'
 import { generateVideoSquareScene, getVideoSquareScene, getVideoSquareSceneModels, resetVideoSquareScene, undoVideoSquareScene } from '@/api/videoSquareScenes'
+import { generateBimTemplateAdjustment, getBimTemplateAssistantModels, getBimTemplateAssistantScene,
+    resetBimTemplateAdjustment, undoBimTemplateAdjustment } from '@/api/bimTemplateAssistant'
 import { getIotDeviceGraph } from '@/api/proIot'
 import { codeTail, repairPrompt, sceneDeviceIds, sceneFollowUps, sceneStarters, restoredMessages, sceneSamples } from '@/utils/videoSquareScenes.mjs'
 import { normalizeUnifiedDevices } from '@/utils/unifiedDeviceGraph.mjs'
 import { sampleBindings } from '@/generated-page/host.mjs'
 import topologySample from '@/generated-page/samples/topology.html?raw'
-import bimSample from '@/generated-page/samples/bim.html?raw'
 import VideoSquareTopology from './VideoSquareTopology.vue'
 import VideoSquareBim from './VideoSquareBim.vue'
-import VideoSquareScenePage from './VideoSquareScenePage.vue'
 import IotDeviceControlDrawer from '@/components/IotDeviceControlDrawer.vue'
 
 const VideoSquareGeneratedPage = defineAsyncComponent(() => import('./VideoSquareGeneratedPage.vue'))
@@ -290,11 +280,15 @@ const emit = defineEmits(['close-panel', 'play'])
 const THEME_KEY = 'vls.videoSquare.sceneTheme'
 const ANCHOR_KEY = 'vls.videoSquare.scenePanelAnchor'
 const SNAP_THRESHOLD = 36
-const samples = {
-    topology: { title: '园区视频链路 · 实时拓扑', html: topologySample },
-    bim: { title: '智慧园区 · 三维 BIM', html: bimSample },
-}
-const defaultPage = { type: 'row', children: [{ type: 'canvas', grow: 4 }] }
+const isBim = computed(() => props.mode === 'bim')
+const bimRef = ref(null), bimIdentityKey = ref(0), activeBimTemplateId = ref(''), activeBimTemplateName = ref('')
+const bimPatch = shallowRef(null), bimCustomized = ref(false)
+const canRestore = computed(() => isBim.value ? bimCustomized.value : !!saved.value)
+const modeLabel = computed(() => isBim.value
+    ? [translatePhrase('BIM视图'), translatePhrase(activeBimTemplateName.value)].filter(Boolean).join(' · ') : translatePhrase('拓扑视图'))
+const restoreDescription = computed(() => isBim.value
+    ? translatePhrase('将「{name}」还原为最初原版模板？当前模板的 AI 调整和历史版本将被清除，已手动保存的设备点位会保留。', { name: translatePhrase(activeBimTemplateName.value) })
+    : translatePhrase('恢复此视图的默认布局？当前模式的个人布局和历史版本将被清除。'))
 const phase = ref('loading'), error = ref(''), needsReload = ref(false), field = ref(null)
 const prompt = ref(''), revision = ref(0), saved = shallowRef(null), draft = shallowRef(null)
 const studio = ref(null), thread = ref(null), panelEl = ref(null), restorePillBtn = ref(null), cancelRestoreBtn = ref(null)
@@ -323,15 +317,11 @@ const selectedCandidateIds = ref(null)
 const candidatesReady = computed(() => selectedCandidateIds.value === null ||
     (selectedCandidateIds.value.length > 0 && selectedCandidateIds.value.every(id => deviceMap.value.has(id))))
 const selectedDevice = computed(() => deviceMap.value.get(point.value?.deviceId))
-const builtin = computed(() => ({ format: 'web-page-v1', builtin: true, title: samples[props.mode].title, html: samples[props.mode].html,
+const builtin = computed(() => ({ format: 'web-page-v1', builtin: true, title: '园区视频链路 · 实时拓扑', html: topologySample,
     cameras: sampleBindings(props.devices) }))
 const shown = computed(() => saved.value || builtin.value)
 const isPage = computed(() => shown.value?.format === 'web-page-v1')
-const hasSavedAiPage = computed(() => Boolean(saved.value && saved.value.format === 'web-page-v1'))
-const hasSavedLegacyScene = computed(() => Boolean(saved.value && saved.value.format !== 'web-page-v1' && (saved.value.nodes?.length || saved.value.buildings?.length)))
-const preferAiPage = ref(false)
-const showGeneratedPage = computed(() => phase.value === 'generating' || !!draft.value || (hasSavedAiPage.value && preferAiPage.value))
-const showLegacyScene = computed(() => !showGeneratedPage.value && hasSavedLegacyScene.value && preferAiPage.value)
+const showGeneratedPage = computed(() => props.mode === 'topology' && (phase.value === 'generating' || !!draft.value))
 const iotGraphRaw = shallowRef(null)
 const iotGraphLoading = ref(false)
 const iotDrawer = reactive({ visible: false, deviceId: '' })
@@ -343,12 +333,13 @@ const starters = computed(() => sceneStarters[props.mode])
 const followUps = computed(() => sceneFollowUps[props.mode])
 const modelLabel = computed(() => selectedModel.value || choices.value?.defaultModel || '')
 const lastReplyFailed = computed(() => ['failed', 'stopped'].includes(messages.value.filter(m => m.role === 'assistant').at(-1)?.state))
-const status = computed(() => phase.value === 'generating' ? '正在生成' : phase.value === 'loading' ? '正在载入'
+const status = computed(() => phase.value === 'generating' ? (isBim.value ? '正在调整当前模板' : '正在生成') : phase.value === 'loading' ? '正在载入'
     : phase.value === 'error' ? '需要重新载入' : runtimeErrors.value.length ? '页面运行有问题'
+    : isBim.value ? (bimCustomized.value ? '已基于模板调整' : '原始模板')
     : lastReplyFailed.value ? '上次生成失败' : saved.value ? '已保存至我的视图' : '内置示例')
 const statusTone = computed(() => ({ generating: phase.value === 'generating', danger: phase.value === 'error' || lastReplyFailed.value,
     warn: !!runtimeErrors.value.length && phase.value !== 'generating', ok: !!saved.value && phase.value === 'ready' && !runtimeErrors.value.length }))
-let request, identity, modelRequest, clock = 0, toastTimer = 0, positionToastTimer = 0, userStopped = false
+let request, identity = authManager.getIdentitySnapshot(), modelRequest, clock = 0, toastTimer = 0, positionToastTimer = 0, userStopped = false
 let followLatest = true, nextMessageId = 0, cleanupPointer = null, studioObserver = null
 
 function clamp(value, min, max) {
@@ -576,6 +567,7 @@ function repair(message) {
     submit(repairPrompt(message.errors, translatePhrase))
 }
 function progressLabel(progress) {
+    if (isBim.value) return translatePhrase('正在调整当前模板')
     if (!progress.edit) {
         const waited = (now.value - progress.started) / 1000
         return translatePhrase(waited > 25 ? '模型正在构思，复杂页面可能需要一两分钟…' : '正在理解需求…')
@@ -646,7 +638,8 @@ async function loadModels() {
     loadingModels.value = true
     modelError.value = ''
     try {
-        const response = await getVideoSquareSceneModels({ signal: local.signal, localAuthToken: snapshot.token, platformAuthToken: snapshot.platformToken })
+        const getModels = isBim.value ? getBimTemplateAssistantModels : getVideoSquareSceneModels
+        const response = await getModels({ signal: local.signal, localAuthToken: snapshot.token, platformAuthToken: snapshot.platformToken })
         if (local.signal.aborted || !authManager.isIdentityCurrent(snapshot)) return
         if (!response.data?.defaultModel || !Array.isArray(response.data.models)) throw new Error('模型列表响应无效')
         choices.value = response.data
@@ -658,6 +651,17 @@ async function loadModels() {
     }
 }
 function apply(value) {
+    if (!Number.isInteger(value?.revision)) throw new Error('已保存的视图无法读取')
+    if (isBim.value) {
+        const { templateId, scene, customized } = value
+        if (templateId !== activeBimTemplateId.value || (scene?.templateId && scene.templateId !== templateId) ||
+            (customized && (!Array.isArray(scene?.patch?.ops) || !scene.patch.ops.length))) throw new Error('已保存的视图无法读取')
+        if (revision.value !== value.revision || bimCustomized.value !== customized) {
+            bimPatch.value = customized ? { ...scene.patch, templateId } : null
+        }
+        bimCustomized.value = !!customized
+        if (!customized) fresh.value = false
+    }
     saved.value = value.scene
     revision.value = value.revision
     runtimeErrors.value = []
@@ -671,22 +675,34 @@ function begin() {
     userStopped = false
     return { signal: request.signal, localAuthToken: identity.token, platformAuthToken: identity.platformToken }
 }
-function current(options) { return !options.signal.aborted && authManager.isIdentityCurrent(identity) }
+function current(options) {
+    return request?.signal === options.signal && !options.signal.aborted && authManager.isIdentityCurrent(identity)
+}
+function onBimTemplateChange({ templateId, templateName }) {
+    if (!isBim.value || !templateId || activeBimTemplateId.value === templateId) return
+    const switched = !!activeBimTemplateId.value
+    if (switched) clearScene()
+    activeBimTemplateId.value = templateId
+    activeBimTemplateName.value = templateName
+    if (props.active) load()
+    if (switched && props.panelOpen) loadModels()
+}
 async function load() {
     if (phase.value === 'generating') return
     checkIdentity()
+    if (isBim.value && !activeBimTemplateId.value) return
     phase.value = 'loading'
     const options = begin()
     try {
-        const response = await getVideoSquareScene(props.mode, options)
+        const response = isBim.value ? await getBimTemplateAssistantScene(activeBimTemplateId.value, options) : await getVideoSquareScene(props.mode, options)
         if (!current(options)) return
-        if (!Number.isInteger(response?.data?.revision)) throw new Error('已保存的视图无法读取')
-        if (response.data.revision !== revision.value || !messages.value.length) {
+        const changed = response.data?.revision !== revision.value
+        apply(response.data)
+        if (changed || !messages.value.length) {
             messages.value = restoredMessages(response.data).map(message => ({ id: ++nextMessageId, ...message }))
             followLatest = true
             scrollToLatest()
         }
-        apply(response.data)
         phase.value = 'ready'
     } catch (failure) {
         if (current(options)) {
@@ -703,7 +719,7 @@ function useSuggestion(text) {
 defineExpose({
     prefillPrompt(text, selectDevices) {
         prompt.value = text
-        selectedCandidateIds.value = selectDevices ? [] : null
+        selectedCandidateIds.value = selectDevices && !isBim.value ? [] : null
         nextTick(() => field.value?.focus())
     },
 })
@@ -735,30 +751,41 @@ async function submit(text) {
     selectedCandidateIds.value = null
     fresh.value = false
     try {
-        const result = await generateVideoSquareScene(props.mode, {
-            prompt: instruction, model: selectedModel.value || undefined, revision: revision.value, fresh: startFresh || undefined,
-            deviceIds: sceneDeviceIds(props.devices, instruction, startFresh ? null : saved.value, requestedIds),
-        }, options, scene => {
+        const data = { prompt: instruction, model: selectedModel.value || undefined, revision: revision.value, fresh: startFresh || undefined }
+        const onPreview = scene => {
             if (!current(options)) return
+            if (isBim.value) {
+                reply.progress.notice = scene?.notice || reply.progress.notice
+                return
+            }
             draft.value = scene
             Object.assign(reply.progress, { chars: scene.chars || reply.progress.chars, edit: scene.edit || reply.progress.edit,
                 edits: scene.edits || 0, notice: scene.notice || reply.progress.notice, tail: codeTail(scene.html) })
-        })
+        }
+        let result
+        if (isBim.value) {
+            const templateSnapshot = bimRef.value?.getTemplateSnapshot?.({ fresh: startFresh })
+            if (!templateSnapshot || templateSnapshot.id !== activeBimTemplateId.value) throw new Error('当前模板尚未就绪')
+            result = await generateBimTemplateAdjustment(activeBimTemplateId.value, { ...data, templateSnapshot }, options, onPreview)
+        } else {
+            data.deviceIds = sceneDeviceIds(props.devices, instruction, startFresh ? null : saved.value, requestedIds)
+            result = await generateVideoSquareScene(props.mode, data, options, onPreview)
+        }
         if (!current(options)) return
         apply(result)
-        preferAiPage.value = true
-        Object.assign(reply, { state: 'saved', text: '已生成并保存视图。', title: result.scene.title, meta: {
-            edit: result.scene.edit, edits: result.scene.edits, model: result.scene.generatedWith,
+        Object.assign(reply, { state: 'saved', text: isBim.value ? '已调整并保存模板。' : '已生成并保存视图。',
+            title: result.scene.title, summary: result.scene.summary, meta: {
+            edit: isBim.value ? 'patch' : result.scene.edit, edits: result.scene.lastOpsCount ?? result.scene.edits, model: result.scene.generatedWith,
             seconds: Math.round((Date.now() - reply.progress.started) / 1000) } })
     } catch (failure) {
-        if (userStopped) {
-            Object.assign(reply, { state: 'stopped', text: '已停止生成，页面保持不变。' })
+        if (userStopped && request?.signal === options.signal) {
+            Object.assign(reply, { state: 'stopped', text: isBim.value ? '已停止调整，模板保持不变。' : '已停止生成，页面保持不变。' })
         } else if (current(options)) {
             Object.assign(reply, { state: 'failed', text: failure.message || '视图生成失败', retry: instruction, retryFresh: startFresh, retryIds: requestedIds })
             needsReload.value = failure.reload === true || failure.code === 409 || failure.code === 'SCENE_STREAM_INTERRUPTED' || failure instanceof TypeError
         }
     } finally {
-        if (current(options) || userStopped) {
+        if (current(options) || (userStopped && request?.signal === options.signal)) {
             draft.value = null
             phase.value = needsReload.value ? 'error' : 'ready'
             userStopped = false
@@ -772,7 +799,7 @@ function stop() {
     request?.abort()
 }
 function requestRestoreDefault() {
-    if (phase.value !== 'ready' || !saved.value) return
+    if (phase.value !== 'ready' || !canRestore.value || needsReload.value) return
     if (checkIdentity()) { void load(); return }
     confirmRestoreOpen.value = true
     nextTick(() => cancelRestoreBtn.value?.focus({ preventScroll: true }))
@@ -782,7 +809,7 @@ function cancelRestoreDefault() {
     nextTick(() => restorePillBtn.value?.focus({ preventScroll: true }))
 }
 async function confirmRestoreDefault() {
-    if (phase.value !== 'ready' || !saved.value) {
+    if (!confirmRestoreOpen.value || phase.value !== 'ready' || !canRestore.value || needsReload.value) {
         confirmRestoreOpen.value = false
         return
     }
@@ -795,19 +822,20 @@ async function confirmRestoreDefault() {
     const options = begin()
     phase.value = 'loading'
     try {
-        const response = await resetVideoSquareScene(props.mode, { revision: revision.value }, options)
+        const response = isBim.value ? await resetBimTemplateAdjustment(activeBimTemplateId.value, { revision: revision.value }, options)
+            : await resetVideoSquareScene(props.mode, { revision: revision.value }, options)
         if (!current(options)) return
         if (!Number.isInteger(response.data?.revision) || response.data.scene != null) throw new Error('恢复默认布局失败')
         apply(response.data)
         point.value = draft.value = null
-        preferAiPage.value = false
         messages.value = []
         fresh.value = false
         phase.value = 'ready'
-        notify('已恢复默认布局')
+        notify(isBim.value ? '已还原最初版本' : '已恢复默认布局')
     } catch (failure) {
         if (!current(options)) return
         error.value = failure.response?.data?.msg || failure.message || '恢复默认布局失败'
+        if (!props.panelOpen) notify(error.value)
         needsReload.value = true
         phase.value = 'error'
     }
@@ -818,7 +846,8 @@ async function undoLast() {
     const options = begin()
     phase.value = 'loading'
     try {
-        const response = await undoVideoSquareScene(props.mode, { revision: revision.value }, options)
+        const response = isBim.value ? await undoBimTemplateAdjustment(activeBimTemplateId.value, { revision: revision.value }, options)
+            : await undoVideoSquareScene(props.mode, { revision: revision.value }, options)
         if (!current(options)) return
         apply(response.data)
         point.value = null
@@ -831,26 +860,36 @@ async function undoLast() {
         phase.value = needsReload.value ? 'error' : 'ready'
     }
 }
-function checkIdentity() {
-    if (!identity || authManager.isIdentityCurrent(identity)) return false
+function clearScene() {
     request?.abort()
     modelRequest?.abort()
-    identity = undefined
-    choices.value = null
-    selectedModel.value = modelError.value = ''
+    userStopped = loadingModels.value = fresh.value = false
+    bimPatch.value = null
+    bimCustomized.value = false
     saved.value = draft.value = point.value = null
-    prompt.value = error.value = ''
+    prompt.value = error.value = toast.value = ''
     selectedCandidateIds.value = null
     confirmRestoreOpen.value = false
     closeToolMenu()
     messages.value = []
     runtimeErrors.value = []
-    iotGraphRaw.value = null
-    preferAiPage.value = false
     followLatest = true
     needsReload.value = false
     revision.value = 0
     phase.value = 'loading'
+}
+function checkIdentity() {
+    if (authManager.isIdentityCurrent(identity)) return false
+    clearScene()
+    identity = authManager.getIdentitySnapshot()
+    choices.value = null
+    selectedModel.value = modelError.value = ''
+    iotGraphRaw.value = null
+    iotDrawer.visible = false
+    if (isBim.value) {
+        activeBimTemplateId.value = activeBimTemplateName.value = ''
+        bimIdentityKey.value++
+    }
     return true
 }
 function reloadRestoredScene(event) {
@@ -860,6 +899,7 @@ function refreshIdentity() {
     visible.value = document.visibilityState !== 'hidden'
     if (checkIdentity() && props.active) {
         load()
+        loadIotGraph()
         if (props.panelOpen) loadModels()
     }
 }
@@ -935,6 +975,7 @@ onMounted(() => {
     window.addEventListener('resize', onWindowResize, { passive: true })
     window.addEventListener('vls-personal-scene-restored', reloadRestoredScene)
     window.addEventListener('storage', refreshIdentity)
+    window.addEventListener('vls-identity-changed', refreshIdentity)
     window.addEventListener('focus', refreshIdentity)
 })
 onBeforeUnmount(() => {
@@ -951,6 +992,7 @@ onBeforeUnmount(() => {
     window.removeEventListener('resize', onWindowResize)
     window.removeEventListener('vls-personal-scene-restored', reloadRestoredScene)
     window.removeEventListener('storage', refreshIdentity)
+    window.removeEventListener('vls-identity-changed', refreshIdentity)
     window.removeEventListener('focus', refreshIdentity)
 })
 </script>
@@ -1062,13 +1104,7 @@ button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2p
 @property --sw-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
 @keyframes sw-spin { to { --sw-angle: 360deg; } }
 @keyframes sw-pulse { 50% { opacity: .35; transform: scale(.8); } }
-.legacy-page { flex: 1; min-height: 0; overflow: auto; padding: 16px; background: var(--sw-stage); color: var(--sw-text); }
 .unified-stage { flex: 1; display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; box-sizing: border-box; background: var(--sw-stage); }
-.stage-mode-pill { position: absolute; right: 16px; bottom: 16px; z-index: 4; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
-    border: 1px solid var(--sw-border); border-radius: 999px; background: var(--sw-surface); color: var(--sw-text); font-size: 12px; font-weight: 600;
-    box-shadow: var(--sw-shadow); backdrop-filter: blur(12px); transition: border-color .2s, color .2s, transform .2s; }
-.stage-mode-pill svg { width: 14px; height: 14px; color: var(--sw-accent); }
-.stage-mode-pill:hover { border-color: var(--sw-accent); color: var(--sw-accent); transform: translateY(-1px); }
 .stage-toast { position: absolute; left: 50%; bottom: 20px; z-index: 5; transform: translateX(-50%); padding: 8px 16px; border-radius: 999px; font-size: 12.5px;
     background: var(--sw-surface); border: 1px solid var(--sw-border); box-shadow: var(--sw-shadow); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); white-space: nowrap; }
 .toast-enter-active, .toast-leave-active { transition: opacity .25s, transform .25s; }
@@ -1089,6 +1125,7 @@ button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2p
         background .3s ease,
         border-color .3s ease;
 }
+#video-square-chat-bim { z-index: var(--el-index-popper, 2000); }
 .chat-panel.is-dragging-card {
     z-index: 2060;
     transform: scale(1.006);
@@ -1123,7 +1160,10 @@ button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2p
     border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap;
     color: var(--sw-text); background: var(--sw-raised); border: 1px solid var(--sw-border);
 }
-.mode-pill i { width: 6px; height: 6px; border-radius: 50%; background: linear-gradient(135deg, var(--sw-accent), var(--sw-accent-2)); }
+.mode-pill { min-width: 0; }
+.mode-pill span { overflow: hidden; text-overflow: ellipsis; }
+.mode-pill i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: linear-gradient(135deg, var(--sw-accent), var(--sw-accent-2)); }
+.result-summary { margin: 6px 0 0; color: var(--sw-muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .reset-pos-pill, .restore-pill {
     display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px;
     border-radius: 999px; font-size: 11.5px; font-weight: 500; white-space: nowrap;
