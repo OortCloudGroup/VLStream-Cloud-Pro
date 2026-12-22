@@ -13,6 +13,7 @@ import com.ruoyi.vlstream.pro.iot.service.IotAiTslGeneratorService;
 import com.ruoyi.vlstream.pro.iot.service.IotProductService;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.lang3.StringUtils;
 import org.springblade.core.tool.api.R;
 import org.springframework.web.bind.annotation.*;
 
@@ -29,31 +30,35 @@ public class IotProductController {
     private final IotAiCopywritingService aiCopywritingService;
     private final IotAiTslGeneratorService aiTslGeneratorService;
 
-    @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit", "vls:iot:device:list", "vls:iot:device:edit"}, mode = SaMode.OR)
     @GetMapping
     public R<?> list(@RequestParam(required = false) String keyword,
-                     @RequestParam(required = false) String nodeType) {
-        return R.data(productService.listProducts(keyword, nodeType));
+                     @RequestParam(required = false) String nodeType,
+                     @RequestParam(required = false) String nodeScope) {
+        return R.data(productService.listProducts(keyword, nodeType, nodeScope));
     }
 
     @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:add"}, mode = SaMode.OR)
     @GetMapping("/templates")
-    public R<?> templates() {
-        return R.data(productService.listTemplates());
+    public R<?> templates(@RequestParam(required = false) String nodeScope) {
+        return R.data(productService.listTemplates(nodeScope));
     }
 
     @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:add"}, mode = SaMode.OR)
     @GetMapping("/templates/page")
-    public R<?> templatePage(@RequestParam(required = false) String keyword,
+    public ResponseEntity<?> templatePage(@RequestParam(required = false) String keyword,
                              @RequestParam(required = false) String category,
                              @RequestParam(required = false) String protocolType,
                              @RequestParam(defaultValue = "false") boolean mappedOnly,
+                             @RequestParam(defaultValue = "PLAZA") String source,
+                             @RequestParam(required = false) String nodeScope,
                              @RequestParam(defaultValue = "1") int pageNum,
                              @RequestParam(defaultValue = "12") int pageSize) {
-        return R.data(productService.pageTemplates(keyword, category, protocolType, pageNum, pageSize, mappedOnly));
+        return IotPlazaCatalogController.respond(() -> productService.pageTemplates(keyword, category, protocolType,
+            pageNum, pageSize, mappedOnly, nodeScope, source));
     }
 
-    @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit", "vls:iot:device:list", "vls:iot:device:edit"}, mode = SaMode.OR)
     @GetMapping("/{id}")
     public R<?> detail(@PathVariable String id) {
         return R.data(productService.getProduct(id));
@@ -62,6 +67,9 @@ public class IotProductController {
     @SaCheckPermission("vls:iot:product:add")
     @PostMapping
     public R<?> create(@RequestBody CreateProductRequest body) {
+        if (body != null && "SUB_DEVICE".equalsIgnoreCase(StringUtils.trimToEmpty(body.getNodeType()))) {
+            throw new ServiceException("子设备不能单独创建为顶级设备模型，请在主设备编辑页通过「添加子设备」创建", 400);
+        }
         IotProduct p = new IotProduct();
         if (body != null) {
             p.setName(body.getName());
@@ -101,6 +109,12 @@ public class IotProductController {
     }
 
     @SaCheckPermission(value = {"vls:iot:product:add", "vls:iot:product:edit"}, mode = SaMode.OR)
+    @PostMapping("/ai/recommend-icon")
+    public R<?> recommendIcon(@RequestBody IotAiCopywritingService.RecommendIconRequest body) {
+        return R.data(aiCopywritingService.recommendModelIcon(body));
+    }
+
+    @SaCheckPermission(value = {"vls:iot:product:add", "vls:iot:product:edit"}, mode = SaMode.OR)
     @PostMapping("/ai/generate-tsl")
     public R<?> generateTsl(@RequestBody IotAiTslGeneratorService.GenerateTslRequest body) {
         return R.data(aiTslGeneratorService.generateTsl(body));
@@ -108,9 +122,13 @@ public class IotProductController {
 
     @SaCheckPermission("vls:iot:product:add")
     @PostMapping("/from-template/{templateId}")
-    public R<?> cloneFromTemplate(@PathVariable String templateId,
+    public ResponseEntity<?> cloneFromTemplate(@PathVariable String templateId,
                                   @RequestBody(required = false) CloneTemplateRequest body) {
-        return R.data(productService.cloneFromTemplate(templateId, body == null ? null : body.getName()));
+        String name = body == null ? null : body.getName();
+        if (templateId.startsWith("plaza:")) {
+            return IotPlazaCatalogController.respond(() -> productService.cloneFromTemplate(templateId, name));
+        }
+        return ResponseEntity.ok(R.data(productService.cloneFromTemplate(templateId, name)));
     }
 
     @SaCheckPermission("vls:iot:product:edit")
@@ -119,7 +137,7 @@ public class IotProductController {
         return R.data(productService.saveAsTemplate(id));
     }
 
-    @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit", "vls:iot:device:view"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit", "vls:iot:device:view", "vls:iot:device:list", "vls:iot:device:edit"}, mode = SaMode.OR)
     @GetMapping("/{id}/tsl")
     public R<?> getTsl(@PathVariable String id) {
         return R.data(productService.getTslOverview(id));

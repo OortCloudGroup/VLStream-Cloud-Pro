@@ -30,6 +30,8 @@ public class IotProduct {
     private String detailHtml;
     private Integer isTemplate;
     private String sourceTemplateId;
+    private String sourceDeploymentUid;
+    private String sourceDeploymentVersion;
     private Integer publishedVersion;
     private String status;
     @Version

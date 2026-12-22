@@ -659,7 +659,11 @@ public class IotRuleEngineService {
         }
         codec.setName(input.getName().trim());
         codec.setCodecType(StringUtils.defaultIfBlank(input.getCodecType(), "JSONPATH"));
-        codec.setDirection(StringUtils.defaultIfBlank(input.getDirection(), "BOTH"));
+        codec.setDirection(StringUtils.defaultIfBlank(input.getDirection(), StringUtils.defaultIfBlank(codec.getDirection(), "BOTH")));
+        if (StringUtils.isNotBlank(input.getSourceParserUid())) {
+            codec.setSourceParserUid(input.getSourceParserUid());
+            codec.setSourceParserVersion(input.getSourceParserVersion());
+        }
         codec.setScriptContent(input.getScriptContent());
         codec.setMappingJson(StringUtils.defaultIfBlank(input.getMappingJson(), "{}"));
         codec.setEnabled(input.getEnabled() == null ? 1 : input.getEnabled());
@@ -669,6 +673,22 @@ public class IotRuleEngineService {
             codecMapper.insert(codec);
         } else {
             codecMapper.updateById(codec);
+        }
+        // Keep a single clearly active codec per product when enabled.
+        if (Integer.valueOf(1).equals(codec.getEnabled())) {
+            List<IotProtocolCodec> siblings = codecMapper.selectList(new LambdaQueryWrapper<IotProtocolCodec>()
+                    .eq(IotProtocolCodec::getTenantId, tenantId)
+                    .eq(IotProtocolCodec::getProductId, productId)
+                    .eq(IotProtocolCodec::getEnabled, 1)
+                    .eq(IotProtocolCodec::getDelFlag, "0")
+                    .ne(IotProtocolCodec::getId, codec.getId()));
+            if (siblings != null) {
+                for (IotProtocolCodec sibling : siblings) {
+                    sibling.setEnabled(0);
+                    sibling.setUpdateTime(now);
+                    codecMapper.updateById(sibling);
+                }
+            }
         }
         return codec;
     }

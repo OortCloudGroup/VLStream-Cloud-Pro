@@ -88,6 +88,37 @@ class IotFacilityCatalogueTest {
         }
     }
 
+    @Test
+    void nodeTypeClassificationMigrationSplitsMainGatewayAndSubDeviceCleanly() throws Exception {
+        JdbcDataSource ds = new JdbcDataSource();
+        ds.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL");
+        try (Connection lifetime = ds.getConnection()) {
+            IotTestSchema.initialize(ds);
+            IotTestSchema.execute(ds, "V2_0_0_012__pro_facility_templates.sql");
+            IotTestSchema.execute(ds, "V2_0_0_015__pro_template_node_type_and_sub_library.sql");
+            JdbcTemplate db = new JdbcTemplate(ds);
+
+            assertEquals(537, count(db, "iot_product"));
+            assertEquals(86, count(db, "iot_product WHERE node_type='DIRECT'"));
+            assertEquals(11, count(db, "iot_product WHERE node_type='GATEWAY'"));
+            assertEquals(440, count(db, "iot_product WHERE node_type='SUB_DEVICE'"));
+
+            // No serial or RS485/Modbus RTU template may remain in top-level MAIN (DIRECT/GATEWAY) scope.
+            assertEquals(0, count(db, "iot_product WHERE node_type<>'SUB_DEVICE' AND ((serial_params IS NOT NULL AND TRIM(serial_params)<>'') OR protocol_type='SERIAL')"));
+            // All 28 SNMP mapped endpoints remain in MAIN (DIRECT/GATEWAY); all 10 Modbus RTU mapped endpoints are SUB_DEVICE.
+            assertEquals(28, count(db, "iot_product p JOIN iot_gateway_endpoint e ON e.product_id=p.id WHERE p.node_type<>'SUB_DEVICE' AND e.protocol_type='SNMP'"));
+            assertEquals(10, count(db, "iot_product p JOIN iot_gateway_endpoint e ON e.product_id=p.id WHERE p.node_type='SUB_DEVICE' AND e.protocol_type='MODBUS_RTU'"));
+            // Spot-check key templates in each bucket.
+            assertEquals("GATEWAY", db.queryForObject("SELECT node_type FROM iot_product WHERE id='env-a533'", String.class));
+            assertEquals("GATEWAY", db.queryForObject("SELECT node_type FROM iot_product WHERE id='env-a559'", String.class));
+            assertEquals("DIRECT", db.queryForObject("SELECT node_type FROM iot_product WHERE id='env-a76'", String.class));
+            assertEquals("DIRECT", db.queryForObject("SELECT node_type FROM iot_product WHERE id='env-a19'", String.class));
+            assertEquals("SUB_DEVICE", db.queryForObject("SELECT node_type FROM iot_product WHERE id='env-a223'", String.class));
+            assertEquals("SUB_DEVICE", db.queryForObject("SELECT node_type FROM iot_product WHERE id='env-a377'", String.class));
+            assertEquals("SUB_DEVICE", db.queryForObject("SELECT node_type FROM iot_product WHERE id='env-gen10'", String.class));
+        }
+    }
+
     private int count(JdbcTemplate db, String table) {
         return db.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class);
     }

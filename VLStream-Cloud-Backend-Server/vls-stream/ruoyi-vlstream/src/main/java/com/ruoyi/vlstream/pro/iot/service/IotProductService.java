@@ -18,6 +18,7 @@ import com.ruoyi.vlstream.pro.iot.mapper.IotThingModelMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotTraitTemplateMapper;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,12 +44,19 @@ public class IotProductService {
     private final IotTslValidator tslValidator;
     private final IotTemplateProtocolService templateProtocols;
 
+    @Autowired
+    private IotDeploymentCatalogService catalog;
+
     public List<IotTraitTemplate> listTraits() {
         return traitTemplateMapper.selectList(new LambdaQueryWrapper<IotTraitTemplate>()
                 .orderByAsc(IotTraitTemplate::getTraitCode));
     }
 
     public List<Map<String, Object>> listProducts(String keyword, String nodeType) {
+        return listProducts(keyword, nodeType, null);
+    }
+
+    public List<Map<String, Object>> listProducts(String keyword, String nodeType, String nodeScope) {
         String tenantId = ProAuthContext.requireTenantId();
         LambdaQueryWrapper<IotProduct> query = new LambdaQueryWrapper<IotProduct>()
                 .eq(IotProduct::getTenantId, tenantId)
@@ -60,6 +68,8 @@ public class IotProductService {
         }
         if (StringUtils.isNotBlank(nodeType)) {
             query.eq(IotProduct::getNodeType, nodeType.trim());
+        } else if ("MAIN".equalsIgnoreCase(StringUtils.trimToEmpty(nodeScope))) {
+            query.ne(IotProduct::getNodeType, "SUB_DEVICE");
         }
         query.orderByDesc(IotProduct::getCreateTime);
         List<IotProduct> products = productMapper.selectList(query);
@@ -76,26 +86,70 @@ public class IotProductService {
     }
 
     public List<IotProduct> listTemplates() {
+        return listTemplates("MAIN");
+    }
+
+    public List<IotProduct> listTemplates(String nodeScope) {
         String tenantId = ProAuthContext.requireTenantId();
-        return productMapper.selectVisibleTemplates(tenantId);
+        return productMapper.selectVisibleTemplatesScoped(tenantId, normalizeTemplateScope(nodeScope));
     }
 
     public Map<String, Object> pageTemplates(String keyword, String category, String protocolType, int pageNum, int pageSize) {
-        return pageTemplates(keyword, category, protocolType, pageNum, pageSize, false);
+        return pageTemplates(keyword, category, protocolType, pageNum, pageSize, false, "MAIN");
     }
 
     public Map<String, Object> pageTemplates(String keyword, String category, String protocolType,
                                              int pageNum, int pageSize, boolean mappedOnly) {
+        return pageTemplates(keyword, category, protocolType, pageNum, pageSize, mappedOnly, "MAIN");
+    }
+
+    public Map<String, Object> pageTemplates(String keyword, String category, String protocolType,
+                                             int pageNum, int pageSize, boolean mappedOnly, String nodeScope) {
+        return localPage(keyword, category, protocolType, pageNum, pageSize, mappedOnly, nodeScope, false);
+    }
+
+    public Map<String, Object> pageTemplates(String keyword, String category, String protocolType,
+            int pageNum, int pageSize, boolean mappedOnly, String nodeScope, String source) {
+        if ("TENANT".equalsIgnoreCase(source)) {
+            return localPage(keyword, category, protocolType, pageNum, pageSize, mappedOnly, nodeScope, true);
+        }
+        if (!"PLAZA".equalsIgnoreCase(StringUtils.defaultIfBlank(source, "PLAZA"))) {
+            throw new ServiceException("模板来源无效", 400);
+        }
+        ProAuthContext.requireTenantId();
+        return catalog.listPublicThingModels(keyword, category, protocolType, mappedOnly,
+            normalizeTemplateScope(nodeScope), pageNum, pageSize);
+    }
+
+    private Map<String, Object> localPage(String keyword, String category, String protocolType,
+            int pageNum, int pageSize, boolean mappedOnly, String nodeScope, boolean tenantOnly) {
         String tenantId = ProAuthContext.requireTenantId();
+        String scope = normalizeTemplateScope(nodeScope);
         Page<IotTemplateSummary> page = productMapper.selectTemplatePage(
             new Page<>(Math.max(1, pageNum), Math.min(100, Math.max(1, pageSize))), tenantId,
-            StringUtils.trimToNull(keyword), StringUtils.trimToNull(category), StringUtils.trimToNull(protocolType), mappedOnly);
+            StringUtils.trimToNull(keyword), StringUtils.trimToNull(category), StringUtils.trimToNull(protocolType),
+            mappedOnly, scope, tenantOnly);
         Map<String, Object> result = new LinkedHashMap<>();
+        if (tenantOnly) {
+            page.getRecords().forEach(row -> row.setTemplateSource("TENANT"));
+            result.put("source", "TENANT");
+        }
         result.put("rows", page.getRecords());
         result.put("total", page.getTotal());
-        result.put("categories", productMapper.selectTemplateCategories(tenantId));
-        result.put("protocols", productMapper.selectTemplateProtocols(tenantId));
+        result.put("categories", productMapper.selectTemplateCategories(tenantId, scope, tenantOnly));
+        result.put("protocols", productMapper.selectTemplateProtocols(tenantId, scope, tenantOnly));
         return result;
+    }
+
+    private static String normalizeTemplateScope(String nodeScope) {
+        String normalized = StringUtils.trimToEmpty(nodeScope).toUpperCase();
+        if (normalized.isEmpty() || "MAIN".equals(normalized)) {
+            return "MAIN";
+        }
+        if ("SUB_DEVICE".equals(normalized) || "SUB".equals(normalized)) {
+            return "SUB_DEVICE";
+        }
+        throw new ServiceException("不支持的模板范围参数: " + nodeScope, 400);
     }
 
     public IotProduct getProduct(String productId) {
@@ -191,7 +245,11 @@ public class IotProductService {
         }
         applyCatalogueFields(existing, patch);
         if (StringUtils.isNotBlank(patch.getNodeType())) {
-            existing.setNodeType(patch.getNodeType().trim());
+            String nextNodeType = patch.getNodeType().trim();
+            if ("SUB_DEVICE".equalsIgnoreCase(nextNodeType) && !"SUB_DEVICE".equalsIgnoreCase(existing.getNodeType())) {
+                throw new ServiceException("顶级设备模型不能变更为子设备类型，请在主设备编辑页通过「添加子设备」管理子设备", 400);
+            }
+            existing.setNodeType(nextNodeType);
         }
         if (StringUtils.isNotBlank(patch.getProtocolType())) {
             existing.setProtocolType(patch.getProtocolType().trim());
@@ -232,10 +290,14 @@ public class IotProductService {
 
     @Transactional(rollbackFor = Exception.class)
     public IotProduct cloneFromTemplate(String templateId, String customName) {
+        if (StringUtils.startsWith(templateId, "plaza:")) return clonePlaza(templateId.substring(6), customName, false);
         String tenantId = ProAuthContext.requireTenantId();
         IotProduct template = productMapper.selectVisibleTemplateById(templateId, tenantId);
         if (template == null) {
             throw new ServiceException("模板不存在或无权访问", 404);
+        }
+        if ("SUB_DEVICE".equalsIgnoreCase(template.getNodeType())) {
+            throw new ServiceException("子设备模板不能单独创建顶级设备模型，请在主设备编辑页通过「添加子设备」选用", 400);
         }
         IotThingModel published = thingModelMapper.selectPublishedTemplateVersion(
             template.getId(), template.getTenantId(), template.getPublishedVersion());
@@ -248,6 +310,32 @@ public class IotProductService {
     }
 
     @Transactional(rollbackFor = Exception.class)
+    public IotProduct cloneSubDeviceFromTemplate(String templateId, String customName) {
+        if (StringUtils.startsWith(templateId, "plaza:")) return clonePlaza(templateId.substring(6), customName, true);
+        String tenantId = ProAuthContext.requireTenantId();
+        IotProduct template = productMapper.selectVisibleTemplateById(templateId, tenantId);
+        if (template == null) {
+            throw new ServiceException("子设备模板不存在或无权访问", 404);
+        }
+        if (!"SUB_DEVICE".equalsIgnoreCase(template.getNodeType())) {
+            throw new ServiceException("所选模板不是子设备模板，请从子设备模板库中选择", 400);
+        }
+        IotThingModel published = thingModelMapper.selectPublishedTemplateVersion(
+            template.getId(), template.getTenantId(), template.getPublishedVersion());
+        if (published == null || StringUtils.isBlank(published.getTslJson())) {
+            throw new ServiceException("子设备模板缺少已发布的物模型版本", 409);
+        }
+        String cleanBase = template.getName()
+            .replace("（网关配套样板）", "")
+            .replace("（官方样板）", "")
+            .replace("（物模型模板）", "")
+            .trim();
+        String name = StringUtils.isNotBlank(customName) ? customName.trim()
+            : StringUtils.left(StringUtils.defaultIfBlank(cleanBase, template.getName()), 128);
+        return copyModel(template, tenantId, name, published.getTslJson(), false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     public IotProduct saveAsTemplate(String productId) {
         String tenantId = ProAuthContext.requireTenantId();
         IotProduct source = requireOwnedProduct(productId, tenantId);
@@ -255,7 +343,32 @@ public class IotProductService {
         return copyModel(source, tenantId, name, resolveEffectiveTslJson(source.getId(), tenantId), true);
     }
 
+    private IotProduct clonePlaza(String uid, String customName, boolean subDevice) {
+        String tenantId = ProAuthContext.requireTenantId();
+        JSONObject detail = catalog.getPublicThingModelDetail(uid);
+        IotTemplateSummary source = IotDeploymentCatalogService.summary(detail);
+        String node = source.getNodeType();
+        if (subDevice ? !"SUB_DEVICE".equals(node) : !"DIRECT".equals(node) && !"GATEWAY".equals(node)) {
+            throw new ServiceException(subDevice ? "只能挂接子设备模板" : "顶层只能创建主设备或网关", 400);
+        }
+        JSONObject tsl = new JSONObject();
+        for (String key : new String[]{"properties", "events", "services"}) {
+            if (!(detail.get(key) instanceof JSONArray)) throw new ServiceException("物模型定义不完整", 400);
+            tsl.set(key, detail.getJSONArray(key));
+        }
+        IotTemplateProtocolService.checkPortable(source.getName(), source.getProductKey(), uid, source.getTemplateVersion());
+        source.setSourceDeploymentUid(uid);
+        source.setSourceDeploymentVersion(source.getTemplateVersion());
+        String name = StringUtils.defaultIfBlank(customName, subDevice ? StringUtils.left(source.getName(), 128)
+            : StringUtils.left(source.getName(), 125) + "-副本");
+        return copyModel(source, tenantId, name, tsl.toString(), false, detail);
+    }
+
     private IotProduct copyModel(IotProduct source, String tenantId, String name, String tslJson, boolean asTemplate) {
+        return copyModel(source, tenantId, name, tslJson, asTemplate, null);
+    }
+
+    private IotProduct copyModel(IotProduct source, String tenantId, String name, String tslJson, boolean asTemplate, JSONObject detail) {
         name = checkedName(name);
         String validated = tslValidator.normalizeAndValidateTsl(tslJson).toString();
         IotTemplateProtocolService.checkPortable(name, source.getVendor(), source.getCategory(), source.getSerialParams(),
@@ -279,6 +392,8 @@ public class IotProductService {
         target.setDetailHtml(source.getDetailHtml());
         target.setIsTemplate(asTemplate ? 1 : 0);
         target.setSourceTemplateId(source.getId());
+        target.setSourceDeploymentUid(source.getSourceDeploymentUid());
+        target.setSourceDeploymentVersion(source.getSourceDeploymentVersion());
         target.setPublishedVersion(asTemplate ? 1 : 0);
         target.setStatus(asTemplate ? "PUBLISHED" : "DRAFT");
         target.setRevision(1);
@@ -301,7 +416,8 @@ public class IotProductService {
         model.setCreateTime(now);
         model.setUpdateTime(now);
         thingModelMapper.insert(model);
-        templateProtocols.copy(source, target);
+        if (detail == null) templateProtocols.copy(source, target);
+        else templateProtocols.importPlaza(detail, target, catalog);
         return target;
     }
 
@@ -367,8 +483,18 @@ public class IotProductService {
             }
             tslValidator.normalizeAndValidateTsl(latest.getTslJson());
         } else {
-            List<String> traits = traitCodes != null ? traitCodes : parseTraitCodes(product.getTraitCodesJson());
-            JSONObject validated = tslValidator.validateSchema(mergeTraitsIntoTsl(rawTslJson, traits));
+            List<String> previousTraits = parseTraitCodes(product.getTraitCodesJson());
+            List<String> traits = traitCodes != null ? traitCodes : previousTraits;
+            // Only merge newly added traits so user-deleted properties/events/services are never resurrected on save/publish.
+            List<String> addedTraits = new ArrayList<String>();
+            Set<String> prevSet = new HashSet<String>(previousTraits);
+            for (String code : traits) {
+                if (!prevSet.contains(code)) {
+                    addedTraits.add(code);
+                }
+            }
+            JSONObject validated = tslValidator.validateSchema(
+                    addedTraits.isEmpty() ? tslValidator.parseTsl(rawTslJson) : mergeTraitsIntoTsl(rawTslJson, addedTraits));
             product.setTraitCodesJson(JSONUtil.toJsonStr(traits));
             if (needsVersion) {
                 int nextVersion = latest == null ? 1 : latest.getVersion() + 1;
@@ -445,30 +571,54 @@ public class IotProductService {
             else if ("DOUBLE".equals(dt) || "FLOAT".equals(dt) || "NUMERIC".equals(dt)) sampleProps.set(p.getStr("identifier"), 25.5);
             else sampleProps.set(p.getStr("identifier"), "sample");
         }
+        String protocol = StringUtils.upperCase(StringUtils.defaultIfBlank(product.getProtocolType(), "VLS_MQTT_V3"));
+        String nowIso = java.time.Instant.now().toString();
         JSONObject sampleEnvelope = new JSONObject();
-        sampleEnvelope.set("protocolVersion", "3.0");
-        sampleEnvelope.set("messageId", "msg-uuid-001");
-        sampleEnvelope.set("deviceId", "<your-device-id>");
-        sampleEnvelope.set("tenantId", tenantId);
-        sampleEnvelope.set("tenantBindingProof", "<hmac-sha256-signature>");
-        sampleEnvelope.set("action", "property.report");
-        sampleEnvelope.set("sentAt", "2026-12-09T02:00:00Z");
-        sampleEnvelope.set("data", sampleProps);
-
         StringBuilder md = new StringBuilder();
         md.append("# ").append(product.getName()).append("（").append(product.getProductKey()).append("）接入对接文档\n\n");
         md.append("- 节点类型：`").append(product.getNodeType()).append("`\n");
-        md.append("- 接入协议：`").append(product.getProtocolType()).append("`\n");
-        md.append("- 上行 Topic：`vlstream/v3.0/dev/{deviceId}/up`\n");
-        md.append("- 下行 Topic：`vlstream/v3.0/dev/{deviceId}/down`\n\n");
-        md.append("## 上报报文示例（property.report）\n\n```json\n")
-                .append(JSONUtil.toJsonPrettyStr(sampleEnvelope)).append("\n```\n");
+        md.append("- 接入协议：`").append(protocol).append("`\n");
 
         Map<String, Object> doc = new LinkedHashMap<String, Object>();
         doc.put("productKey", product.getProductKey());
         doc.put("productName", product.getName());
-        doc.put("upTopic", "vlstream/v3.0/dev/{deviceId}/up");
-        doc.put("downTopic", "vlstream/v3.0/dev/{deviceId}/down");
+        doc.put("protocolType", protocol);
+
+        if ("HTTP_JSON".equals(protocol)) {
+            sampleEnvelope.set("properties", sampleProps);
+            md.append("- HTTP 上报接口：`POST {origin}/vls/iot/ingest/http/{deviceId}`\n");
+            md.append("- 认证请求头：`X-Device-Secret: <device-secret>` 或 `X-Device-Proof: <tenant-binding-proof>`\n\n");
+            md.append("## 请求体示例\n\n```json\n").append(JSONUtil.toJsonPrettyStr(sampleEnvelope)).append("\n```\n");
+            doc.put("httpEndpoint", "/vls/iot/ingest/http/{deviceId}");
+        } else if ("UDP".equals(protocol) || "TCP".equals(protocol) || "TCP_JSON".equals(protocol) || "COAP".equals(protocol)) {
+            sampleEnvelope.set("deviceId", "<your-device-id>");
+            sampleEnvelope.set("properties", sampleProps);
+            String transport = "COAP".equals(protocol) ? "CoAP POST /iot/{deviceId}/telemetry"
+                    : ("UDP".equals(protocol) ? "UDP 数据报监听端口（在网关配置中启动）" : "TCP 长连接监听端口（在网关配置中启动）");
+            md.append("- 接入方式：`").append(transport).append("`\n\n");
+            md.append("## JSON 报文示例（或使用协议编解码器解析二进制/TAG帧）\n\n```json\n")
+                    .append(JSONUtil.toJsonPrettyStr(sampleEnvelope)).append("\n```\n");
+        } else if ("MODBUS_TCP".equals(protocol) || "MODBUS_RTU".equals(protocol) || "SNMP".equals(protocol)) {
+            sampleEnvelope.set("properties", sampleProps);
+            md.append("- 接入方式：`平台主动轮询（请在网关配置中填写点位/OID映射并启动）`\n");
+            md.append("- 控制说明：`").append("SNMP".equals(protocol) ? "SNMP v1/v2c 当前为只读采集，不支持下行写入" : "Modbus 仅支持已授权可写寄存器的手动属性下发").append("`\n\n");
+            md.append("## 解析后属性示例\n\n```json\n").append(JSONUtil.toJsonPrettyStr(sampleEnvelope)).append("\n```\n");
+        } else {
+            sampleEnvelope.set("protocolVersion", "3.0");
+            sampleEnvelope.set("messageId", "msg-uuid-001");
+            sampleEnvelope.set("deviceId", "<your-device-id>");
+            sampleEnvelope.set("tenantId", tenantId);
+            sampleEnvelope.set("tenantBindingProof", "<hmac-sha256-signature>");
+            sampleEnvelope.set("action", "property.report");
+            sampleEnvelope.set("sentAt", nowIso);
+            sampleEnvelope.set("data", sampleProps);
+            md.append("- 上行 Topic：`vlstream/v3.0/dev/{deviceId}/up`\n");
+            md.append("- 下行 Topic：`vlstream/v3.0/dev/{deviceId}/down`\n\n");
+            md.append("## 上报报文示例（property.report）\n\n```json\n")
+                    .append(JSONUtil.toJsonPrettyStr(sampleEnvelope)).append("\n```\n");
+            doc.put("upTopic", "vlstream/v3.0/dev/{deviceId}/up");
+            doc.put("downTopic", "vlstream/v3.0/dev/{deviceId}/down");
+        }
         doc.put("samplePayload", sampleEnvelope);
         doc.put("tsl", tsl);
         doc.put("markdown", md.toString());

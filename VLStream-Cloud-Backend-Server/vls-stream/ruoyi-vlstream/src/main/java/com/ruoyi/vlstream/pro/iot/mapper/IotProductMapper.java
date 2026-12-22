@@ -17,27 +17,43 @@ public interface IotProductMapper extends BaseMapper<IotProduct> {
     // Only system seeds have no source. A user's "save as template" remains private even in tenant 000000.
     String VISIBLE = "p.del_flag = '0' AND p.is_template = 1 AND p.status = 'PUBLISHED' " +
         "AND (p.tenant_id = #{tenantId} OR (p.tenant_id = '000000' AND p.source_template_id IS NULL)) ";
+    String PAGE_VISIBLE = VISIBLE + "<if test='tenantOnly'>AND p.tenant_id=#{tenantId} AND p.source_template_id IS NOT NULL </if>";
     String CATEGORY = "COALESCE(NULLIF(p.category,''),'未分类')";
     String MATCH_GATEWAY = " FROM iot_gateway_endpoint e WHERE e.tenant_id=p.tenant_id " +
         "AND e.product_id=p.id AND e.del_flag='0'";
     String WITH_MAPPING = " AND e.register_mapping_json IS NOT NULL AND TRIM(e.register_mapping_json) NOT IN ('', '[]')";
+    String SCOPE_FILTER = "<choose>" +
+        "<when test=\"nodeScope == 'SUB_DEVICE'\">AND p.node_type = 'SUB_DEVICE' </when>" +
+        "<when test=\"nodeScope == 'ALL'\"></when>" +
+        "<otherwise>AND p.node_type &lt;&gt; 'SUB_DEVICE' </otherwise>" +
+        "</choose>";
 
     @InterceptorIgnore(tenantLine = "true")
-    @Select("SELECT p.* FROM iot_product p WHERE " + VISIBLE +
+    @Select("SELECT p.* FROM iot_product p WHERE " + VISIBLE + "AND p.node_type <> 'SUB_DEVICE' " +
             "ORDER BY CASE WHEN p.tenant_id = '000000' THEN 0 ELSE 1 END, p.create_time DESC")
     List<IotProduct> selectVisibleTemplates(@Param("tenantId") String tenantId);
+
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("<script>SELECT p.* FROM iot_product p WHERE " + VISIBLE + SCOPE_FILTER +
+            "ORDER BY CASE WHEN p.tenant_id = '000000' THEN 0 ELSE 1 END, p.create_time DESC</script>")
+    List<IotProduct> selectVisibleTemplatesScoped(@Param("tenantId") String tenantId,
+                                                  @Param("nodeScope") String nodeScope);
 
     @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT p.* FROM iot_product p WHERE p.id = #{id} AND " + VISIBLE + "LIMIT 1")
     IotProduct selectVisibleTemplateById(@Param("id") String id, @Param("tenantId") String tenantId);
 
     @InterceptorIgnore(tenantLine = "true")
-    @Select("SELECT DISTINCT " + CATEGORY + " FROM iot_product p WHERE " + VISIBLE + "ORDER BY 1")
-    List<String> selectTemplateCategories(@Param("tenantId") String tenantId);
+    @Select("<script>SELECT DISTINCT " + CATEGORY + " FROM iot_product p WHERE " + PAGE_VISIBLE + SCOPE_FILTER +
+            "ORDER BY 1</script>")
+    List<String> selectTemplateCategories(@Param("tenantId") String tenantId,
+                                          @Param("nodeScope") String nodeScope, @Param("tenantOnly") boolean tenantOnly);
 
     @InterceptorIgnore(tenantLine = "true")
-    @Select("SELECT DISTINCT p.protocol_type FROM iot_product p WHERE " + VISIBLE + "ORDER BY 1")
-    List<String> selectTemplateProtocols(@Param("tenantId") String tenantId);
+    @Select("<script>SELECT DISTINCT p.protocol_type FROM iot_product p WHERE " + PAGE_VISIBLE + SCOPE_FILTER +
+            "ORDER BY 1</script>")
+    List<String> selectTemplateProtocols(@Param("tenantId") String tenantId,
+                                         @Param("nodeScope") String nodeScope, @Param("tenantOnly") boolean tenantOnly);
 
     @InterceptorIgnore(tenantLine = "true")
     @Select("<script>" +
@@ -48,7 +64,7 @@ public interface IotProductMapper extends BaseMapper<IotProduct> {
         "(SELECT COUNT(*)" + MATCH_GATEWAY + ") AS endpoint_count," +
         "EXISTS(SELECT 1" + MATCH_GATEWAY + WITH_MAPPING + " AND e.protocol_type IN ('MODBUS_TCP','MODBUS_RTU')) AS has_modbus," +
         "EXISTS(SELECT 1" + MATCH_GATEWAY + WITH_MAPPING + " AND e.protocol_type='SNMP') AS has_snmp " +
-        "FROM iot_product p WHERE " + VISIBLE +
+        "FROM iot_product p WHERE " + PAGE_VISIBLE + SCOPE_FILTER +
         "<if test='keyword != null'>AND (LOCATE(LOWER(#{keyword}),LOWER(p.name))>0 " +
         "OR LOCATE(LOWER(#{keyword}),LOWER(p.vendor))>0 OR LOCATE(LOWER(#{keyword}),LOWER(p.product_key))>0 " +
         "OR LOCATE(LOWER(#{keyword}),LOWER(p.description))>0) </if>" +
@@ -60,7 +76,8 @@ public interface IotProductMapper extends BaseMapper<IotProduct> {
         "CASE WHEN p.tenant_id='000000' THEN 0 ELSE 1 END,p.create_time DESC,p.id</script>")
     Page<IotTemplateSummary> selectTemplatePage(Page<IotTemplateSummary> page, @Param("tenantId") String tenantId,
                                                 @Param("keyword") String keyword, @Param("category") String category,
-                                                @Param("protocolType") String protocolType, @Param("mappedOnly") boolean mappedOnly);
+                                                @Param("protocolType") String protocolType, @Param("mappedOnly") boolean mappedOnly,
+                                                @Param("nodeScope") String nodeScope, @Param("tenantOnly") boolean tenantOnly);
 
     @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT * FROM iot_product WHERE id = #{id} AND tenant_id = #{tenantId} AND del_flag = '0' LIMIT 1")

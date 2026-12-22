@@ -12,7 +12,7 @@ import java.util.List;
 @Mapper
 public interface IotProtocolCodecMapper extends BaseMapper<IotProtocolCodec> {
     @InterceptorIgnore(tenantLine = "true")
-    @Select("SELECT id,name,codec_type,direction,script_content,mapping_json FROM iot_protocol_codec " +
+    @Select("SELECT id,name,codec_type,direction,script_content,mapping_json,source_parser_uid,source_parser_version FROM iot_protocol_codec " +
         "WHERE tenant_id=#{tenantId} AND product_id=#{productId} AND enabled=1 AND del_flag='0' " +
         "ORDER BY update_time DESC,id DESC")
     List<IotProtocolCodec> selectTemplateRules(@Param("tenantId") String tenantId, @Param("productId") String productId);

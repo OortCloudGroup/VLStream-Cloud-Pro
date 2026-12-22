@@ -16,6 +16,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 
 import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,8 +40,42 @@ public class IotTemplateProtocolService {
     void copy(IotProduct source, IotProduct target) {
         // The caller has established visibility. Scope every child lookup to that exact source owner,
         // including when the current tenant is cloning an official system-owned template.
+        copyDefinitions(target, codecs.selectTemplateRules(source.getTenantId(), source.getId()),
+            endpoints.selectTemplateMappings(source.getTenantId(), source.getId()));
+    }
+
+    void importPlaza(JSONObject detail, IotProduct target, IotDeploymentCatalogService catalog) {
+        List<IotProtocolCodec> rules = new ArrayList<>();
+        List<IotGatewayEndpoint> mappings = new ArrayList<>();
+        JSONArray parsers = detail.getJSONArray("parsers");
+        if (parsers != null) {
+            for (JSONObject parser : parsers.toList(JSONObject.class)) {
+                if (parser.getInt("status", 1) == 1) rules.add(catalog.parser(parser));
+            }
+        }
+        JSONArray entries = detail.getJSONArray("protocol_mappings");
+        if (entries != null) {
+            for (JSONObject item : entries.toList(JSONObject.class)) {
+                IotGatewayEndpoint endpoint = new IotGatewayEndpoint();
+                endpoint.setName(item.getStr("name"));
+                endpoint.setProtocolType(item.getStr("protocol_type", ""));
+                endpoint.setTransportMode(item.getStr("transport_mode"));
+                endpoint.setPort(item.getInt("port"));
+                endpoint.setSlaveId(item.getInt("slave_id"));
+                endpoint.setSnmpVersion(item.getStr("snmp_version"));
+                endpoint.setPollIntervalSeconds(item.getInt("poll_interval_seconds"));
+                endpoint.setFrameDelimiter(item.getStr("frame_delimiter"));
+                endpoint.setRegisterMappingJson(item.getStr("register_mappings"));
+                checkPortable(endpoint.getTransportMode(), endpoint.getSnmpVersion());
+                mappings.add(endpoint);
+            }
+        }
+        copyDefinitions(target, rules, mappings);
+    }
+
+    private void copyDefinitions(IotProduct target, List<IotProtocolCodec> rules, List<IotGatewayEndpoint> mappings) {
         Map<String, String> ids = new LinkedHashMap<>();
-        for (IotProtocolCodec rule : codecs.selectTemplateRules(source.getTenantId(), source.getId())) {
+        for (IotProtocolCodec rule : rules) {
             security.validateCodecDefinition(rule.getCodecType(), rule.getName(), rule.getScriptContent());
             security.validateCodecDefinition(rule.getCodecType(), rule.getName(), rule.getMappingJson());
             checkPortable(rule.getName(), rule.getScriptContent(), rule.getMappingJson(), rule.getDirection(), rule.getCodecType());
@@ -51,6 +86,8 @@ public class IotTemplateProtocolService {
             copy.setName(rule.getName());
             copy.setCodecType(rule.getCodecType());
             copy.setDirection(rule.getDirection());
+            copy.setSourceParserUid(rule.getSourceParserUid());
+            copy.setSourceParserVersion(rule.getSourceParserVersion());
             copy.setScriptContent(rule.getScriptContent());
             copy.setMappingJson(rule.getMappingJson());
             copy.setEnabled(1);
@@ -60,7 +97,7 @@ public class IotTemplateProtocolService {
             codecs.insert(copy);
             ids.put(rule.getId(), copy.getId());
         }
-        for (IotGatewayEndpoint endpoint : endpoints.selectTemplateMappings(source.getTenantId(), source.getId())) {
+        for (IotGatewayEndpoint endpoint : mappings) {
             checkPortable(endpoint.getName(), endpoint.getFrameDelimiter());
             IotGatewayEndpoint copy = new IotGatewayEndpoint();
             copy.setId(UUID.randomUUID().toString());

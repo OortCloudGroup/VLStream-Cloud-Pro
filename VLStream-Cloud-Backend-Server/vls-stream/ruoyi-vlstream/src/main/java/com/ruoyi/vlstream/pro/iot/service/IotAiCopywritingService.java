@@ -1,5 +1,7 @@
 package com.ruoyi.vlstream.pro.iot.service;
 
+import cn.hutool.json.JSONObject;
+import cn.hutool.json.JSONUtil;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.LlmProvider;
 import com.ruoyi.vlstream.test.vlstream.service.LlmSystemProviderService;
@@ -14,11 +16,24 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Uses the platform's authorized OortCloud LLM relay to draft device model descriptions and component summaries.
+ * Uses the platform's authorized OortCloud LLM relay to draft device model descriptions and recommend model icons.
  */
 @Service
 @RequiredArgsConstructor
 public class IotAiCopywritingService {
+
+    private static final Map<String, String> CANONICAL_ICONS = new LinkedHashMap<String, String>();
+
+    static {
+        CANONICAL_ICONS.put("icon:camera", "固定摄像机 / IPC / AI 枪机 / 半球机");
+        CANONICAL_ICONS.put("icon:ptz", "球机 / 云台摄像机 / 鹰眼 PTZ");
+        CANONICAL_ICONS.put("icon:sensor", "温湿度 / 烟雾 / 环境 / 工业传感器 / 仪表探头");
+        CANONICAL_ICONS.put("icon:gateway", "边缘网关 / 串口服务器 / 协议转换器 / 集线器");
+        CANONICAL_ICONS.put("icon:switch", "智能开关 / 继电器 / 照明控制 / 电源插座 / 执行器");
+        CANONICAL_ICONS.put("icon:cpu", "AI 算力盒 / 边缘计算节点 / 控制器 / PLC");
+        CANONICAL_ICONS.put("icon:monitor", "显示屏 / NVR / 录像机 / 监视器 / 广播大屏");
+        CANONICAL_ICONS.put("icon:grid", "通用综合设备 / 组合模块 / 其他物联网设备");
+    }
 
     private final LlmSystemProviderService llmSystemProviderService;
     private final OpenAiVisionClient openAiVisionClient;
@@ -73,6 +88,74 @@ public class IotAiCopywritingService {
         result.put("modelName", provider.getModelName());
         result.put("providerName", provider.getName());
         return result;
+    }
+
+    public Map<String, Object> recommendModelIcon(RecommendIconRequest request) {
+        if (request == null || (StringUtils.isBlank(request.getName()) && StringUtils.isBlank(request.getDescription()))) {
+            throw new ServiceException("请先填写模型名称或简介再使用 AI 推荐图标", 400);
+        }
+        LlmProvider provider = llmSystemProviderService.requireAuthorized();
+
+        StringBuilder options = new StringBuilder();
+        for (Map.Entry<String, String> entry : CANONICAL_ICONS.entrySet()) {
+            options.append("- ").append(entry.getKey()).append(" : ").append(entry.getValue()).append('\n');
+        }
+        String systemPrompt = "你是工业物联网设备模型图标分类助手。请严格从以下 8 个图标 key 中选出最贴合该设备语义的 1 个：\n"
+                + options
+                + "请仅输出合法 JSON 对象，格式严格为：{\"iconKey\":\"icon:...\",\"reason\":\"一句简短中文推荐理由\"}，不要输出任何额外解释或代码块围栏。";
+
+        StringBuilder userInput = new StringBuilder();
+        if (StringUtils.isNotBlank(request.getName())) {
+            userInput.append("模型名称：").append(request.getName().trim()).append('\n');
+        }
+        if (StringUtils.isNotBlank(request.getCategory())) {
+            userInput.append("设备分类：").append(request.getCategory().trim()).append('\n');
+        }
+        if (StringUtils.isNotBlank(request.getNodeType())) {
+            userInput.append("节点类型：").append(resolveNodeTypeLabel(request.getNodeType())).append('\n');
+        }
+        if (StringUtils.isNotBlank(request.getProtocolType())) {
+            userInput.append("接入协议：").append(resolveProtocolLabel(request.getProtocolType())).append('\n');
+        }
+        if (request.getTraitCodes() != null && !request.getTraitCodes().isEmpty()) {
+            userInput.append("核心能力：").append(resolveTraitLabels(request.getTraitCodes())).append('\n');
+        }
+        if (StringUtils.isNotBlank(request.getDescription())) {
+            userInput.append("设备简介：").append(request.getDescription().trim()).append('\n');
+        }
+
+        String raw = openAiVisionClient.generateText(
+                provider,
+                systemPrompt,
+                userInput.toString(),
+                256,
+                "设备模型图标推荐");
+        JSONObject parsed = parseIconJson(raw);
+        String iconKey = StringUtils.trimToEmpty(parsed.getStr("iconKey"));
+        if (!CANONICAL_ICONS.containsKey(iconKey)) {
+            throw new ServiceException("AI 返回的图标标识不在标准图标库内: " + iconKey, 502);
+        }
+        String reason = StringUtils.left(StringUtils.defaultIfBlank(parsed.getStr("reason"), "已根据设备语义匹配最佳图标"), 120);
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("iconKey", iconKey);
+        result.put("label", CANONICAL_ICONS.get(iconKey));
+        result.put("reason", reason);
+        result.put("modelName", provider.getModelName());
+        result.put("providerName", provider.getName());
+        return result;
+    }
+
+    private static JSONObject parseIconJson(String raw) {
+        String text = StringUtils.trimToEmpty(raw);
+        int start = text.indexOf('{');
+        int end = text.lastIndexOf('}');
+        if (start >= 0 && end > start) {
+            text = text.substring(start, end + 1);
+        }
+        if (!JSONUtil.isTypeJSONObject(text)) {
+            throw new ServiceException("AI 图标推荐响应格式无效", 502);
+        }
+        return JSONUtil.parseObj(text);
     }
 
     static String sanitizeGeneratedText(String rawText, int maxLength) {
@@ -144,5 +227,15 @@ public class IotAiCopywritingService {
         private String existingText;
         private Integer maxLength;
         private String scene;
+    }
+
+    @Data
+    public static class RecommendIconRequest {
+        private String name;
+        private String category;
+        private String nodeType;
+        private String protocolType;
+        private String description;
+        private List<String> traitCodes;
     }
 }

@@ -19,10 +19,18 @@ import com.ruoyi.vlstream.pro.iot.entity.IotThingModel;
 import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotGatewayEndpointMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotProductMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotProductSubModelMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotProtocolCodecMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotThingModelMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotTraitTemplateMapper;
 import com.ruoyi.vlstream.pro.iot.service.IotProductService;
+import com.ruoyi.vlstream.pro.iot.service.IotDeploymentCatalogClient;
+import com.ruoyi.vlstream.pro.iot.service.IotDeploymentCatalogService;
+import cn.hutool.json.JSONUtil;
+import cn.hutool.json.JSONObject;
+import org.springframework.test.util.ReflectionTestUtils;
+import static org.mockito.Mockito.when;
+import com.ruoyi.vlstream.pro.iot.service.IotProductSubModelService;
 import com.ruoyi.vlstream.pro.iot.service.IotSecurityGuard;
 import com.ruoyi.vlstream.pro.iot.service.IotTemplateProtocolService;
 import com.ruoyi.vlstream.pro.iot.service.IotTslValidator;
@@ -54,6 +62,8 @@ class IotTemplateLibraryTest {
     private Connection lifetime;
     private JdbcTemplate db;
     private IotProductService service;
+    private IotProductSubModelService subModelService;
+    private final IotDeploymentCatalogClient client = mock(IotDeploymentCatalogClient.class);
 
     @BeforeEach
     void setUp() throws Exception {
@@ -64,6 +74,7 @@ class IotTemplateLibraryTest {
         lifetime = ds.getConnection();
         db = new JdbcTemplate(ds);
         IotTestSchema.initialize(ds);
+        IotTestSchema.execute(ds, "V2_0_0_013__pro_product_sub_models.sql");
         MybatisConfiguration cfg = new MybatisConfiguration(new Environment("test", new SpringManagedTransactionFactory(), ds));
         cfg.setMapUnderscoreToCamelCase(true);
         MybatisPlusInterceptor plugins = new MybatisPlusInterceptor();
@@ -72,6 +83,7 @@ class IotTemplateLibraryTest {
         plugins.addInnerInterceptor(new PaginationInnerInterceptor());
         cfg.addInterceptor(plugins);
         cfg.addMapper(IotProductMapper.class);
+        cfg.addMapper(IotProductSubModelMapper.class);
         cfg.addMapper(IotThingModelMapper.class);
         cfg.addMapper(IotProtocolCodecMapper.class);
         cfg.addMapper(IotGatewayEndpointMapper.class);
@@ -81,10 +93,18 @@ class IotTemplateLibraryTest {
         IotProductService target = new IotProductService(sql.getMapper(IotProductMapper.class),
             sql.getMapper(IotThingModelMapper.class), mock(IotTraitTemplateMapper.class), mock(IotDeviceMapper.class),
             new IotTslValidator(), protocols);
+        ReflectionTestUtils.setField(target, "catalog", new IotDeploymentCatalogService(client, new IotSecurityGuard()));
+        TransactionInterceptor tx = new TransactionInterceptor(new DataSourceTransactionManager(ds), new AnnotationTransactionAttributeSource());
         ProxyFactory proxy = new ProxyFactory(target);
         proxy.setProxyTargetClass(true);
-        proxy.addAdvice(new TransactionInterceptor(new DataSourceTransactionManager(ds), new AnnotationTransactionAttributeSource()));
+        proxy.addAdvice(tx);
         service = (IotProductService) proxy.getProxy();
+        IotProductSubModelService subTarget = new IotProductSubModelService(
+            sql.getMapper(IotProductSubModelMapper.class), sql.getMapper(IotProductMapper.class), service);
+        ProxyFactory subProxy = new ProxyFactory(subTarget);
+        subProxy.setProxyTargetClass(true);
+        subProxy.addAdvice(tx);
+        subModelService = (IotProductSubModelService) subProxy.getProxy();
 
         db.update("INSERT INTO iot_product (id,tenant_id,product_key,name,vendor,category,protocol_type,serial_params," +
             "description,is_template,status,published_version) VALUES " +
@@ -146,6 +166,41 @@ class IotTemplateLibraryTest {
         db.update("INSERT INTO iot_product(id,tenant_id,product_key,name,is_template,status,published_version) " +
             "VALUES('fresh','000000','fresh','无映射',1,'PUBLISHED',1)");
         assertEquals("ups", row(service.pageTemplates(null, null, null, 1, 1)).getId());
+    }
+
+    @Test
+    void plazaScopeImportAndTenantIsolation() {
+        String uid = "model-1234567890123456789012345678901234567890";
+        JSONObject detail = JSONUtil.parseObj("{name:'机柜',code:'UPS',version:'1.2',node_type:'GATEWAY',protocol_type:'SNMP',"
+            + "data_format:'TSL_JSON',properties:[{identifier:'uptime',dataType:'DOUBLE'}],events:[],services:[],"
+            + "protocol_mappings:[{name:'read',protocol_type:'SNMP',snmp_version:'v2c',port:161,transport_mode:'CLIENT_POLL',"
+            + "host:'private',community:'private',register_mappings:[{identifier:'uptime',oid:'1.3.6.1.2.1.1.3.0',writeFunctionCode:6}]}],"
+            + "parsers:[{uid:'rule',version:'2',name:'温度',codec_type:'TAG_RULE',status:1},{status:0}]}").set("uid", uid);
+        detail.getJSONArray("parsers").getJSONObject(0).set("script", "{\"rule\":\"[D[1]]\"}");
+        when(client.getPublicThingModelDetail(uid)).thenReturn(detail);
+        when(client.listPublicThingModels(null,null,null,false,"MAIN",1,12))
+            .thenReturn(new JSONObject().set("list", java.util.Collections.singletonList(detail)).set("count", 1));
+        String id = "plaza:" + uid;
+        assertEquals(id, row(service.pageTemplates(null,null,null,1,12,false,null,"PLAZA")).getId());
+        assertEquals(400, assertThrows(ServiceException.class, () -> service.cloneSubDeviceFromTemplate(id,null)).getCode());
+        IotProduct parent = service.cloneFromTemplate(id,null);
+        assertEquals(id, parent.getSourceTemplateId());
+        assertEquals(uid, parent.getSourceDeploymentUid());
+        assertEquals("1.2", parent.getSourceDeploymentVersion());
+        assertTrue(db.queryForObject("select tsl_json from iot_thing_model where product_id=? and state='DRAFT' and version=1", String.class,parent.getId()).contains("uptime"));
+        assertFalse(db.queryForObject("select register_mapping_json from iot_gateway_endpoint where product_id=? and status='STOPPED' and host is null and snmp_community is null",String.class,parent.getId()).contains("writeFunctionCode"));
+        assertEquals("[D[1]]",db.queryForObject("select script_content from iot_protocol_codec where product_id=? and source_parser_uid='rule' and source_parser_version='2'",String.class,parent.getId()));
+        service.saveAsTemplate(parent.getId());
+        Map<String,Object> saved = service.pageTemplates(null,null,null,1,12,false,"MAIN","TENANT");
+        assertEquals(1L,saved.get("total"));
+        assertEquals("TENANT",row(saved).getTemplateSource());
+        detail.set("node_type", "SUB_DEVICE");
+        assertEquals(400,assertThrows(ServiceException.class, () -> service.cloneFromTemplate(id,null)).getCode());
+        subModelService.cloneTemplateAndAttachSubModel(parent.getId(),id,null,"room");
+        assertEquals(1,subModelService.listSubModels(parent.getId()).size());
+        detail.getJSONArray("parsers").getJSONObject(0).set("script", "os.execute('bad')");
+        assertThrows(ServiceException.class, () -> service.cloneSubDeviceFromTemplate(id,null));
+        assertEquals(2,db.queryForObject("select count(*) from iot_product where source_template_id=?",Integer.class,id));
     }
 
     private IotTemplateSummary row(Map<String, Object> results) {
@@ -280,35 +335,92 @@ class IotTemplateLibraryTest {
     @Test
     void actualFacilitySeedRoundTripsAcrossTenantsWithNoRuntimeState() throws Exception {
         IotTestSchema.execute(db.getDataSource(), "V2_0_0_012__pro_facility_templates.sql");
-        Long count = db.queryForObject("SELECT COUNT(DISTINCT product_id) FROM iot_gateway_endpoint " +
-            "WHERE product_id LIKE 'env-%' AND protocol_type IN ('MODBUS_TCP','MODBUS_RTU','SNMP')", Long.class);
-        // Include the one mapped fixture installed by setUp().
-        assertEquals(count + 1, service.pageTemplates(null, null, null, 1, 12, true).get("total"));
+        IotTestSchema.execute(db.getDataSource(), "V2_0_0_015__pro_template_node_type_and_sub_library.sql");
+        Long mainMapped = db.queryForObject("SELECT COUNT(DISTINCT e.product_id) FROM iot_gateway_endpoint e " +
+            "JOIN iot_product p ON p.id=e.product_id WHERE e.product_id LIKE 'env-%' AND p.node_type<>'SUB_DEVICE' " +
+            "AND e.protocol_type IN ('MODBUS_TCP','MODBUS_RTU','SNMP')", Long.class);
+        Long subMapped = db.queryForObject("SELECT COUNT(DISTINCT e.product_id) FROM iot_gateway_endpoint e " +
+            "JOIN iot_product p ON p.id=e.product_id WHERE e.product_id LIKE 'env-%' AND p.node_type='SUB_DEVICE' " +
+            "AND e.protocol_type IN ('MODBUS_TCP','MODBUS_RTU','SNMP')", Long.class);
+        // Include the one mapped DIRECT fixture installed by setUp().
+        assertEquals(mainMapped + 1, service.pageTemplates(null, null, null, 1, 12, true, "MAIN").get("total"));
+        assertEquals(subMapped, service.pageTemplates(null, null, null, 1, 12, true, "SUB_DEVICE").get("total"));
+
+        // Top-level library must exclude SUB_DEVICE categories like 漏水 / 电量仪; sub-device library must exclude 服务器 / 交换机.
+        List<?> mainCategories = (List<?>) service.pageTemplates(null, null, null, 1, 12, false, "MAIN").get("categories");
+        List<?> subCategories = (List<?>) service.pageTemplates(null, null, null, 1, 12, false, "SUB_DEVICE").get("categories");
+        assertFalse(mainCategories.contains("漏水"));
+        assertFalse(mainCategories.contains("电量仪"));
+        assertTrue(subCategories.contains("漏水"));
+        assertTrue(subCategories.contains("电量仪"));
+        assertFalse(subCategories.contains("服务器"));
+        assertFalse(subCategories.contains("交换机"));
+
+        // Sub-device template cannot be cloned as a standalone top-level model.
+        ServiceException blockedTop = assertThrows(ServiceException.class, () -> service.cloneFromTemplate("env-a223", null));
+        assertEquals(400, blockedTop.getCode());
+        // Main template cannot be cloned via sub-device template endpoint.
+        ServiceException blockedSub = assertThrows(ServiceException.class, () -> service.cloneSubDeviceFromTemplate("env-a76", null));
+        assertEquals(400, blockedSub.getCode());
+
         ObjectMapper json = new ObjectMapper();
-        for (String seedId : new String[]{"env-a76", "env-a223"}) {
-            String protocol = "env-a76".equals(seedId) ? "SNMP" : "MODBUS_RTU";
-            JsonNode points = json.readTree(db.queryForObject("SELECT register_mapping_json FROM iot_gateway_endpoint " +
-                "WHERE product_id=? AND tenant_id='000000' AND protocol_type=?", String.class, seedId, protocol));
-            assertTrue(points.isArray() && !points.isEmpty());
-            IotProduct first = service.cloneFromTemplate(seedId, null);
-            IotProduct template = service.saveAsTemplate(first.getId());
-            IotProduct second = service.cloneFromTemplate(template.getId(), null);
-            assertEquals(seedId, first.getSourceTemplateId());
-            assertEquals(first.getId(), template.getSourceTemplateId());
-            assertEquals(template.getId(), second.getSourceTemplateId());
-            for (IotProduct target : new IotProduct[]{first, template, second}) {
-                String copied = db.queryForObject("SELECT register_mapping_json FROM iot_gateway_endpoint " +
-                    "WHERE product_id=? AND tenant_id='tenant-a' AND protocol_type=? AND host IS NULL AND device_id IS NULL " +
-                    "AND snmp_community IS NULL AND status='STOPPED' AND received_count=0 AND active_port IS NULL " +
-                    "AND last_message_at IS NULL AND last_error IS NULL", String.class, target.getId(), protocol);
-                assertEquals(points, json.readTree(copied));
-                String tsl = service.resolveEffectiveTslJson(target.getId(), "tenant-a");
-                Map<String, JSONObject> properties = new IotTslValidator().indexProperties(tsl);
-                for (JsonNode point : points) {
-                    assertTrue(properties.containsKey(point.path("identifier").asText()));
-                }
+        // 1. Main SNMP template round-trip via top-level cloneFromTemplate
+        JsonNode snmpPoints = json.readTree(db.queryForObject("SELECT register_mapping_json FROM iot_gateway_endpoint " +
+            "WHERE product_id='env-a76' AND tenant_id='000000' AND protocol_type='SNMP'", String.class));
+        IotProduct mainFirst = service.cloneFromTemplate("env-a76", null);
+        IotProduct mainTemplate = service.saveAsTemplate(mainFirst.getId());
+        IotProduct mainSecond = service.cloneFromTemplate(mainTemplate.getId(), null);
+        assertEquals("env-a76", mainFirst.getSourceTemplateId());
+        assertEquals(mainFirst.getId(), mainTemplate.getSourceTemplateId());
+        assertEquals(mainTemplate.getId(), mainSecond.getSourceTemplateId());
+        for (IotProduct target : new IotProduct[]{mainFirst, mainTemplate, mainSecond}) {
+            String copied = db.queryForObject("SELECT register_mapping_json FROM iot_gateway_endpoint " +
+                "WHERE product_id=? AND tenant_id='tenant-a' AND protocol_type='SNMP' AND host IS NULL AND device_id IS NULL " +
+                "AND snmp_community IS NULL AND status='STOPPED' AND received_count=0 AND active_port IS NULL " +
+                "AND last_message_at IS NULL AND last_error IS NULL", String.class, target.getId());
+            assertEquals(snmpPoints, json.readTree(copied));
+            String tsl = service.resolveEffectiveTslJson(target.getId(), "tenant-a");
+            Map<String, JSONObject> properties = new IotTslValidator().indexProperties(tsl);
+            for (JsonNode point : snmpPoints) {
+                assertTrue(properties.containsKey(point.path("identifier").asText()));
             }
         }
+
+        // 2. Sub-device Modbus RTU template clones & attaches atomically to a parent gateway product
+        IotProduct parentGw = service.cloneFromTemplate("env-a533", "机房采集主机");
+        assertEquals("GATEWAY", parentGw.getNodeType());
+        JsonNode modbusPoints = json.readTree(db.queryForObject("SELECT register_mapping_json FROM iot_gateway_endpoint " +
+            "WHERE product_id='env-a223' AND tenant_id='000000' AND protocol_type='MODBUS_RTU'", String.class));
+        Map<String, Object> attached = subModelService.cloneTemplateAndAttachSubModel(parentGw.getId(), "env-a223", null, "配电室电表");
+        IotProduct subCloned = (IotProduct) attached.get("subProduct");
+        assertEquals("SUB_DEVICE", subCloned.getNodeType());
+        assertEquals("配电室电表", attached.get("displayAlias"));
+        assertEquals("env-a223", subCloned.getSourceTemplateId());
+        assertEquals(1, subModelService.listSubModels(parentGw.getId()).size());
+        // Top-level MAIN product list excludes attached sub-device models; unfiltered list preserves them for selectors.
+        assertEquals(3, service.listProducts(null, null, "MAIN").size());
+        assertEquals(4, service.listProducts(null, null).size());
+        // Saving a sub-device model as template puts it into SUB_DEVICE template library, not MAIN.
+        IotProduct savedSubTpl = service.saveAsTemplate(subCloned.getId());
+        assertEquals("SUB_DEVICE", savedSubTpl.getNodeType());
+        assertEquals(0L, service.pageTemplates(savedSubTpl.getName(), null, null, 1, 12, false, "MAIN").get("total"));
+        assertEquals(1L, service.pageTemplates(savedSubTpl.getName(), null, null, 1, 12, false, "SUB_DEVICE").get("total"));
+        String copiedModbus = db.queryForObject("SELECT register_mapping_json FROM iot_gateway_endpoint " +
+            "WHERE product_id=? AND tenant_id='tenant-a' AND protocol_type='MODBUS_RTU' AND host IS NULL AND device_id IS NULL " +
+            "AND status='STOPPED' AND received_count=0", String.class, subCloned.getId());
+        assertEquals(modbusPoints, json.readTree(copiedModbus));
+    }
+
+    @Test
+    void topLevelProductCannotBeMutatedIntoSubDeviceAndInvalidScopeIsRejected() {
+        IotProduct main = service.cloneFromTemplate("ups", "测试主设备");
+        IotProduct patch = new IotProduct();
+        patch.setNodeType("SUB_DEVICE");
+        ServiceException ex = assertThrows(ServiceException.class, () -> service.updateProduct(main.getId(), patch));
+        assertEquals(400, ex.getCode());
+        ServiceException badScope = assertThrows(ServiceException.class,
+            () -> service.pageTemplates(null, null, null, 1, 12, false, "INVALID"));
+        assertEquals(400, badScope.getCode());
     }
 
     @Test

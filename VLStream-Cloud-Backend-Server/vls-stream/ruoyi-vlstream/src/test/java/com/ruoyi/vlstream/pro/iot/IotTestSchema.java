@@ -28,6 +28,7 @@ public final class IotTestSchema {
         createTables(db, "V2_0_0_001__pro_iot_core.sql", "iot_product", "iot_thing_model", "iot_protocol_codec");
         createTables(db, "V2_0_0_006__pro_phase3_protocols_tsdb.sql", "iot_gateway_endpoint");
         execute(ds, "V2_0_0_011__pro_template_metadata_and_snmp.sql");
+        execute(ds, "V2_0_0_017__pro_iot_plaza_source_refs.sql");
     }
 
     public static void execute(DataSource ds, String migration) throws IOException {

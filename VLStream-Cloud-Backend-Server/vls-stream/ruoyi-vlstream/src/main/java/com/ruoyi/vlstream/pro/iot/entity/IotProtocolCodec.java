@@ -19,6 +19,8 @@ public class IotProtocolCodec {
     private String name;
     private String codecType;
     private String direction;
+    private String sourceParserUid;
+    private String sourceParserVersion;
     private String scriptContent;
     private String mappingJson;
     private Integer enabled;

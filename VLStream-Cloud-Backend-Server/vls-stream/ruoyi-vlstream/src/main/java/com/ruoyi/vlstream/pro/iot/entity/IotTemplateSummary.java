@@ -7,6 +7,12 @@ import lombok.Setter;
 @Getter
 @Setter
 public class IotTemplateSummary extends IotProduct {
+    private String templateSource;
+    private String deploymentUid;
+    private String templateVersion;
+    private int propertyCount;
+    private int eventCount;
+    private int serviceCount;
     private int codecCount;
     private int endpointCount;
     private boolean hasModbus;
