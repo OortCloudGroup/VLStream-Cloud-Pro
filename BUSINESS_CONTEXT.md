@@ -1,29 +1,31 @@
 # VLStream Pro 业务上下文
 
-设备上线 → 视频接入 → 算法、数据与标注 → 固定训练包 → 训练、归档、转换 → 下发推理 → 事件、可选复核与处置。
+设备接入 → 数据标注与冻结 → 训练归档 → 端侧或云端检测 → 可选复核 → 事件处置与工单。
 
 ## 先确认事实
 
-- WVP 管设备、通道、归属、在线和视频。下发用业务 `deviceId`，详情和视频源用 WVP 行 ID。ZLM 管媒体，CameraRTC 独立。
-- VLS 管租户、AI 和事件。区分 VLS、平台与 WVP 身份。接口验权限、可信租户和归属，异步恢复租户。改默认租户不迁移设备。
-- 先查目标环境请求、日志、数据库和回执，再看源码、迁移、测试及文档。区分实现、部署与验收。结果不明查原单。
-- 保存存储位置与对象键。区分公开附件与授权媒体，勿记凭据或签名链接。库表及初始化仅[新增 Flyway 迁移](VLStream-Cloud-Backend-Server/vls-stream/DATABASE_MIGRATIONS.md)。
+- WVP 管设备、归属、在线及通道。下发用业务 `deviceId`，详情和视频源用 WVP 行 ID，勿混用旧 VLS ID。ZLM 代理媒体，CameraRTC 独立协商。
+- VLS 管租户、算法、AI 和事件。区分 VLS、平台与 WVP 身份。接口核验权限、可信租户及资源归属，异步任务恢复可信租户；改默认租户不迁移已有设备。
+- 分清源码、部署与实测。先看目标环境请求、数据、日志和回执，再核源码、迁移、测试及文档。结果未知先查原单。
+- 持久化存储位置与对象键，区分公开附件与授权业务媒体；文档不存凭据或签名链接。
 
 ## 按任务读原文
 
-- [§1 租户、权限与助手](BUSINESS_PROCESSES.md#1-产品和身份边界)
-- [§2 设备、视频、BIM、IPC 与 OTA](BUSINESS_PROCESSES.md#2-设备视频和远程管理) · [录像](docs/PLATFORM_RECORDING.md)
-- [§3 算法与数据](BUSINESS_PROCESSES.md#3-算法数据和标注) · [导入](docs/dataset-import/README.md) · [智能标注](docs/dataset-import/SMART_ANNOTATION.md)
-- [§4.1 固定包与删除保护](BUSINESS_PROCESSES.md#41-固定训练包和删除保护)
-- [§4.2 训练](BUSINESS_PROCESSES.md#42-训练及自接算力) · [自接 AutoDL](docs/AI_COMPUTE_AUTODL.md)
-- [§4.3 租约与结算](BUSINESS_PROCESSES.md#43-市场共享池和收费边界) · [算力市场](docs/COMPUTE_MARKET.md)
-- [§5 模型与下发](BUSINESS_PROCESSES.md#5-模型转换归档与下发) · [OM 转换](docs/OM_CONVERSION.md)
-- [§6 编排、事件、复核与工单](BUSINESS_PROCESSES.md#6-云端智能智能编排事件视觉复核与工单) · [云端智能](docs/CLOUD_AI.md)
-- [§7 验收与待核项](BUSINESS_PROCESSES.md#7-验收与维护入口)
-- [§8 Pro AIoT 物模型、网关与商城](BUSINESS_PROCESSES.md#8-pro-aiot-设备模型与服务商城)
+| 任务 | 规则与专项文档 |
+| --- | --- |
+| 登录、租户、权限、助手 | [§1 身份与职责](BUSINESS_PROCESSES.md#1-产品和身份边界) · [平台目录](BUSINESS_PROCESSES.md#12-统一平台能力目录) |
+| 设备、视频、共享、BIM、IPC、OTA | [§2 设备与媒体](BUSINESS_PROCESSES.md#2-设备视频和远程管理) · [平台录像](docs/PLATFORM_RECORDING.md) |
+| 算法、样本、标注 | [§3 数据与标注](BUSINESS_PROCESSES.md#3-算法数据和标注) · [导入](docs/dataset-import/README.md) · [智能标注](docs/dataset-import/SMART_ANNOTATION.md) |
+| 训练、删除、算力 | [§4.1 固定包与清理](BUSINESS_PROCESSES.md#41-固定训练包和删除保护) · [§4.2 训练](BUSINESS_PROCESSES.md#42-训练及自接算力) · [AutoDL](docs/AI_COMPUTE_AUTODL.md) |
+| 排队、租约、扣费、退款 | [§4.3 共享与计费](BUSINESS_PROCESSES.md#43-市场共享池和收费边界) · [算力市场](docs/COMPUTE_MARKET.md) |
+| 模型、发布、下发、授权 | [§5 模型生命周期](BUSINESS_PROCESSES.md#5-模型转换归档与下发) · [OM 转换](docs/OM_CONVERSION.md) |
+| 云端智能与编排 | [§6 总览](BUSINESS_PROCESSES.md#6-云端智能智能编排事件视觉复核与工单) · [§6.1 检测与通行](BUSINESS_PROCESSES.md#61-云端检测与通行统计) · [§6.2 编排](BUSINESS_PROCESSES.md#62-智能编排与运行) · [云端智能](docs/CLOUD_AI.md) |
+| 事件、复核与处置 | [§6.3 事件](BUSINESS_PROCESSES.md#63-事件与证据) · [§6.4 复核](BUSINESS_PROCESSES.md#64-视觉复核) · [§6.5 工单](BUSINESS_PROCESSES.md#65-工单授权与办理) |
+| 验收与数据库 | [§7 验收](BUSINESS_PROCESSES.md#7-验收与维护入口) · [只新增 Flyway 迁移](VLStream-Cloud-Backend-Server/vls-stream/DATABASE_MIGRATIONS.md) |
+| Pro AIoT 物模型、网关与商城 | [§8 Pro AIoT 与商城](BUSINESS_PROCESSES.md#8-pro-aiot-设备模型与服务商城) |
 
-训练、OM、Hi3519DV500、下发或 GPU 调度须读 `codex/VLSTREAM_AI_TRAINING_CONTEXT.md`。缺失时注明并核对源码和专项资料。
+跨模块补读交界规则。训练、GPU 调度、OM、Hi3519DV500 或下发另读本地 `codex/VLSTREAM_AI_TRAINING_CONTEXT.md`，缺失时说明并核查源码和专项资料。
 
 ## 后续怎么维护
 
-跨模块补读相关章节。细则见[业务流程](BUSINESS_PROCESSES.md)，本页仅维护主线、通则与索引。
+规则写入[业务流程](BUSINESS_PROCESSES.md)对应章节。仅主线、公共约束和导航变化时改本页。文档不存凭据或签名地址。
