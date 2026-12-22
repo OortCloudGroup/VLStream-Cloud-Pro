@@ -239,6 +239,18 @@ export const getIotDeviceDetailView = (deviceId) => request({
   silentError: true
 })
 
+export const getIotDeviceRuntimeProfile = (deviceId) => request({
+  url: `/vls/iot/devices/${p(deviceId)}/runtime-profile`,
+  method: 'get',
+  silentError: true
+})
+
+export const bindIotDeviceModel = (deviceId, data) => request({
+  url: `/vls/iot/devices/${p(deviceId)}/bind-model`,
+  method: 'put',
+  data
+})
+
 export const listIotTriggers = (productId) => request({
   url: `/vls/iot/products/${p(productId)}/triggers`,
   method: 'get'

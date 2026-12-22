@@ -133,9 +133,10 @@ export function formatDispatchStatus(code) {
     ACKED: '执行成功',
     ACTIVE: '执行成功',
     SYNCED: '已同步',
-    PENDING: '执行中',
+    PENDING: '待同步（设备离线）',
+    UNKNOWN: '结果未确认',
     FAILED: '执行失败',
-    TIMEOUT: '执行超时'
+    TIMEOUT: '已超时'
   }[code] || (code || '-')
 }
 

@@ -211,11 +211,13 @@
           <el-table-column :label="$tp('类型')" width="100">
             <template #default="{ row }">{{ $tp(formatCommandType(row.commandType)) }}</template>
           </el-table-column>
-          <el-table-column :label="$tp('状态')" width="100">
+          <el-table-column :label="$tp('状态')" width="130">
             <template #default="{ row }">
-              <el-tag size="small" :type="row.status === 'FAILED' ? 'danger' : (row.status === 'PENDING' ? 'warning' : 'success')" effect="light">
-                {{ $tp(formatDispatchStatus(row.status)) }}
-              </el-tag>
+              <el-tooltip :disabled="!row.errorMessage" :content="row.errorMessage" placement="top">
+                <el-tag size="small" :type="commandTagType(row.status)" effect="light">
+                  {{ $tp(formatDispatchStatus(row.status)) }}
+                </el-tag>
+              </el-tooltip>
             </template>
           </el-table-column>
           <el-table-column prop="messageId" :label="$tp('流水号')" min-width="140" show-overflow-tooltip />
@@ -231,10 +233,9 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   detachIotSubDevice,
-  getIotDevice,
   getIotDeviceCommands,
+  getIotDeviceRuntimeProfile,
   getIotDeviceShadow,
-  getIotProductTsl,
   invokeIotDeviceService,
   setIotDeviceDesired
 } from '@/api/proIot'
@@ -362,6 +363,13 @@ function syncDesiredAndServiceDrafts() {
   }
 }
 
+function commandTagType(status) {
+  const s = String(status || '').toUpperCase()
+  if (s === 'FAILED' || s === 'TIMEOUT') return 'danger'
+  if (s === 'PENDING' || s === 'UNKNOWN') return 'warning'
+  return 'success'
+}
+
 async function loadActiveSubDevice(showFeedback = false) {
   const id = activeSubId.value
   if (!id) return
@@ -373,28 +381,24 @@ async function loadActiveSubDevice(showFeedback = false) {
   tsl.value = { properties: [], events: [], services: [] }
 
   try {
-    const [devRes, shadowRes, cmdRes] = await Promise.allSettled([
-      getIotDevice(id),
+    const [profileRes, shadowRes, cmdRes] = await Promise.allSettled([
+      getIotDeviceRuntimeProfile(id),
       getIotDeviceShadow(id),
       getIotDeviceCommands(id)
     ])
     if (seq !== loadSeq) return
 
-    if (devRes.status === 'fulfilled') {
-      detail.value = devRes.value?.data || {}
+    if (profileRes.status === 'fulfilled' && profileRes.value?.data) {
+      detail.value = profileRes.value.data.device || {}
+      tsl.value = profileRes.value.data.tsl || { properties: [], events: [], services: [] }
     }
     if (shadowRes.status === 'fulfilled' && shadowRes.value?.data) {
       shadow.value = shadowRes.value.data
+    } else if (profileRes.status === 'fulfilled' && profileRes.value?.data?.shadow) {
+      shadow.value = profileRes.value.data.shadow
     }
     if (cmdRes.status === 'fulfilled') {
       commands.value = Array.isArray(cmdRes.value?.data) ? cmdRes.value.data : []
-    }
-
-    const productId = detail.value?.productId || activeSummary.value?.productId
-    if (productId) {
-      const tslRes = await getIotProductTsl(productId).catch(() => null)
-      if (seq !== loadSeq) return
-      tsl.value = tslRes?.data?.tsl || { properties: [], events: [], services: [] }
     }
     syncDesiredAndServiceDrafts()
     if (showFeedback) {
@@ -422,13 +426,25 @@ function coerceByDataType(dataType, rawVal) {
 
 async function sendDesired(prop, val) {
   if (!activeSubId.value) return
+  const prevVal = desiredDraft[prop.identifier]
   busyKey.value = prop.identifier
   try {
     const coerced = coerceByDataType(prop.dataType, val)
-    await setIotDeviceDesired(activeSubId.value, { [prop.identifier]: coerced })
-    ElMessage.success(`${tp('已下发期望属性')} ${prop.name || prop.identifier}`)
+    const res = await setIotDeviceDesired(activeSubId.value, { [prop.identifier]: coerced })
+    const status = String(res?.data?.status || '').toUpperCase()
+    if (status === 'PENDING') {
+      ElMessage.warning(res?.data?.errorMessage || tp('设备当前离线，期望值已暂存待同步'))
+    } else if (status === 'UNKNOWN') {
+      ElMessage.warning(res?.data?.errorMessage || tp('指令结果未确认，请回读核实'))
+    } else {
+      ElMessage.success(`${tp('已下发期望属性')} ${prop.name || prop.identifier}`)
+    }
     await loadActiveSubDevice()
     emit('updated', activeSubId.value)
+  } catch (err) {
+    if (prop.dataType === 'BOOL') desiredDraft[prop.identifier] = !val
+    else desiredDraft[prop.identifier] = prevVal
+    ElMessage.error(err?.response?.data?.msg || err?.message || tp('下发期望值失败'))
   } finally {
     busyKey.value = ''
   }
@@ -446,10 +462,17 @@ async function runService(svc) {
         params[param.identifier] = coerceByDataType(param.dataType, val)
       }
     }
-    await invokeIotDeviceService(activeSubId.value, svc.identifier, params)
-    ElMessage.success(`${tp('服务指令已下发')}: ${svc.name || svc.identifier}`)
+    const res = await invokeIotDeviceService(activeSubId.value, svc.identifier, params)
+    const status = String(res?.data?.status || '').toUpperCase()
+    if (status === 'PENDING') {
+      ElMessage.warning(res?.data?.errorMessage || tp('设备当前离线，服务指令已暂存待同步'))
+    } else {
+      ElMessage.success(`${tp('服务指令已下发')}: ${svc.name || svc.identifier}`)
+    }
     await loadActiveSubDevice()
     emit('updated', activeSubId.value)
+  } catch (err) {
+    ElMessage.error(err?.response?.data?.msg || err?.message || tp('指令下发失败'))
   } finally {
     busyKey.value = ''
   }

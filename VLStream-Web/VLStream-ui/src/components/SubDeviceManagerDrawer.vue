@@ -111,7 +111,7 @@
               <el-option
                 v-for="m in orderedModels"
                 :key="m.id"
-                :label="`${m.name} (${tp(formatNodeType(m.nodeType))})`"
+                :label="`${m.isPreferred ? '★ ' : ''}${m.name} (${tp(formatNodeType(m.nodeType))})`"
                 :value="m.id"
               />
             </el-select>
@@ -195,7 +195,8 @@ defineOptions({ name: 'SubDeviceManagerDrawer' })
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   parentDevice: { type: Object, default: () => ({}) },
-  excludeVideoCandidates: { type: Boolean, default: false }
+  excludeVideoCandidates: { type: Boolean, default: false },
+  preferredProductIds: { type: Array, default: () => [] }
 })
 
 const emit = defineEmits(['update:modelValue', 'changed'])
@@ -229,8 +230,22 @@ const drawerTitle = computed(() => {
 })
 
 const orderedModels = computed(() => {
-  const list = [...allModels.value]
+  const prefSet = new Set((props.preferredProductIds || []).filter(Boolean))
+  const list = allModels.value
+    .filter(m => {
+      if (!props.excludeVideoCandidates || prefSet.has(m.id)) return true
+      if (String(m.productKey || '').startsWith('VLS-AI-IPC')) return false
+      const proto = String(m.protocolType || '').toUpperCase()
+      if (['GB28181', 'RTSP', 'ONVIF', 'ISUP', 'EHOME'].includes(proto)) return false
+      try {
+        const traits = Array.isArray(m.traitCodes) ? m.traitCodes : JSON.parse(String(m.traitCodesJson || '[]'))
+        if (Array.isArray(traits) && traits.includes('video_stream')) return false
+      } catch { /* ignore */ }
+      return true
+    })
+    .map(m => ({ ...m, isPreferred: prefSet.has(m.id) }))
   list.sort((a, b) => {
+    if (a.isPreferred !== b.isPreferred) return a.isPreferred ? -1 : 1
     const aSub = a.nodeType === 'SUB_DEVICE' ? 0 : 1
     const bSub = b.nodeType === 'SUB_DEVICE' ? 0 : 1
     return aSub - bSub

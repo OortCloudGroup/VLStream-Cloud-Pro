@@ -387,9 +387,15 @@
   gap: 28px;
   flex-wrap: nowrap;
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   max-width: 100%;
   border-bottom: 1px solid #eef2f7;
   margin-bottom: 16px;
+}
+
+.pro-underline-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .pro-underline-tab {
@@ -420,7 +426,7 @@
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -1px;
+  bottom: 0;
   height: 2px;
   background: #2468f2;
   border-radius: 2px;

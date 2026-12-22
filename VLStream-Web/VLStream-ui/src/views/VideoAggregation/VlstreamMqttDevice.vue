@@ -120,134 +120,171 @@
         <PlatformRecordingActions v-if="currentDevice" protocol="VLSTREAM" :row-id="currentDevice.id" :online="currentDevice.online === true" />
       </el-dialog>
 
-      <el-dialog v-model="detailVisible" class="locale-dialog locale-dialog--wide" :title="$tp('设备详情')" destroy-on-close>
-        <div v-loading="detailLoading">
-          <el-tabs v-if="detailSubDevices.length > 0" v-model="detailActiveTab" class="detail-device-tabs">
-            <el-tab-pane :label="$tp('主设备')" name="main" />
-            <el-tab-pane :label="`${$tp('子设备')} (${detailSubDevices.length})`" name="sub" />
-          </el-tabs>
-          <div v-show="detailSubDevices.length === 0 || detailActiveTab === 'main'">
-        <el-descriptions v-if="detailDevice" :column="2" border class="device-detail-descriptions">
-          <el-descriptions-item
-            v-for="field in activeDetailView.baseFields"
-            :key="`base:${field.key}`"
-            :label="$tp(field.label)"
-            :span="baseFieldSpan(field.key)"
+      <el-dialog v-model="detailVisible" class="locale-dialog vls-detail-dialog" :title="$tp('设备详情')" align-center destroy-on-close>
+        <div v-loading="detailLoading" class="vls-detail-shell">
+          <UnifiedDeviceDetailPanel
+            v-if="detailDevice"
+            mode="modal"
+            :loading="detailPanelLoading"
+            :detaching="detailDetaching"
+            :is-video-surface="!detailActiveSubId"
+            :device-id="detailActiveSubId || detailDevice.deviceId"
+            :wvp-device="detailActiveSubId ? null : detailDevice"
+            :runtime-profile="detailActiveSubId ? subRuntimeProfile : mainRuntimeProfile"
+            :sub-devices="detailSubDevices"
+            :parent-device="detailActiveSubId ? subParentSummary : null"
+            :sibling-sub-devices="detailActiveSubId ? detailSubDevices : []"
+            :now="detailClock"
+            :visible-status-keys="detailActiveSubId ? null : visibleStatusKeys"
+            :can-detach="Boolean(detailActiveSubId)"
+            :preferred-model-ids="blueprintSubModelIds"
+            :wvp-bind-context="detailActiveSubId ? null : wvpBindContext"
+            @refresh="handlePanelRefresh"
+            @select-device="handlePanelSelectDevice"
+            @open-sub-manager="openSubDeviceManager"
+            @open-full-page="openFullDetailPage"
+            @detach="handleDetachActiveSub"
+            @model-bound="handlePanelModelBound"
+            @updated="handlePanelUpdated"
           >
-            <div v-if="field.key === 'firmwareVersion'" class="firmware-version-actions">
-              <span>{{ detailDevice.firmwareVersion || '-' }}</span>
-              <el-button v-if="firmwareDetail?.availableUpgrades?.length > 0" type="primary" link @click="firmwareVisible = true">{{ $tp('固件升级') }}</el-button>
-            </div>
-            <template v-else>{{ baseFieldText(field.key) }}</template>
-          </el-descriptions-item>
-          <el-descriptions-item
-            v-for="item in activeDetailView.properties"
-            :key="`prop:${item.identifier}`"
-            :label="item.label"
-            :span="item.isLong || (item.isStructured && item.text.length > 24) ? 2 : 1"
-          >
-            <el-tooltip
-              v-if="item.isLong"
-              placement="top-start"
-              :show-after="200"
-              :popper-style="{ maxWidth: '520px' }"
-            >
-              <template #content>
-                <div class="detail-prop-tooltip-content">{{ item.text }}</div>
-              </template>
-              <span class="detail-prop-value is-long" :class="{ 'is-structured': item.isStructured }">{{ item.text }}</span>
-            </el-tooltip>
-            <span
-              v-else
-              class="detail-prop-value"
-              :class="{ 'is-missing': item.missing, 'is-structured': item.isStructured }"
-              :title="item.text"
-            >{{ item.text }}</span>
-          </el-descriptions-item>
-          <el-descriptions-item :label="$tp('设备管理后台')" :span="2">
-            <div class="remote-management-entry">
-              <div class="remote-management-toolbar">
-                <el-button
-                  v-if="!activeDetailView.baseFields.some(field => field.key === 'firmwareVersion') && firmwareDetail?.availableUpgrades?.length"
-                  type="primary" link @click="firmwareVisible = true"
-                >{{ $tp('固件升级') }}</el-button>
-                <span v-if="remoteManagementVisible" class="remote-management-status"
-                  :class="{ 'is-ready': remoteManagementReady, 'is-warning': remoteManagementStatus?.featureEnabled && remoteManagementStatus?.configured && !remoteManagementReady }">
-                  <span class="remote-management-status-dot" aria-hidden="true" />
-                  {{ remoteManagementReady ? $tp('远程管理可用') : remoteManagementBlockReason }}
-                </span>
-                <div v-if="remoteManagementStatus?.featureEnabled" class="remote-management-actions">
-                  <el-button type="primary" link
-                    :loading="remoteManagementOpening" :disabled="!remoteManagementReady"
-                    @click="openRemoteManagement"> {{ $tp('打开管理后台') }} </el-button>
-                  <el-button type="primary" link :loading="remoteManagementActionBusy"
-                    @click="issueRemoteManagementEnrollment">
-                    {{ remoteManagementStatus?.configured ? $tp('重新生成激活码') : $tp('生成激活码') }}
-                  </el-button>
-                  <el-button v-if="remoteManagementStatus?.configured && remoteManagementStatus?.desiredState !== 'REVOKED'"
-                    type="primary" link :loading="remoteManagementActionBusy"
-                    @click="changeRemoteManagementState(remoteManagementStatus?.desiredState === 'DISABLED' ? 'ENABLED' : 'DISABLED')">
-                    {{ remoteManagementStatus?.desiredState === 'DISABLED' ? $tp('启用') : $tp('停用') }}
-                  </el-button>
-                  <el-button v-if="remoteManagementStatus?.configured && remoteManagementStatus?.desiredState !== 'REVOKED'"
-                    type="danger" link :loading="remoteManagementActionBusy"
-                    @click="changeRemoteManagementState('REVOKED')"> {{ $tp('吊销') }} </el-button>
+            <template v-if="!detailActiveSubId" #overview-top>
+              <div class="vls-overview-stack">
+                <div class="vls-overview-section">
+                  <div class="pro-section-title">{{ $tp('基础信息与远程管理') }}</div>
+                  <el-descriptions :column="2" border class="device-detail-descriptions">
+                    <el-descriptions-item
+                      v-for="field in staticDetailFields"
+                      :key="`base:${field.key}`"
+                      :label="$tp(field.label)"
+                      :span="baseFieldSpan(field.key)"
+                    >
+                      <div v-if="field.key === 'firmwareVersion'" class="firmware-version-actions">
+                        <span>{{ detailDevice.firmwareVersion || '-' }}</span>
+                        <el-button v-if="firmwareDetail?.availableUpgrades?.length > 0" type="primary" link @click="firmwareVisible = true">{{ $tp('固件升级') }}</el-button>
+                      </div>
+                      <template v-else>{{ baseFieldText(field.key) }}</template>
+                    </el-descriptions-item>
+                    <el-descriptions-item
+                      v-for="item in activeDetailView.properties"
+                      :key="`prop:${item.identifier}`"
+                      :label="item.label"
+                      :span="item.isLong || (item.isStructured && item.text.length > 24) ? 2 : 1"
+                    >
+                      <el-tooltip
+                        v-if="item.isLong"
+                        placement="top-start"
+                        :show-after="200"
+                        :popper-style="{ maxWidth: '520px' }"
+                      >
+                        <template #content>
+                          <div class="detail-prop-tooltip-content">{{ item.text }}</div>
+                        </template>
+                        <span class="detail-prop-value is-long" :class="{ 'is-structured': item.isStructured }">{{ item.text }}</span>
+                      </el-tooltip>
+                      <span
+                        v-else
+                        class="detail-prop-value"
+                        :class="{ 'is-missing': item.missing, 'is-structured': item.isStructured }"
+                        :title="item.text"
+                      >{{ item.text }}</span>
+                    </el-descriptions-item>
+                    <el-descriptions-item :label="$tp('设备管理后台')" :span="2">
+                      <div class="remote-management-entry">
+                        <div class="remote-management-toolbar">
+                          <el-button
+                            v-if="!staticDetailFields.some(field => field.key === 'firmwareVersion') && firmwareDetail?.availableUpgrades?.length"
+                            type="primary" link @click="firmwareVisible = true"
+                          >{{ $tp('固件升级') }}</el-button>
+                          <span v-if="remoteManagementVisible" class="remote-management-status"
+                            :class="{ 'is-ready': remoteManagementReady, 'is-warning': remoteManagementStatus?.featureEnabled && remoteManagementStatus?.configured && !remoteManagementReady }">
+                            <span class="remote-management-status-dot" aria-hidden="true" />
+                            {{ remoteManagementReady ? $tp('远程管理可用') : remoteManagementBlockReason }}
+                          </span>
+                          <div v-if="remoteManagementStatus?.featureEnabled" class="remote-management-actions">
+                            <el-button type="primary" link
+                              :loading="remoteManagementOpening" :disabled="!remoteManagementReady"
+                              @click="openRemoteManagement"> {{ $tp('打开管理后台') }} </el-button>
+                            <el-button type="primary" link :loading="remoteManagementActionBusy"
+                              @click="issueRemoteManagementEnrollment">
+                              {{ remoteManagementStatus?.configured ? $tp('重新生成激活码') : $tp('生成激活码') }}
+                            </el-button>
+                            <el-button v-if="remoteManagementStatus?.configured && remoteManagementStatus?.desiredState !== 'REVOKED'"
+                              type="primary" link :loading="remoteManagementActionBusy"
+                              @click="changeRemoteManagementState(remoteManagementStatus?.desiredState === 'DISABLED' ? 'ENABLED' : 'DISABLED')">
+                              {{ remoteManagementStatus?.desiredState === 'DISABLED' ? $tp('启用') : $tp('停用') }}
+                            </el-button>
+                            <el-button v-if="remoteManagementStatus?.configured && remoteManagementStatus?.desiredState !== 'REVOKED'"
+                              type="danger" link :loading="remoteManagementActionBusy"
+                              @click="changeRemoteManagementState('REVOKED')"> {{ $tp('吊销') }} </el-button>
+                          </div>
+                        </div>
+                        <span class="remote-management-note" :title="$tp('通过短期安全会话访问，登录仍使用 IPC 自身账号。')">{{ $tp('通过短期安全会话访问，登录仍使用 IPC 自身账号。') }}</span>
+                      </div>
+                    </el-descriptions-item>
+                  </el-descriptions>
+                </div>
+
+                <div class="vls-overview-section">
+                  <div class="model-heading">
+                    <div class="model-heading-title">
+                      <div class="pro-section-title">{{ $tp('设备运行模型') }}</div>
+                      <span v-if="deploymentRows.length" class="device-deployment-status" aria-live="polite">
+                        <span v-for="task in deploymentRows" :key="task.requestId" class="device-deployment-row">
+                          {{ task.modelName }} · {{ $tp(task.label) }}
+                        </span>
+                      </span>
+                      <span class="snapshot-note">{{ $tp('每 5 秒自动刷新') }}</span>
+                    </div>
+                    <div class="vls-model-actions">
+                      <el-button class="pro-btn-primary" size="small" :disabled="Boolean(modelBusy)" @click="openModelDeploy">{{ detailDevice?.online ? $tp('模型下发') : $tp('查看模型') }}</el-button>
+                      <el-button class="vls-soft-outline-btn" size="small" :loading="modelBusy === 'query'" :disabled="Boolean(modelBusy)" @click="refreshModelSection(true)">{{ $tp('刷新') }}</el-button>
+                    </div>
+                  </div>
+                  <el-alert v-if="modelTasksError" :title="modelTasksError" type="warning" :closable="false" show-icon />
+                  <el-alert v-if="modelError" :title="modelError" type="warning" :closable="false" show-icon />
+                  <el-table v-loading="modelBusy === 'query'" :data="reportedModels" class="pro-table" scrollbar-always-on :empty-text="liveModels !== null ? $tp('设备当前无模型') : detailDevice?.modelsJson == null ? $tp('设备尚未上报模型信息') : $tp('设备上报的模型列表为空')">
+                    <el-table-column prop="modelId" :label="$tp('模型 ID')" min-width="170" show-overflow-tooltip />
+                    <el-table-column prop="modelName" :label="$tp('模型名称')" min-width="180" show-overflow-tooltip />
+                    <el-table-column prop="format" :label="$tp('格式')" width="84" />
+                    <el-table-column :label="$tp('状态')" width="110">
+                      <template #default="{ row }">
+                        <span class="pro-status-pill" :class="row.status === 'running' ? 'is-green' : (row.status === 'failed' ? 'is-red' : 'is-gray')">
+                          {{ modelStatusText(row.status) }}
+                        </span>
+                      </template>
+                    </el-table-column>
+                    <el-table-column :label="$tp('操作')" width="84" fixed="right" align="right">
+                      <template #default="{ row }">
+                        <el-button link type="danger" :loading="modelBusy === `delete:${row.modelId}`"
+                          :disabled="!detailDevice?.online || !row.modelId || Boolean(modelBusy)" @click="removeModel(row)">{{ $tp('删除') }}</el-button>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </div>
+
+                <div class="vls-overview-section">
+                  <div class="pro-section-title">{{ $tp('视频源') }}</div>
+                  <el-table :data="detailStreams" class="pro-table" scrollbar-always-on :empty-text="$tp('设备没有上报视频源')">
+                    <el-table-column prop="channelId" :label="$tp('通道')" min-width="100" />
+                    <el-table-column prop="streamType" :label="$tp('码流类型')" width="100" />
+                    <el-table-column prop="protocol" :label="$tp('协议')" width="90" />
+                    <el-table-column :label="$tp('默认流')" width="90"><template #default="{ row }">{{ row.defaultStream ? $tp('是') : $tp('否') }}</template></el-table-column>
+                    <el-table-column :label="$tp('视频源地址')" min-width="260" show-overflow-tooltip>
+                      <template #default="{ row }">{{ row.sourceUrl || row.url || $tp('未上报') }}</template>
+                    </el-table-column>
+                  </el-table>
                 </div>
               </div>
-              <span class="remote-management-note" :title="$tp('通过短期安全会话访问，登录仍使用 IPC 自身账号。')">{{ $tp('通过短期安全会话访问，登录仍使用 IPC 自身账号。') }}</span>
-            </div>
-          </el-descriptions-item>
-        </el-descriptions>
-
-        <div class="model-heading">
-          <div class="model-heading-title"><h4>{{ $tp('设备运行模型') }}</h4>
-            <span v-if="deploymentRows.length" class="device-deployment-status" aria-live="polite">
-              <span v-for="task in deploymentRows" :key="task.requestId" class="device-deployment-row">
-                {{ task.modelName }} · {{ $tp(task.label) }}
-              </span>
-            </span>
-            <span class="snapshot-note">{{ $tp('每 5 秒自动刷新') }}</span>
-          </div>
-          <div>
-            <el-button type="primary" :disabled="Boolean(modelBusy)" @click="openModelDeploy">{{ detailDevice?.online ? $tp('模型下发') : $tp('查看模型') }}</el-button>
-            <el-button :loading="modelBusy === 'query'" :disabled="Boolean(modelBusy)" @click="refreshModelSection(true)">{{ $tp('刷新') }}</el-button>
-          </div>
-        </div>
-        <el-alert v-if="modelTasksError" :title="modelTasksError" type="warning" :closable="false" show-icon />
-        <el-alert v-if="modelError" :title="modelError" type="warning" :closable="false" show-icon />
-        <el-table v-loading="modelBusy === 'query'" :data="reportedModels" border scrollbar-always-on :empty-text="liveModels !== null ? $tp('设备当前无模型') : detailDevice?.modelsJson == null ? $tp('设备尚未上报模型信息') : $tp('设备上报的模型列表为空')">
-          <el-table-column prop="modelId" :label="$tp('模型 ID')" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="modelName" :label="$tp('模型名称')" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="format" :label="$tp('格式')" width="90" />
-          <el-table-column :label="$tp('状态')" width="100"><template #default="{ row }">{{ modelStatusText(row.status) }}</template></el-table-column>
-          <el-table-column :label="$tp('操作')" width="85" fixed="right">
-            <template #default="{ row }">
-              <el-button link type="danger" :loading="modelBusy === `delete:${row.modelId}`"
-                :disabled="!detailDevice?.online || !row.modelId || Boolean(modelBusy)" @click="removeModel(row)">{{ $tp('删除') }}</el-button>
             </template>
-          </el-table-column>
-        </el-table>
-
-        <h4>{{ $tp('视频源') }}</h4>
-        <el-table :data="detailStreams" border scrollbar-always-on :empty-text="$tp('设备没有上报视频源')">
-          <el-table-column prop="channelId" :label="$tp('通道')" min-width="120" />
-          <el-table-column prop="streamType" :label="$tp('码流类型')" width="110" />
-          <el-table-column prop="protocol" :label="$tp('协议')" width="90" />
-          <el-table-column :label="$tp('默认流')" width="90"><template #default="{ row }">{{ row.defaultStream ? $tp('是') : $tp('否') }}</template></el-table-column>
-          <el-table-column :label="$tp('视频源地址')" min-width="220" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.sourceUrl || row.url || $tp('未上报') }}</template>
-          </el-table-column>
-        </el-table>
-          </div>
-          <SubDeviceDetailPanel
-            v-if="detailSubDevices.length > 0 && detailActiveTab === 'sub'"
-            :parent-device-id="detailParentIotId"
-            :sub-devices="detailSubDevices"
-            @updated="refreshDetailSubDevices"
-            @navigate="detailVisible = false"
-          />
+          </UnifiedDeviceDetailPanel>
         </div>
       </el-dialog>
+      <SubDeviceManagerDrawer
+        v-model="subManagerVisible"
+        :parent-device="subManagerParentDevice"
+        :preferred-product-ids="blueprintSubModelIds"
+        @changed="onSubDevicesChanged"
+      />
       <DeviceModelDrawer v-model="modelDeployVisible" :device="detailDevice"
         @busy="modelBusy = $event ? 'deploy' : ''" @submitted="refreshModelTasks" />
       <el-dialog v-model="enrollmentVisible" class="locale-dialog" :title="$tp('IPC Agent 激活信息')"
@@ -303,20 +340,23 @@
 </template>
 
 <script setup>
+import '@/assets/style/pro-design.scss'
 import LlmReviewScopeButton from '@/components/LlmReviewScopeButton.vue'
 import { translatePhrase as uiText } from '@/i18n'
 import { useWvpMediaStatus } from '@/utils/useWvpMediaStatus'
 
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { monitorDevicePreview } from '@/utils/devicePreviewGuard'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import CameraRtcPlayer from '@/components/CameraRtcPlayer.vue'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
 import PlatformRecordingActions from '@/components/PlatformRecordingActions.vue'
-import SubDeviceDetailPanel from '@/components/SubDeviceDetailPanel.vue'
+import SubDeviceManagerDrawer from '@/components/SubDeviceManagerDrawer.vue'
+import UnifiedDeviceDetailPanel from '@/components/UnifiedDeviceDetailPanel.vue'
 import RtcPlayer from '@/components/rtcPlayer/index.vue'
-import { fetchTenantSubDeviceIndex, findSubDevicesForRow } from '@/utils/subDeviceIndexStore'
+import { fetchTenantSubDeviceIndex, findSubDevicesForRow, invalidateSubDeviceIndex } from '@/utils/subDeviceIndexStore'
 import { capabilityText, deviceBootTimeText, deviceOnlineDurationText, deviceLocationText, formatDeviceTime, modelStatusText, parseSnapshot } from '@/utils/deviceStateDisplay'
 import { parseCameraRtcConfig } from '@/utils/oplayer'
 import { queryDeviceModels, deleteDeviceModel } from '@/api/deviceModels'
@@ -324,7 +364,8 @@ import { getDeviceModelTasks } from '@/api/deviceModelCatalog'
 import { captureComputeIdentity } from '@/utils/computeIdentityRequest'
 import { deviceDeploymentRows } from '@/utils/deviceModelDeployment.mjs'
 import { createDeviceDetailViewController, resolveDeviceDetailView } from '@/utils/deviceDetailView.mjs'
-import { getIotDeviceDetailView } from '@/api/proIot'
+import { partitionDetailBaseFields } from '@/utils/deviceRuntimeDetail.mjs'
+import { detachIotSubDevice, getIotDeviceDetailView, getIotDeviceRuntimeProfile } from '@/api/proIot'
 import {
   changeIpcTunnelDesiredState,
   createIpcTunnelAccessSession,
@@ -375,11 +416,17 @@ watch(detailVisible, (visible) => {
   }
 })
 onBeforeUnmount(() => clearInterval(detailClockTimer))
+const router = useRouter()
 const detailLoading = ref(false)
 const detailStreams = ref([])
-const detailActiveTab = ref('main')
+const detailActiveSubId = ref('')
 const detailSubDevices = ref([])
 const detailParentIotId = ref('')
+const mainRuntimeProfile = ref(null)
+const subRuntimeProfile = ref(null)
+const subProfileLoading = ref(false)
+const detailDetaching = ref(false)
+const subManagerVisible = ref(false)
 const firmwareDetail = ref(null)
 const deployingFirmware = ref(false)
 const cancellingTask = ref(false)
@@ -403,6 +450,43 @@ const activeDetailView = computed(() => {
   const payload = currentId && state.deviceId === currentId ? state.payload : null
   return resolveDeviceDetailView(payload, { translate: uiText, device: detailDevice.value })
 })
+const partitionedDetailFields = computed(() => partitionDetailBaseFields(activeDetailView.value.baseFields))
+const staticDetailFields = computed(() => partitionedDetailFields.value.staticFields)
+const visibleStatusKeys = computed(() => (
+  activeDetailView.value.configured
+    ? partitionedDetailFields.value.statusFields.map(field => field.key)
+    : null
+))
+const blueprintSubModelIds = computed(() => {
+  const list = mainRuntimeProfile.value?.blueprintSubModels
+  if (!Array.isArray(list)) return []
+  return list.map(item => item?.subProductId || item?.subProduct?.id).filter(Boolean)
+})
+const subParentSummary = computed(() => ({
+  deviceId: detailParentIotId.value || detailDevice.value?.deviceId || '',
+  deviceName: detailDevice.value?.deviceName || detailDevice.value?.deviceId || '',
+  onlineStatus: detailDevice.value?.online ? 'ONLINE' : 'OFFLINE',
+  nodeType: mainRuntimeProfile.value?.device?.nodeType || 'GATEWAY'
+}))
+const wvpBindContext = computed(() => {
+  const dev = detailDevice.value
+  if (!dev) return null
+  return {
+    wvpProtocol: 'VLSTREAM',
+    wvpRowId: dev.id != null ? String(dev.id) : '',
+    onlineStatus: dev.online ? 'ONLINE' : 'OFFLINE',
+    longitude: typeof dev.longitude === 'number' ? dev.longitude : undefined,
+    latitude: typeof dev.latitude === 'number' ? dev.latitude : undefined
+  }
+})
+const subManagerParentDevice = computed(() => ({
+  deviceId: detailDevice.value?.deviceId || '',
+  deviceName: detailDevice.value?.deviceName || detailDevice.value?.deviceId || '',
+  protocol: 'VLSTREAM',
+  rowId: detailDevice.value?.id,
+  ensured: Boolean(mainRuntimeProfile.value?.bound)
+}))
+const detailPanelLoading = computed(() => detailLoading.value || subProfileLoading.value)
 
 function baseFieldSpan(key) {
   return FULL_SPAN_BASE_FIELDS.has(key) ? 2 : 1
@@ -649,6 +733,39 @@ function reset() {
 function handleSelectionChange(selection) { classificationDeviceKeys.value = selection.map(item => String(item.id)) }
 function handleClassificationFilter(filter) { Object.assign(query, filter, { pageNum: 1 }); loadDevices() }
 
+async function loadMainRuntimeProfile(deviceId, session = modelSession) {
+  const targetId = String(deviceId || '').trim()
+  if (!targetId || !modelSessionCurrent(session)) return
+  try {
+    const res = await getIotDeviceRuntimeProfile(targetId)
+    if (!modelSessionCurrent(session)) return
+    if (String(detailDevice.value?.deviceId || '').trim() === targetId) {
+      mainRuntimeProfile.value = res?.data || { bound: false, deviceId: targetId }
+      if (Array.isArray(res?.data?.subDevices) && res.data.subDevices.length) {
+        detailParentIotId.value = targetId
+        detailSubDevices.value = res.data.subDevices
+      }
+    }
+  } catch { /* Preserve previous profile; unbound devices keep WVP view. */ }
+}
+
+async function loadSubRuntimeProfile(subDeviceId, session = modelSession) {
+  const targetId = String(subDeviceId || '').trim()
+  if (!targetId || !modelSessionCurrent(session)) return
+  subProfileLoading.value = true
+  try {
+    const res = await getIotDeviceRuntimeProfile(targetId)
+    if (!modelSessionCurrent(session) || detailActiveSubId.value !== targetId) return
+    subRuntimeProfile.value = res?.data || { bound: false, deviceId: targetId }
+  } catch {
+    if (modelSessionCurrent(session) && detailActiveSubId.value === targetId) {
+      subRuntimeProfile.value = { bound: false, deviceId: targetId }
+    }
+  } finally {
+    if (session === modelSession) subProfileLoading.value = false
+  }
+}
+
 async function loadDetailSubDevices(device, session, { force = true } = {}) {
   if (!device) return
   try {
@@ -661,20 +778,108 @@ async function loadDetailSubDevices(device, session, { force = true } = {}) {
     })
     detailParentIotId.value = matched.parentIotDeviceId
     detailSubDevices.value = matched.subDevices
-    if (matched.subDevices.length === 0) {
-      detailActiveTab.value = 'main'
+    if (detailActiveSubId.value && !matched.subDevices.some(s => s.deviceId === detailActiveSubId.value)) {
+      detailActiveSubId.value = ''
+      subRuntimeProfile.value = null
     }
   } catch {
     if (!modelSessionCurrent(session)) return
-    detailParentIotId.value = ''
-    detailSubDevices.value = []
-    detailActiveTab.value = 'main'
+    if (!mainRuntimeProfile.value?.subDevices?.length) {
+      detailParentIotId.value = ''
+      detailSubDevices.value = []
+      detailActiveSubId.value = ''
+      subRuntimeProfile.value = null
+    }
   }
 }
 
 function refreshDetailSubDevices() {
   if (!currentDevice.value) return
   void loadDetailSubDevices(currentDevice.value, modelSession, { force: true })
+  void loadMainRuntimeProfile(detailDevice.value?.deviceId, modelSession)
+}
+
+function handlePanelSelectDevice(targetId) {
+  const cleanId = String(targetId || '').trim()
+  if (!cleanId || cleanId === detailDevice.value?.deviceId || cleanId === detailParentIotId.value) {
+    detailActiveSubId.value = ''
+    subRuntimeProfile.value = null
+    return
+  }
+  detailActiveSubId.value = cleanId
+  subRuntimeProfile.value = null
+  void loadSubRuntimeProfile(cleanId, modelSession)
+}
+
+function handlePanelRefresh() {
+  if (detailActiveSubId.value) {
+    void loadSubRuntimeProfile(detailActiveSubId.value, modelSession)
+    return
+  }
+  void refreshModelSection(true)
+  void loadMainRuntimeProfile(detailDevice.value?.deviceId, modelSession)
+  refreshDetailSubDevices()
+}
+
+function handlePanelModelBound(updatedProfile) {
+  if (detailActiveSubId.value) {
+    subRuntimeProfile.value = updatedProfile || subRuntimeProfile.value
+    void loadSubRuntimeProfile(detailActiveSubId.value, modelSession)
+  } else {
+    mainRuntimeProfile.value = updatedProfile || mainRuntimeProfile.value
+    void refreshDetailView({ force: true, session: modelSession })
+    void loadMainRuntimeProfile(detailDevice.value?.deviceId, modelSession)
+  }
+}
+
+function handlePanelUpdated(targetId) {
+  if (detailActiveSubId.value && targetId === detailActiveSubId.value) {
+    void loadSubRuntimeProfile(detailActiveSubId.value, modelSession)
+  } else {
+    void loadMainRuntimeProfile(detailDevice.value?.deviceId, modelSession)
+    void refreshDetailView({ force: true, session: modelSession })
+  }
+}
+
+function openSubDeviceManager() {
+  if (!detailDevice.value?.deviceId) return
+  subManagerVisible.value = true
+}
+
+function onSubDevicesChanged() {
+  invalidateSubDeviceIndex()
+  refreshDetailSubDevices()
+}
+
+function openFullDetailPage(targetDeviceId) {
+  if (!targetDeviceId) return
+  detailVisible.value = false
+  router.push(`/iot-devices/${encodeURIComponent(targetDeviceId)}`)
+}
+
+async function handleDetachActiveSub(subDeviceId) {
+  const targetId = String(subDeviceId || detailActiveSubId.value || '').trim()
+  if (!targetId || detailDetaching.value) return
+  try {
+    await ElMessageBox.confirm(
+      uiText('确认解除该子设备与所属主设备的绑定关系吗？'),
+      uiText('解绑确认'),
+      { type: 'warning' }
+    )
+  } catch { return }
+  detailDetaching.value = true
+  try {
+    await detachIotSubDevice(targetId)
+    invalidateSubDeviceIndex()
+    ElMessage.success(uiText('已解绑子设备'))
+    detailActiveSubId.value = ''
+    subRuntimeProfile.value = null
+    refreshDetailSubDevices()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, uiText('解绑失败')))
+  } finally {
+    detailDetaching.value = false
+  }
 }
 
 async function openDetail(device) {
@@ -685,10 +890,14 @@ async function openDetail(device) {
   modelError.value = ''
   modelBusy.value = ''
   modelDeployVisible.value = false
+  subManagerVisible.value = false
   currentDevice.value = device
-  detailActiveTab.value = 'main'
+  detailActiveSubId.value = ''
   detailSubDevices.value = []
   detailParentIotId.value = ''
+  mainRuntimeProfile.value = null
+  subRuntimeProfile.value = null
+  subProfileLoading.value = false
   remoteManagementVisible.value = false
   remoteManagementStatus.value = null
   firmwareDetail.value = null
@@ -701,6 +910,9 @@ async function openDetail(device) {
   const initialDetailViewPromise = initialDeviceId
     ? refreshDetailView({ force: true, session, deviceId: initialDeviceId })
     : Promise.resolve()
+  const initialProfilePromise = initialDeviceId
+    ? loadMainRuntimeProfile(initialDeviceId, session)
+    : Promise.resolve()
   void loadDetailSubDevices(device, session, { force: true })
   try {
     const [streamsResult, detailResult] = await Promise.all([
@@ -711,16 +923,18 @@ async function openDetail(device) {
     detailStreams.value = streamsResult?.data || []
     firmwareDetail.value = detailResult?.data || null
     refreshModelTasks()
-    // A saved heartbeat can still list an uninstalled model. Reconcile with the
-    // online device on every open, independently of tasks and tunnel loading.
     refreshModels()
     const resolvedDeviceId = String(detailResult?.data?.device?.deviceId || initialDeviceId).trim()
     const detailViewPromise = resolvedDeviceId && resolvedDeviceId !== initialDeviceId
       ? refreshDetailView({ force: true, session, deviceId: resolvedDeviceId })
       : initialDetailViewPromise
+    const profilePromise = resolvedDeviceId && resolvedDeviceId !== initialDeviceId
+      ? loadMainRuntimeProfile(resolvedDeviceId, session)
+      : initialProfilePromise
     await Promise.all([
       loadRemoteManagementStatus(resolvedDeviceId || device.deviceId),
-      detailViewPromise
+      detailViewPromise,
+      profilePromise
     ])
   }
   catch (error) {
@@ -997,10 +1211,19 @@ onBeforeUnmount(() => { modelSession++; clearInterval(modelPollTimer); detailVie
 .player { min-height: 480px; background: #000; display: flex; align-items: center; justify-content: center; }
 .player :deep(#webRtcPlayerBox), .player :deep(#rtcPlayer) { width: 100%; max-height: 520px; }
 .camera-rtc-player { width: 100%; height: 480px; }
-.model-heading { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; }
-.model-heading-title { display: flex; flex: 1; min-width: 0; align-items: baseline; flex-wrap: wrap; gap: 12px; }
-.model-heading { gap: 12px; }
-.model-heading > div:last-child { flex-shrink: 0; }
+.model-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.model-heading-title { display: flex; flex: 1; min-width: 0; align-items: center; flex-wrap: wrap; gap: 10px; }
+.vls-model-actions { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.vls-soft-outline-btn.el-button { height: 34px; padding: 0 14px; border-radius: 20px; border-color: #d7e1ef; color: #334155; }
+.vls-overview-stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.vls-overview-section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.vls-detail-shell { min-height: 260px; padding-bottom: 4px; }
+:global(.el-dialog.vls-detail-dialog) { width: min(1140px, 94vw) !important; max-width: 94vw; border-radius: 12px; }
+:global(.el-dialog.vls-detail-dialog .el-dialog__header) { padding: 14px 22px 10px; margin-right: 0; }
+:global(.el-dialog.vls-detail-dialog .el-dialog__body) { max-height: calc(92vh - 76px); overflow-y: auto; padding: 10px 22px 22px; }
+:global(.el-dialog.vls-detail-dialog .device-detail-descriptions .el-descriptions__cell) { padding: 8px 12px !important; }
+:global(.el-dialog.vls-detail-dialog .pro-table th.el-table__cell) { height: 36px; }
+:global(.el-dialog.vls-detail-dialog .pro-table td.el-table__cell) { height: 42px; padding: 5px 0; }
 .device-deployment-status { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; color: #e6a23c; font-size: 12px; }
 .device-deployment-row { overflow-wrap: anywhere; }
 .firmware-version-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
