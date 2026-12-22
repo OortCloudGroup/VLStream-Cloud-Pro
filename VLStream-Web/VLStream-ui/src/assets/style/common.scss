@@ -47,8 +47,8 @@ html {
   --widget-background-color_2: #027Aff;
   --nth-child_2_span: #027Aff;
 
-  // 半透明暗色遮罩突出弹窗，背景保持清晰。
-  --el-overlay-color-lighter: rgba(15, 23, 42, 0.35) !important;
+  // 柔和冷灰半透明遮罩（雾面模糊由 polish.scss 统一叠加并处理低性能降级）。
+  --el-overlay-color-lighter: rgba(15, 23, 42, 0.24) !important;
 
 
 }

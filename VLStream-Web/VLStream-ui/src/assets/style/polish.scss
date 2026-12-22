@@ -61,7 +61,12 @@
   --el-box-shadow-lighter: 0 2px 8px rgba(23, 34, 64, 0.06);
   --el-box-shadow-dark: 0 20px 48px -12px rgba(23, 34, 64, 0.28);
 
-  --el-overlay-color-lighter: rgba(15, 23, 42, 0.35) !important;
+  --vls-modal-overlay-bg: rgba(15, 23, 42, 0.24);
+  --vls-modal-overlay-bg-fallback: rgba(15, 23, 42, 0.36);
+  --vls-modal-backdrop-filter: blur(10px) saturate(130%);
+  --vls-image-viewer-mask-bg: rgba(15, 23, 42, 0.36);
+  --vls-image-viewer-mask-bg-fallback: rgba(15, 23, 42, 0.5);
+  --el-overlay-color-lighter: var(--vls-modal-overlay-bg) !important;
   --el-transition-duration: 0.22s;
 
   --vls-page-bg: #F1F2F6;
@@ -384,9 +389,22 @@ body,
 }
 
 /* ---------- Dialogs, message boxes, drawers ---------- */
+.el-overlay {
+  background-color: var(--vls-modal-overlay-bg);
+  -webkit-backdrop-filter: var(--vls-modal-backdrop-filter);
+  backdrop-filter: var(--vls-modal-backdrop-filter);
+}
+
+.el-image-viewer__mask {
+  opacity: 1;
+  background-color: var(--vls-image-viewer-mask-bg);
+  -webkit-backdrop-filter: var(--vls-modal-backdrop-filter);
+  backdrop-filter: var(--vls-modal-backdrop-filter);
+}
+
 .el-dialog {
   border-radius: 14px;
-  box-shadow: var(--el-box-shadow-dark);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.06), var(--el-box-shadow-dark);
 }
 
 .el-dialog__header {
@@ -428,7 +446,7 @@ body,
   border-radius: 14px;
   padding: 20px 20px 16px;
   border: none;
-  box-shadow: var(--el-box-shadow-dark);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.06), var(--el-box-shadow-dark);
 }
 
 .el-message-box__title {
@@ -680,6 +698,30 @@ html.vls-low-performance .el-loading-spinner:not(:has(.el-loading-text))::after 
 
 html.vls-low-performance .el-icon.is-loading {
   animation: none;
+}
+
+html.vls-low-performance .el-overlay,
+html.vls-low-performance .el-image-viewer__mask {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html.vls-low-performance .el-overlay {
+  background-color: var(--vls-modal-overlay-bg-fallback);
+}
+
+html.vls-low-performance .el-image-viewer__mask {
+  background-color: var(--vls-image-viewer-mask-bg-fallback);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .el-overlay {
+    background-color: var(--vls-modal-overlay-bg-fallback);
+  }
+
+  .el-image-viewer__mask {
+    background-color: var(--vls-image-viewer-mask-bg-fallback);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
