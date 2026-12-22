@@ -25,4 +25,8 @@ public interface IotGatewayEndpointMapper extends BaseMapper<IotGatewayEndpoint>
 
     @Update("UPDATE iot_gateway_endpoint SET last_error=#{error} WHERE tenant_id=#{tenant} AND id=#{id} AND del_flag='0'")
     int error(@Param("tenant") String tenant, @Param("id") String id, @Param("error") String error);
+
+    @InterceptorIgnore(tenantLine = "true")
+    @Update("UPDATE iot_gateway_endpoint SET status='STOPPED', active_port=NULL, last_error=#{reason} WHERE status='RUNNING' AND del_flag='0'")
+    int resetStaleRunningGateways(@Param("reason") String reason);
 }

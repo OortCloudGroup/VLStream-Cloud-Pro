@@ -25,7 +25,10 @@ public class IotCodecDryRunController {
         productService.requireOwnedProduct(productId, tenantId);
         String input = request.getInput();
         if (input == null || input.length() > IotSandboxCodecRunner.MAX_INPUT * 3) throw new ServiceException("Invalid codec input size",400);
-        String format = request.getInputFormat() == null ? "HEX" : request.getInputFormat().trim().toUpperCase(Locale.ROOT);
+        String dir = request.getDirection() == null ? "DECODE" : request.getDirection().trim().toUpperCase(Locale.ROOT);
+        boolean isEncode = "ENCODE".equals(dir) || "DOWNLINK".equals(dir);
+        String defaultFormat = isEncode ? "JSON" : "HEX";
+        String format = request.getInputFormat() == null ? defaultFormat : request.getInputFormat().trim().toUpperCase(Locale.ROOT);
         byte[] bytes; String text = null;
         switch (format) {
             case "HEX":
@@ -38,7 +41,7 @@ public class IotCodecDryRunController {
             case "JSON": bytes = input.getBytes(StandardCharsets.UTF_8); text = input; break;
             default: throw new ServiceException("Expected HEX, ASCII or JSON",400);
         }
-        return R.ok(runner.execute(request.getCodecType(), request.getScriptContent(), request.getMappingJson(), bytes, text));
+        return R.ok(runner.execute(request.getCodecType(), request.getScriptContent(), request.getMappingJson(), bytes, text, dir));
     }
 
     @Data
@@ -46,6 +49,7 @@ public class IotCodecDryRunController {
         private String codecType;
         private String scriptContent;
         private String mappingJson;
+        private String direction;
         @com.fasterxml.jackson.annotation.JsonAlias("payloadFormat")
         private String inputFormat;
         @com.fasterxml.jackson.annotation.JsonAlias("payload")

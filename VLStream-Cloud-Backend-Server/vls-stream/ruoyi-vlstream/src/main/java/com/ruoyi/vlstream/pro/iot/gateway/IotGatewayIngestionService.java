@@ -123,6 +123,21 @@ public class IotGatewayIngestionService {
         }
     }
 
+    void markBoundDeviceOffline(IotGatewayEndpoint endpoint) {
+        if (endpoint == null || StringUtils.isAnyBlank(endpoint.getTenantId(), endpoint.getDeviceId())) {
+            return;
+        }
+        String previous = TenantContextHolder.getTenantId();
+        try {
+            TenantContextHolder.setTenantId(endpoint.getTenantId());
+            devices.updateOnlineStatus(endpoint.getTenantId(), endpoint.getDeviceId(), "OFFLINE", new Date());
+        } catch (RuntimeException ignored) {
+            // Best-effort offline mark after repeated polling failures.
+        } finally {
+            TenantContextHolder.setTenantId(previous);
+        }
+    }
+
     private static Object convert(String type, Object value) {
         String text = String.valueOf(value).trim();
         switch (type) {

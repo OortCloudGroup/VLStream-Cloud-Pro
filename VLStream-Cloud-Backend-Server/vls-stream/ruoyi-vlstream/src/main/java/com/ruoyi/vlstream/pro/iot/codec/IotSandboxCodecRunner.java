@@ -18,7 +18,10 @@ import jdk.nashorn.api.scripting.NashornScriptEngineFactory;
 @Service
 public class IotSandboxCodecRunner {
     static final int MAX_INPUT = 16384;
-    private static final Pattern LUA = Pattern.compile("(?m)^\\s*(?:--|local\\s)|\\b(?:string\\.sub|tonumber)\\s*\\(|\\breturn\\s*\\{\\s*[A-Za-z_]\\w*\\s*=(?!=)");
+    private static final Pattern LUA_HINT = Pattern.compile(
+            "(?m)^\\s*(?:--|local\\s)|\\b(?:function\\s+(?:decode|encode)\\s*\\(|then\\b|end\\b|bit\\.|json\\.|string\\.|tonumber\\s*\\()|\\breturn\\s*\\{\\s*[A-Za-z_]\\w*\\s*=(?!=)");
+    private static final Pattern JS_HINT = Pattern.compile(
+            "function\\s+\\w+\\s*\\([^)]*\\)\\s*\\{|\\b(?:var|const|let)\\b|=>");
     private static final Pattern UNSAFE = Pattern.compile("(?i)\\b(?:os|io|debug|package)\\s*\\.|\\b(?:require|dofile|loadfile|loadstring|_G)\\b|\\.(?:so|dll)\\b");
     private final IotSecurityGuard guard;
 
@@ -27,9 +30,14 @@ public class IotSandboxCodecRunner {
     public CodecExecutionResult execute(String type, String script, byte[] bytes) { return execute(type, script, bytes, null); }
     public CodecExecutionResult execute(String type, String script, byte[] bytes, String text) { return execute(type, script, null, bytes, text); }
     public CodecExecutionResult execute(String type, String script, String mappingJson, byte[] rawBytes, String rawText) {
+        return execute(type, script, mappingJson, rawBytes, rawText, "DECODE");
+    }
+    public CodecExecutionResult execute(String type, String script, String mappingJson, byte[] rawBytes, String rawText, String direction) {
         long start = System.nanoTime();
         CodecExecutionResult result = new CodecExecutionResult();
         String codec = type == null ? "" : type.trim().toUpperCase(Locale.ROOT);
+        String dir = direction == null ? "DECODE" : direction.trim().toUpperCase(Locale.ROOT);
+        boolean isEncode = "ENCODE".equals(dir) || "DOWNLINK".equals(dir);
         result.setCodecType(codec);
         try {
             require((script == null || script.length() <= MAX_INPUT) && (mappingJson == null || mappingJson.length() <= MAX_INPUT)
@@ -62,9 +70,30 @@ public class IotSandboxCodecRunner {
                         parsed.put(key, input.getByPath(path));
                     }
                     break;
-                case "SANDBOX_SCRIPT":
+                case "LUA": case "LUA_SCRIPT": case "SANDBOX_SCRIPT":
                     require(!UNSAFE.matcher(definition).find(), "Forbidden codec API or native library");
-                    parsed = LUA.matcher(definition).find() ? new Lua(definition, hex, bytes).decode() : javascript(definition, hex, text, bytes);
+                    boolean useLua = isLuaScript(codec, definition);
+                    if (isEncode) {
+                        require(useLua, "当前下行编码试跑仅支持 Lua 沙箱脚本");
+                        boundedJson(text);
+                        Map<String, Object> cmd = text.trim().isEmpty()
+                                ? Collections.<String, Object>emptyMap()
+                                : JSONUtil.parseObj(text);
+                        IotLuaSandboxEngine.EncodeResult encoded = IotLuaSandboxEngine.encode(definition, cmd);
+                        result.setEncodedHex(encoded.getEncodedHex());
+                        result.setEncodedText(encoded.getEncodedText());
+                        Map<String, Object> summary = new LinkedHashMap<String, Object>();
+                        summary.put("byteLength", encoded.getByteLength());
+                        summary.put("encodedHex", encoded.getEncodedHex());
+                        if (encoded.getEncodedText() != null) {
+                            summary.put("encodedText", encoded.getEncodedText());
+                        }
+                        parsed = summary;
+                    } else {
+                        parsed = useLua
+                                ? IotLuaSandboxEngine.decode(definition, hex, text, bytes)
+                                : javascript(definition, hex, text, bytes);
+                    }
                     break;
                 default: throw new IllegalArgumentException("Unsupported codec: " + codec);
             }
@@ -74,6 +103,16 @@ public class IotSandboxCodecRunner {
             result.setError(failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage());
         } finally { result.setElapsedMs(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)); }
         return result;
+    }
+
+    static boolean isLuaScript(String codec, String definition) {
+        if ("LUA".equals(codec) || "LUA_SCRIPT".equals(codec)) {
+            return true;
+        }
+        if (JS_HINT.matcher(definition).find()) {
+            return false;
+        }
+        return LUA_HINT.matcher(definition).find();
     }
 
     static byte[] unhex(String value) {
@@ -161,8 +200,23 @@ public class IotSandboxCodecRunner {
             require(stop >= pos, "Truncated frame");
             if (token.equals("GPS")) {
                 String[] coordinates = new String(bytes,pos,stop-pos,StandardCharsets.US_ASCII).split(",", -1);
-                require(coordinates.length == 2, "GPS requires lat,lon");
-                Map<String,Object> gps = new LinkedHashMap<>(); gps.put("lat", new BigDecimal(coordinates[0].trim())); gps.put("lon", new BigDecimal(coordinates[1].trim())); put(gps);
+                require(coordinates.length == 2 || coordinates.length == 4, "GPS requires lat,lon or lat,N/S,lon,E/W");
+                Map<String,Object> gps = new LinkedHashMap<>();
+                if (coordinates.length == 2) {
+                    gps.put("lat", new BigDecimal(coordinates[0].trim()));
+                    gps.put("lon", new BigDecimal(coordinates[1].trim()));
+                } else {
+                    BigDecimal lat = new BigDecimal(coordinates[0].trim());
+                    String ns = coordinates[1].trim().toUpperCase(Locale.ROOT);
+                    BigDecimal lon = new BigDecimal(coordinates[2].trim());
+                    String ew = coordinates[3].trim().toUpperCase(Locale.ROOT);
+                    require(("N".equals(ns) || "S".equals(ns)) && ("E".equals(ew) || "W".equals(ew)), "GPS hemisphere must be N/S and E/W");
+                    if ("S".equals(ns)) lat = lat.negate();
+                    if ("W".equals(ew)) lon = lon.negate();
+                    gps.put("lat", lat);
+                    gps.put("lon", lon);
+                }
+                put(gps);
             } else {
                 boolean repeated = separator != null && !next.startsWith("S");
                 int start = pos;
@@ -187,8 +241,17 @@ public class IotSandboxCodecRunner {
             byte[] data = Arrays.copyOfRange(bytes, pos, pos+width); pos += width;
             if (order != null) {
                 String forward = "ABCDEFGH".substring(0, width), reverse = new StringBuilder(forward).reverse().toString();
-                require(order.equals(forward) || order.equals(reverse), "Invalid byte order: " + order);
-                if (!order.equals(forward)) for (int index=0; index<width; index++) data[index] = bytes[pos-index-1];
+                if (order.equals(forward)) {
+                    // keep natural big-endian order
+                } else if (order.equals(reverse)) {
+                    for (int index = 0; index < width; index++) data[index] = bytes[pos - index - 1];
+                } else if (width == 4 && "BADC".equals(order)) {
+                    data = new byte[]{data[1], data[0], data[3], data[2]};
+                } else if (width == 4 && "CDAB".equals(order)) {
+                    data = new byte[]{data[2], data[3], data[0], data[1]};
+                } else {
+                    require(false, "Invalid byte order: " + order);
+                }
             }
             if (kind.equals("DSF")) { require(width == 4, "DSF requires four bytes"); put(ByteBuffer.wrap(data).getFloat()); }
             else put(kind.equals("D") ? new BigInteger(data) : new BigInteger(1,data));

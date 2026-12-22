@@ -75,6 +75,11 @@ public class IotSnmpProtocolAdapter extends IotPollingAdapter {
     }
 
     @Override
+    protected void onPollFailure(IotGatewayEndpoint endpoint) {
+        ingestion.markBoundDeviceOffline(endpoint);
+    }
+
+    @Override
     List<OidMapping> validate(IotGatewayEndpoint endpoint) {
         if (!"SNMP".equals(endpoint.getProtocolType()) || !Arrays.asList("v1", "v2c").contains(endpoint.getSnmpVersion())) {
             throw bad("仅支持 SNMP v1 或 v2c");

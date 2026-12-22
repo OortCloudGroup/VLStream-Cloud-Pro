@@ -41,6 +41,11 @@ public class IotModbusProtocolAdapter extends IotPollingAdapter {
     }
 
     @Override
+    protected void onPollFailure(IotGatewayEndpoint endpoint) {
+        ingestion.markBoundDeviceOffline(endpoint);
+    }
+
+    @Override
     List<RegisterMapping> validate(IotGatewayEndpoint endpoint) {
         if (!supports(endpoint.getProtocolType())) throw bad("Not a Modbus endpoint");
         security.validateInfraEndpoint(endpoint.getHost(), endpoint.getPort(), "Modbus Host");

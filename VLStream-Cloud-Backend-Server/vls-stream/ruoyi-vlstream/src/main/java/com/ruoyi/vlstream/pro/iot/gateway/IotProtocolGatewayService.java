@@ -11,8 +11,12 @@ import com.ruoyi.vlstream.pro.iot.mapper.IotGatewayEndpointMapper;
 import com.ruoyi.vlstream.pro.iot.service.IotDeviceService;
 import com.ruoyi.vlstream.pro.iot.service.IotProductService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.BeanUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -20,6 +24,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 import static com.ruoyi.vlstream.pro.iot.gateway.IotGatewayIngestionService.bad;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class IotProtocolGatewayService {
@@ -32,6 +37,28 @@ public class IotProtocolGatewayService {
     private final IotModbusProtocolAdapter modbus;
     private final IotSnmpProtocolAdapter snmp;
     private final IotModbusCommandService commands;
+
+    @Autowired(required = false)
+    private IotUdpGatewayServer udp;
+
+    void setUdp(IotUdpGatewayServer udp) {
+        this.udp = udp;
+    }
+
+    /**
+     * Reconcile phantom RUNNING gateway rows left behind after JVM restart so UI never displays stale active listeners.
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    public void reconcileStaleRunningGateways() {
+        try {
+            int updated = endpoints.resetStaleRunningGateways("服务重启后已自动重置，请重新启动");
+            if (updated > 0) {
+                log.info("Reset {} stale RUNNING IoT gateway endpoint(s) to STOPPED on startup", updated);
+            }
+        } catch (Exception ex) {
+            log.warn("Failed to reconcile stale RUNNING IoT gateway endpoints on startup: {}", ex.getMessage());
+        }
+    }
 
     public List<IotGatewayEndpoint> list(String productId) {
         String tenant = ProAuthContext.requireTenantId();
@@ -72,7 +99,7 @@ public class IotProtocolGatewayService {
             throw bad("Device does not belong to the product");
         }
         String protocol = StringUtils.upperCase(input.getProtocolType(), Locale.ROOT);
-        if (!Arrays.asList("TCP", "TCP_JSON", "COAP", "MODBUS_TCP", "MODBUS_RTU", "SNMP").contains(protocol)) throw bad("Unsupported gateway protocol");
+        if (!Arrays.asList("TCP", "TCP_JSON", "UDP", "COAP", "MODBUS_TCP", "MODBUS_RTU", "SNMP").contains(protocol)) throw bad("Unsupported gateway protocol");
         boolean isSnmp = "SNMP".equals(protocol);
         String mode = isSnmp || IotModbusProtocolAdapter.supports(protocol) ? "CLIENT_POLL" : "SERVER";
         if (StringUtils.isNotBlank(input.getTransportMode()) && !mode.equals(input.getTransportMode())) throw bad("Invalid transport mode for protocol");
@@ -126,6 +153,10 @@ public class IotProtocolGatewayService {
             Integer port = null;
             switch (endpoint.getProtocolType()) {
                 case "COAP": port = coap.start(endpoint); break;
+                case "UDP":
+                    if (udp == null) throw bad("UDP gateway adapter unavailable");
+                    port = udp.start(endpoint);
+                    break;
                 case "TCP": case "TCP_JSON": port = tcp.start(endpoint); break;
                 default: poller(endpoint).start(endpoint);
             }
@@ -151,6 +182,7 @@ public class IotProtocolGatewayService {
 
     private void close(IotGatewayEndpoint endpoint) {
         tcp.stop(endpoint.getId());
+        if (udp != null) udp.stop(endpoint.getId());
         coap.stop(endpoint.getId());
         modbus.stop(endpoint.getId());
         snmp.stop(endpoint.getId());

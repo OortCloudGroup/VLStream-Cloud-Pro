@@ -11,5 +11,7 @@ public class CodecExecutionResult {
     private Map<String,Object> parsedProperties = new LinkedHashMap<>();
     private List<String> matchedTokens = new ArrayList<>();
     private String rawHex;
+    private String encodedHex;
+    private String encodedText;
     private long elapsedMs;
 }

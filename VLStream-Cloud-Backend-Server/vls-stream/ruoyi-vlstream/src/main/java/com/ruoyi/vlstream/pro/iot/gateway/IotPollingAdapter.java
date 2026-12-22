@@ -23,6 +23,8 @@ import static com.ruoyi.vlstream.pro.iot.gateway.IotGatewayIngestionService.bad;
 /** One periodic task per running gateway. Blocking I/O never occupies Spring's shared scheduler. */
 @Slf4j
 abstract class IotPollingAdapter {
+    private static final int OFFLINE_FAILURE_THRESHOLD = 3;
+    private final Map<String, java.util.concurrent.atomic.AtomicInteger> failureCounts = new ConcurrentHashMap<>();
     private final Map<String, Poll> active = new ConcurrentHashMap<>();
     private final ScheduledThreadPoolExecutor pool = new ScheduledThreadPoolExecutor(4,
         task -> IotTcpTagGatewayServer.daemon(task, "iot-gateway-poll"));
@@ -46,8 +48,26 @@ abstract class IotPollingAdapter {
     }
 
     void stop(String id) {
+        failureCounts.remove(id);
         Poll poll = active.remove(id);
         if (poll != null) poll.stop();
+    }
+
+    protected void onPollFailure(IotGatewayEndpoint endpoint) {
+        // Subclasses with ingestion access may mark bound device OFFLINE after threshold.
+    }
+
+    void recordPollOutcome(IotGatewayEndpoint endpoint, boolean success) {
+        if (endpoint == null || endpoint.getId() == null) return;
+        if (success) {
+            failureCounts.remove(endpoint.getId());
+            return;
+        }
+        int count = failureCounts.computeIfAbsent(endpoint.getId(), k -> new java.util.concurrent.atomic.AtomicInteger())
+            .incrementAndGet();
+        if (count == OFFLINE_FAILURE_THRESHOLD) {
+            onPollFailure(endpoint);
+        }
     }
 
     Map<String, Object> pollNow(IotGatewayEndpoint endpoint) {
@@ -96,9 +116,11 @@ abstract class IotPollingAdapter {
             if (stopped) return;
             try {
                 pollOnce(endpoint);
+                recordPollOutcome(endpoint, true);
             } catch (RuntimeException ex) {
                 // pollOnce records a sanitized error against this tenant's endpoint.
                 log.debug("Gateway poll failed on {}", endpoint.getId());
+                recordPollOutcome(endpoint, false);
             }
         }
 

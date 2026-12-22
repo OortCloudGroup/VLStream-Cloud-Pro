@@ -92,7 +92,16 @@ public class IotTcpTagGatewayServer {
                 frame[size++] = (byte) next;
                 if (endsWith(frame, size, delimiter)) {
                     int length = size - delimiter.length;
-                    if (length > 0) ingestion.ingest(endpoint, null, Arrays.copyOf(frame, length), null);
+                    if (length > 0) {
+                        byte[] candidate = Arrays.copyOf(frame, size);
+                        byte[] stripped = Arrays.copyOf(frame, length);
+                        try {
+                            ingestion.ingest(endpoint, null, stripped, null);
+                        } catch (RuntimeException firstFailure) {
+                            // If the bound TAG_RULE ends with [T:...]/[TE:...], retry with frame delimiter intact.
+                            ingestion.ingest(endpoint, null, candidate, null);
+                        }
+                    }
                     size = 0;
                 }
             }
