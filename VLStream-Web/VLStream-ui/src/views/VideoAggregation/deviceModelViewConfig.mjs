@@ -296,6 +296,14 @@ export function buildDetailPreviewModel({
         value = String(sampleDevice?.ipAddr || '').trim()
       } else if (def.key === 'firmwareVersion') {
         value = String(sampleDevice?.firmwareVersion || '').trim()
+      } else if (def.key === 'lastHeartbeatTime') {
+        value = String(sampleDevice?.lastHeartbeatTime || sampleDevice?.lastHeartbeatAt || '').trim()
+      } else if (def.key === 'location') {
+        const addr = String(sampleDevice?.address || '').trim()
+        const lon = sampleDevice?.longitude
+        const lat = sampleDevice?.latitude
+        if (addr) value = addr
+        else if (lon != null && lat != null && lon !== '' && lat !== '') value = `${lon}, ${lat}`
       }
       return {
         key: def.key,

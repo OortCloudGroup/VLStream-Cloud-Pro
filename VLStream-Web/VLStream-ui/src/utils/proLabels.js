@@ -23,6 +23,10 @@ export function formatProtocol(code) {
     ONVIF: 'ONVIF',
     HTTP_JSON: 'HTTP',
     TCP_RAW: 'TCP',
+    TCP: 'TCP',
+    TCP_JSON: 'TCP JSON',
+    UDP: 'UDP',
+    COAP: 'CoAP',
     MODBUS: 'Modbus',
     MODBUS_TCP: 'Modbus TCP',
     MODBUS_RTU: 'Modbus RTU',
@@ -95,6 +99,11 @@ export function formatCondition(op) {
 export function formatNotifyChannel(code) {
   return {
     WEB_INBOX: '站内信',
+    WEBHOOK: 'Webhook',
+    WECOM: '企业微信',
+    DINGTALK: '钉钉机器人',
+    SMTP_EMAIL: '邮件 SMTP',
+    UNIFIED_MSG: '统一消息中心',
     PHONE: '电话提醒',
     SMS: '短信提醒',
     APP_MSG: '应用号消息提醒',
@@ -237,7 +246,8 @@ export function formatGatewayProtocol(type) {
     MODBUS_TCP: 'Modbus TCP',
     MODBUS_RTU: 'Modbus RTU (TCP)',
     SNMP: 'SNMP (UDP)',
-    COAP: 'CoAP (UDP)'
+    COAP: 'CoAP (UDP)',
+    UDP: 'UDP 数据报网关'
   }[String(type || '').toUpperCase()] || (type || '-')
 }
 

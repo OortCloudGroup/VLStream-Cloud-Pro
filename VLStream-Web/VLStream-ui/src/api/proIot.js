@@ -66,6 +66,9 @@ export const listIotTemplates = () => request({
   method: 'get'
 })
 
+export const listPlazaParsers = params => request({ url: '/vls/iot/plaza/parsers', method: 'get', params })
+export const getPlazaParserDetail = uid => request({ url: `/vls/iot/plaza/parsers/${p(uid)}`, method: 'get' })
+
 export const pageIotTemplates = params => request({
   url: '/vls/iot/products/templates/page',
   method: 'get',
@@ -113,6 +116,34 @@ export const listIotTraits = () => request({
 export const getIotProductTsl = (id) => request({
   url: `/vls/iot/products/${p(id)}/tsl`,
   method: 'get'
+})
+
+export const listIotProductSubModels = (productId) => request({
+  url: `/vls/iot/products/${p(productId)}/sub-models`,
+  method: 'get'
+})
+
+export const attachIotProductSubModel = (productId, data) => request({
+  url: `/vls/iot/products/${p(productId)}/sub-models`,
+  method: 'post',
+  data
+})
+
+export const createAndAttachIotProductSubModel = (productId, data) => request({
+  url: `/vls/iot/products/${p(productId)}/sub-models/create`,
+  method: 'post',
+  data
+})
+
+export const cloneSubModelTemplateAndAttach = (productId, templateId, data = {}) => request({
+  url: `/vls/iot/products/${p(productId)}/sub-models/from-template/${p(templateId)}`,
+  method: 'post',
+  data
+})
+
+export const detachIotProductSubModel = (productId, subProductId) => request({
+  url: `/vls/iot/products/${p(productId)}/sub-models/${p(subProductId)}`,
+  method: 'delete'
 })
 
 export const saveIotProductTsl = (id, data) => request({
@@ -349,7 +380,8 @@ export const dryRunIotCodec = (productId, data) => request({
 
 export const getTelemetryStoreStatus = () => request({
   url: '/vls/iot/system/telemetry-store',
-  method: 'get'
+  method: 'get',
+  silentError: true
 })
 
 export const listIotGateways = (productId) => request({
@@ -529,6 +561,48 @@ export const generateIotTsl = (data) => request({
 
 export const generateIotTslWithOortCloud = (data) =>
   withOortCloudRetry(() => generateIotTsl(data))
+
+export const recommendIotProductIcon = (data) => request({
+  url: '/vls/iot/products/ai/recommend-icon',
+  method: 'post',
+  data,
+  timeout: 45000
+})
+
+export const recommendIotProductIconWithOortCloud = (data) =>
+  withOortCloudRetry(() => recommendIotProductIcon(data))
+
+export const uploadIotProductMedia = (type, file) => {
+  const form = new FormData()
+  form.append('type', type)
+  form.append('file', file)
+  return request({
+    url: '/vls/iot/products/media/upload',
+    method: 'post',
+    data: form,
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 60000
+  })
+}
+
+export const listIotProductFiles = (productId, deviceId) => request({
+  url: `/vls/iot/products/${p(productId)}/files`,
+  method: 'get',
+  params: deviceId ? { deviceId } : undefined
+})
+
+export const uploadIotProductFile = (productId, formData) => request({
+  url: `/vls/iot/products/${p(productId)}/files/upload`,
+  method: 'post',
+  data: formData,
+  headers: { 'Content-Type': 'multipart/form-data' },
+  timeout: 120000
+})
+
+export const deleteIotProductFile = (productId, fileId) => request({
+  url: `/vls/iot/products/${p(productId)}/files/${p(fileId)}`,
+  method: 'delete'
+})
 
 export const listNorthboundApps = (params = {}) => request({
   url: '/vls/iot/northbound-apps',

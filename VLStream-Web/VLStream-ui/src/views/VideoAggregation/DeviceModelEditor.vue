@@ -1,5 +1,5 @@
 <template>
-  <div v-loading="loading" class="pro-page">
+  <div v-loading="loading" class="pro-page dme-page">
     <div class="pro-surface">
       <!-- Top Breadcrumb + Version + Publish Bar -->
       <div class="dme-topbar">
@@ -9,9 +9,9 @@
           </el-button>
           <span class="crumb-sep">/</span>
           <span>{{ $tp('编辑模型') }}</span>
-          <span v-if="product.name" class="crumb-model-name">· {{ product.name }}</span>
+          <span v-if="mainProduct.name" class="crumb-model-name">· {{ mainProduct.name }}</span>
           <span
-            v-if="loadedProductId === productId"
+            v-if="loadedProductId === productId && !isEditingSubModel"
             class="pro-status-pill"
             :class="modelStatusBadge.tone"
           >
@@ -22,7 +22,7 @@
           <el-button
             class="pro-btn-soft"
             :loading="savingDraft"
-            :disabled="savingDraft || publishing || savingInfo || !canSaveModel"
+            :disabled="savingDraft || publishing || savingInfo || !canSaveWorkingModel"
             @click="saveAllDraft"
           >
             {{ $tp('保存草稿') }}
@@ -30,7 +30,7 @@
           <el-button
             class="pro-btn-primary"
             :loading="publishing"
-            :disabled="savingDraft || publishing || savingInfo || !canSaveModel"
+            :disabled="savingDraft || publishing || savingInfo || !canSaveWorkingModel"
             @click="handlePublish"
           >
             {{ $tp('发布版本') }}
@@ -55,229 +55,356 @@
         </template>
       </el-alert>
 
-      <!-- 5 MasterGo Top Underline Tabs -->
-      <div class="pro-underline-tabs">
+      <!-- TIER 1: Collapsible Main-Model Details Strip (default collapsed: only 物模型名称) -->
+      <div class="dme-detail-card">
+        <div class="pro-underline-tabs dme-basic-tabs">
+          <button type="button" class="pro-underline-tab is-active">
+            {{ $tp('基础信息') }}
+          </button>
+        </div>
+        <div class="dme-detail-bar">
+          <div class="dme-detail-name-group">
+            <label class="dme-name-label" for="dme-main-model-name">
+              <span class="dme-req-star">*</span>{{ $tp('物模型名称') }}
+            </label>
+            <el-input
+              id="dme-main-model-name"
+              v-model="mainProduct.name"
+              class="dme-name-input"
+              maxlength="128"
+              :placeholder="$tp('请输入模型名称')"
+            />
+          </div>
+          <div class="dme-detail-actions">
+            <el-button
+              v-if="isMainDetailsDirty"
+              class="pro-btn-soft"
+              size="small"
+              :loading="savingInfo"
+              :disabled="savingInfo || savingDraft || publishing || !canSaveMainInfo"
+              @click="saveProductInfo"
+            >
+              {{ $tp('保存基本信息') }}
+            </el-button>
+            <button
+              type="button"
+              class="dme-expand-btn"
+              :aria-expanded="detailsExpanded"
+              @click="detailsExpanded = !detailsExpanded"
+            >
+              <span>{{ detailsExpanded ? $tp('收起更多详情') : $tp('展开更多详情') }}</span>
+              <el-icon class="dme-expand-icon" :class="{ 'is-open': detailsExpanded }"><ArrowDown /></el-icon>
+            </button>
+          </div>
+        </div>
+
+        <el-collapse-transition>
+          <div v-show="detailsExpanded" class="dme-detail-body">
+            <el-form label-width="100px" class="info-form">
+              <el-form-item :label="$tp('介绍图')">
+                <div class="field-block">
+                  <div class="pro-upload-grid">
+                    <div
+                      v-for="(img, idx) in coverImages"
+                      :key="`cover-${idx}`"
+                      class="pro-upload-tile"
+                    >
+                      <img :src="resolveMediaSrc(img)" alt="cover" />
+                      <button
+                        type="button"
+                        class="pro-upload-remove"
+                        :title="$tp('删除')"
+                        @click.stop="removeCoverImage(idx)"
+                      >
+                        ×
+                      </button>
+                    </div>
+                    <div
+                      v-for="slotIdx in emptyCoverSlots"
+                      :key="`slot-${slotIdx}`"
+                      class="pro-upload-tile"
+                      @click="triggerCoverUpload"
+                    >
+                      <el-icon :size="22" color="#94a3b8"><Plus /></el-icon>
+                    </div>
+                  </div>
+                  <input
+                    ref="coverInputRef"
+                    type="file"
+                    accept="image/jpeg,image/png"
+                    style="display: none"
+                    @change="onCoverFileSelected"
+                  />
+                  <div class="hint-caption">
+                    {{ $tp('支持 JPG / JPEG / PNG 格式，建议尺寸 800x600，大小不超过 5MB') }}
+                  </div>
+                </div>
+              </el-form-item>
+
+              <el-form-item :label="$tp('模型规格')">
+                <div class="meta-row">
+                  <el-input
+                    v-model="mainProduct.vendor"
+                    :placeholder="$tp('厂商')"
+                    style="width: 180px"
+                  />
+                  <el-select v-model="mainProduct.nodeType" :placeholder="$tp('节点类型')" style="width: 150px">
+                    <el-option :label="$tp('联网主设备')" value="DIRECT" />
+                    <el-option :label="$tp('网关主设备')" value="GATEWAY" />
+                    <el-option v-if="mainProduct.nodeType === 'SUB_DEVICE'" :label="$tp('子设备')" value="SUB_DEVICE" disabled />
+                  </el-select>
+                  <el-select v-model="mainProduct.protocolType" :placeholder="$tp('接入协议')" style="width: 170px">
+                    <el-option
+                      v-for="opt in PROTOCOL_OPTIONS"
+                      :key="opt.value"
+                      :label="$tp(opt.label)"
+                      :value="opt.value"
+                    />
+                  </el-select>
+                </div>
+              </el-form-item>
+
+              <el-form-item :label="$tp('模型分类')">
+                <div class="meta-row">
+                  <el-input v-model.trim="mainProduct.category" maxlength="64" :placeholder="$tp('分类')" style="width: 180px" />
+                  <el-input v-model.trim="mainProduct.serialParams" maxlength="128" :placeholder="$tp('串口参数参考，如 9600 8N1')" style="width: 330px" />
+                </div>
+              </el-form-item>
+
+              <el-form-item :label="$tp('设备图标')">
+                <div class="field-block">
+                  <div class="icon-upload-row">
+                    <div class="pro-upload-tile" @click="triggerIconUpload">
+                      <img v-if="isImageUrl(mainProduct.iconUrl)" :src="resolveMediaSrc(mainProduct.iconUrl)" alt="icon" />
+                      <el-icon v-else-if="mainProduct.iconUrl" :size="28" color="#2468f2">
+                        <component :is="resolveIconComp(mainProduct.iconUrl)" />
+                      </el-icon>
+                      <el-icon v-else :size="22" color="#94a3b8"><Plus /></el-icon>
+                      <button
+                        v-if="mainProduct.iconUrl"
+                        type="button"
+                        class="pro-upload-remove"
+                        :title="$tp('删除')"
+                        @click.stop="mainProduct.iconUrl = ''"
+                      >
+                        ×
+                      </button>
+                    </div>
+                    <el-button class="pro-btn-soft" @click="iconLibraryDialog.visible = true">
+                      <el-icon><Grid /></el-icon>
+                      <span>{{ $tp('从图标库选择') }}</span>
+                    </el-button>
+                    <button
+                      type="button"
+                      class="pro-ai-btn"
+                      :disabled="aiRecommendingIcon"
+                      :title="$tp('AI 智能推荐图标')"
+                      @click="handleAiPickIcon"
+                    >
+                      <el-icon v-if="aiRecommendingIcon" class="is-loading"><Loading /></el-icon>
+                      <oort-svg-icon v-else width="14" height="14" name="ai" />
+                      <span>{{ aiRecommendingIcon ? $tp('推荐中') : 'AI' }}</span>
+                    </button>
+                    <input
+                      ref="iconInputRef"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      style="display: none"
+                      @change="onIconFileSelected"
+                    />
+                  </div>
+                  <div class="hint-caption">{{ $tp('建议上传48*48尺寸大小的png、jpg图片') }}</div>
+                </div>
+              </el-form-item>
+
+              <el-form-item :label="$tp('简介')">
+                <div class="pro-ai-field-wrap" style="max-width: 760px">
+                  <div class="pro-ai-field-main">
+                    <el-input
+                      v-model="mainProduct.description"
+                      type="textarea"
+                      :autosize="{ minRows: 4, maxRows: 16 }"
+                      maxlength="1000"
+                      show-word-limit
+                      :placeholder="$tp('请输入简介')"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    class="pro-ai-btn"
+                    :disabled="aiGeneratingSummary"
+                    :title="$tp('点击使用 OortCloud AI 一键生成描述')"
+                    @click="handleGenerateDetailSummary"
+                  >
+                    <el-icon v-if="aiGeneratingSummary" class="is-loading"><Loading /></el-icon>
+                    <oort-svg-icon v-else width="14" height="14" name="ai" />
+                    <span>{{ aiGeneratingSummary ? $tp('生成中') : 'AI' }}</span>
+                  </button>
+                </div>
+                <div class="pro-phrase-bar">
+                  <CommonExpressions :content="(mainProduct.description || '').slice(0, 200)" @selectContent="onSelectDetailPhrase" />
+                </div>
+              </el-form-item>
+
+              <el-form-item :label="$tp('详细介绍')">
+                <div class="pro-rich-editor" style="width: 100%; max-width: 960px">
+                  <div class="pro-rich-toolbar">
+                    <button type="button" class="pro-rich-tool-btn" :disabled="!detailUndoStack.length" :title="$tp('撤销')" @click="undoDetailHtml">↶</button>
+                    <button type="button" class="pro-rich-tool-btn" :disabled="!detailRedoStack.length" :title="$tp('重做')" @click="redoDetailHtml">↷</button>
+                    <span class="rich-sep" />
+                    <button type="button" class="pro-rich-tool-btn" :title="$tp('加粗')" @click="applyDetailFormat('bold')">B</button>
+                    <button type="button" class="pro-rich-tool-btn" :title="$tp('斜体')" @click="applyDetailFormat('italic')"><i>I</i></button>
+                    <button type="button" class="pro-rich-tool-btn" :title="$tp('下划线')" @click="applyDetailFormat('underline')"><u>U</u></button>
+                    <button type="button" class="pro-rich-tool-btn" :title="$tp('删除线')" @click="applyDetailFormat('strike')"><s>S</s></button>
+                    <span class="rich-sep" />
+                    <button type="button" class="pro-rich-tool-btn" :title="$tp('二级标题')" @click="applyDetailFormat('h2')">H2</button>
+                    <button type="button" class="pro-rich-tool-btn" :title="$tp('无序列表')" @click="applyDetailFormat('list')">• List</button>
+                    <button type="button" class="pro-rich-tool-btn" :title="$tp('链接')" @click="applyDetailFormat('link')">🔗</button>
+                    <button type="button" class="pro-rich-tool-btn" :title="$tp('行内代码')" @click="applyDetailFormat('code')">&lt;/&gt;</button>
+                    <button type="button" class="pro-rich-tool-btn" @click="clearDetailHtml">{{ $tp('清空') }}</button>
+                    <span class="rich-sep" />
+                    <button type="button" class="pro-rich-tool-btn" @click="detailPreviewMode = !detailPreviewMode">
+                      {{ detailPreviewMode ? $tp('编辑') : $tp('预览') }}
+                    </button>
+                  </div>
+                  <div v-if="detailPreviewMode" class="pro-rich-preview" style="min-height: 138px; padding: 12px; border-top: 1px solid #e2e8f0; background: #fafcff; line-height: 1.65" v-html="renderedDetailHtml" />
+                  <textarea
+                    v-else
+                    ref="detailHtmlInputRef"
+                    v-model="mainProduct.detailHtml"
+                    rows="6"
+                    class="pro-rich-textarea"
+                    style="width: 100%; border: 0; outline: none; padding: 10px 12px; font-family: inherit; font-size: 13px; line-height: 1.6; resize: vertical; box-sizing: border-box"
+                    :placeholder="$tp('请输入详细介绍或接入说明（支持 Markdown 语法与选中文本快捷排版）')"
+                    @input="onDetailHtmlInput"
+                    @blur="commitDetailHistorySnapshot"
+                  />
+                </div>
+              </el-form-item>
+            </el-form>
+
+            <div class="dme-detail-footer">
+              <el-button class="pro-btn-cancel" size="small" @click="detailsExpanded = false">
+                {{ $tp('收起') }}
+              </el-button>
+              <el-button
+                class="pro-btn-confirm"
+                size="small"
+                :loading="savingInfo"
+                :disabled="savingInfo || savingDraft || publishing || !canSaveMainInfo"
+                @click="saveProductInfo"
+              >
+                {{ $tp('保存基本信息') }}
+              </el-button>
+            </div>
+          </div>
+        </el-collapse-transition>
+      </div>
+
+      <!-- TIER 2: Main / Sub-Device Switcher Bar (switches ALL 4 tabs below) -->
+      <div class="biz-model-strip">
         <button
-          v-for="tab in editorTabs"
-          :key="tab.key"
           type="button"
-          class="pro-underline-tab"
-          :class="{ 'is-active': activeTab === tab.key }"
-          @click="activeTab = tab.key"
+          class="biz-model-chip is-main-chip"
+          :class="{ 'is-active': !activeSubProductId }"
+          @click="requestSwitchDevice('')"
         >
-          {{ $tp(tab.label) }}
+          {{ $tp('主设备') }}
+        </button>
+        <button
+          v-for="sub in visibleSubModelChips"
+          :key="sub.subProductId"
+          type="button"
+          class="biz-model-chip is-sub-model-chip"
+          :class="{ 'is-active': activeSubProductId === sub.subProductId }"
+          :title="`${$tp('子设备')}:${resolveSubModelLabel(sub)}`"
+          @click="requestSwitchDevice(sub.subProductId)"
+        >
+          <span class="biz-chip-text">{{ $tp('子设备') }}:{{ resolveSubModelLabel(sub) }}</span>
+          <span
+            class="biz-chip-detach"
+            role="button"
+            :title="$tp('移除子设备关联')"
+            @click.stop="handleDetachSubModel(sub)"
+          >×</span>
+        </button>
+        <button
+          v-if="hasMoreSubModels"
+          type="button"
+          class="biz-more-btn"
+          @click="openSubModelMoreDialog"
+        >
+          <span>{{ $tp('更多') }}</span>
+          <el-icon><ArrowRight /></el-icon>
+        </button>
+        <button
+          type="button"
+          class="biz-model-chip is-add-sub-chip"
+          @click="openAddSubModelDialog"
+        >
+          <el-icon><Plus /></el-icon>
+          <span>{{ $tp('添加子设备') }}</span>
         </button>
       </div>
 
-      <!-- TAB 1: 详情 -->
-      <div v-show="activeTab === 'info'" class="tab-panel">
-        <el-form label-width="110px" class="info-form">
-          <el-form-item :label="$tp('介绍图')">
-            <div class="field-block">
-              <div class="pro-upload-grid">
-                <div
-                  v-for="(img, idx) in coverImages"
-                  :key="`cover-${idx}`"
-                  class="pro-upload-tile"
-                >
-                  <img :src="img" alt="cover" />
-                  <button
-                    type="button"
-                    class="pro-upload-remove"
-                    :title="$tp('删除')"
-                    @click.stop="removeCoverImage(idx)"
-                  >
-                    ×
-                  </button>
-                </div>
-                <div
-                  v-for="slotIdx in emptyCoverSlots"
-                  :key="`slot-${slotIdx}`"
-                  class="pro-upload-tile"
-                  @click="triggerCoverUpload"
-                >
-                  <el-icon :size="22" color="#94a3b8"><Plus /></el-icon>
-                </div>
-              </div>
-              <input
-                ref="coverInputRef"
-                type="file"
-                accept="image/jpeg,image/png"
-                style="display: none"
-                @change="onCoverFileSelected"
-              />
-              <div class="hint-caption">
-                {{ $tp('支持 JPG / JPEG / PNG 格式，建议尺寸 800x600，大小不超过 5MB') }}
-              </div>
-            </div>
-          </el-form-item>
-
-          <el-form-item :label="$tp('物模型名称')" required>
-            <el-input
-              v-model="product.name"
-              :placeholder="$tp('请输入模型名称')"
-              style="max-width: 460px"
-            />
-          </el-form-item>
-
-          <el-form-item :label="$tp('模型规格')">
-            <div class="meta-row">
-              <el-input
-                v-model="product.vendor"
-                :placeholder="$tp('厂商')"
-                style="width: 180px"
-              />
-              <el-select v-model="product.nodeType" :placeholder="$tp('节点类型')" style="width: 150px">
-                <el-option :label="$tp('联网主设备')" value="DIRECT" />
-                <el-option :label="$tp('网关主设备')" value="GATEWAY" />
-                <el-option :label="$tp('子设备')" value="SUB_DEVICE" />
-              </el-select>
-              <el-select v-model="product.protocolType" :placeholder="$tp('接入协议')" style="width: 170px">
-                <el-option
-                  v-for="opt in PROTOCOL_OPTIONS"
-                  :key="opt.value"
-                  :label="$tp(opt.label)"
-                  :value="opt.value"
-                />
-              </el-select>
-            </div>
-          </el-form-item>
-
-          <el-form-item :label="$tp('模型分类')">
-            <div class="meta-row">
-              <el-input v-model.trim="product.category" maxlength="64" :placeholder="$tp('分类')" style="width: 180px" />
-              <el-input v-model.trim="product.serialParams" maxlength="128" :placeholder="$tp('串口参数参考，如 9600 8N1')" style="width: 330px" />
-            </div>
-          </el-form-item>
-
-          <el-form-item :label="$tp('设备图标')">
-            <div class="field-block">
-              <div class="icon-upload-row">
-                <div class="pro-upload-tile" @click="triggerIconUpload">
-                  <img v-if="isImageUrl(product.iconUrl)" :src="product.iconUrl" alt="icon" />
-                  <el-icon v-else-if="product.iconUrl" :size="28" color="#2468f2">
-                    <component :is="resolveIconComp(product.iconUrl)" />
-                  </el-icon>
-                  <el-icon v-else :size="22" color="#94a3b8"><Plus /></el-icon>
-                  <button
-                    v-if="product.iconUrl"
-                    type="button"
-                    class="pro-upload-remove"
-                    :title="$tp('删除')"
-                    @click.stop="product.iconUrl = ''"
-                  >
-                    ×
-                  </button>
-                </div>
-                <el-button class="pro-btn-soft" @click="iconLibraryDialog.visible = true">
-                  <el-icon><Grid /></el-icon>
-                  <span>{{ $tp('从图标库选择') }}</span>
-                </el-button>
-                <button
-                  type="button"
-                  class="pro-ai-btn"
-                  :title="$tp('AI 智能推荐图标')"
-                  @click="handleAiPickIcon"
-                >
-                  <oort-svg-icon width="14" height="14" name="ai" />
-                  <span>AI</span>
-                </button>
-                <input
-                  ref="iconInputRef"
-                  type="file"
-                  accept="image/jpeg,image/png"
-                  style="display: none"
-                  @change="onIconFileSelected"
-                />
-              </div>
-              <div class="hint-caption">{{ $tp('建议上传48*48尺寸大小的png、jpg图片') }}</div>
-            </div>
-          </el-form-item>
-
-          <el-form-item :label="$tp('简介')">
-            <div class="pro-ai-field-wrap" style="max-width: 760px">
-              <div class="pro-ai-field-main">
-                <el-input
-                  v-model="product.description"
-                  type="textarea"
-                  :autosize="{ minRows: 4, maxRows: 16 }"
-                  maxlength="1000"
-                  show-word-limit
-                  :placeholder="$tp('请输入简介')"
-                />
-              </div>
-              <button
-                type="button"
-                class="pro-ai-btn"
-                :disabled="aiGeneratingSummary"
-                :title="$tp('点击使用 OortCloud AI 一键生成描述')"
-                @click="handleGenerateDetailSummary"
-              >
-                <el-icon v-if="aiGeneratingSummary" class="is-loading"><Loading /></el-icon>
-                <oort-svg-icon v-else width="14" height="14" name="ai" />
-                <span>{{ aiGeneratingSummary ? $tp('生成中') : 'AI' }}</span>
-              </button>
-            </div>
-            <div class="pro-phrase-bar">
-              <CommonExpressions :content="(product.description || '').slice(0, 200)" @selectContent="onSelectDetailPhrase" />
-            </div>
-          </el-form-item>
-
-          <el-form-item :label="$tp('详细介绍')">
-            <div class="pro-rich-editor" style="width: 100%; max-width: 960px">
-              <div class="pro-rich-toolbar">
-                <button type="button" class="pro-rich-tool-btn" :title="$tp('撤销')" @click="undoDetailHtml">↶</button>
-                <button type="button" class="pro-rich-tool-btn" :title="$tp('重做')" @click="redoDetailHtml">↷</button>
-                <span class="rich-sep" />
-                <button type="button" class="pro-rich-tool-btn" @click="appendDetailSnippet('**加粗重点**')">B</button>
-                <button type="button" class="pro-rich-tool-btn" @click="appendDetailSnippet('*斜体说明*')"><i>I</i></button>
-                <button type="button" class="pro-rich-tool-btn" @click="appendDetailSnippet('<u>下划线</u>')"><u>U</u></button>
-                <button type="button" class="pro-rich-tool-btn" @click="appendDetailSnippet('~~标注~~')"><s>S</s></button>
-                <span class="rich-sep" />
-                <button type="button" class="pro-rich-tool-btn" @click="appendDetailSnippet('\n## 接入说明\n')">H2</button>
-                <button type="button" class="pro-rich-tool-btn" @click="appendDetailSnippet('\n- 支持 VLStream MQTT 协议上报与远程控制\n')">• List</button>
-                <button type="button" class="pro-rich-tool-btn" @click="appendDetailSnippet('[对接文档](https://vls.oortcloudsmart.com)')">🔗</button>
-                <button type="button" class="pro-rich-tool-btn" @click="appendDetailSnippet('\n`温度 / 湿度 / 设备状态`\n')">&lt;/&gt;</button>
-                <button type="button" class="pro-rich-tool-btn" @click="clearDetailHtml">{{ $tp('清空') }}</button>
-              </div>
-              <el-input
-                v-model="product.detailHtml"
-                type="textarea"
-                :rows="7"
-                :placeholder="$tp('请输入详细介绍或接入说明')"
-              />
-            </div>
-          </el-form-item>
-        </el-form>
-
-        <div class="info-footer">
-          <el-button class="pro-btn-cancel" @click="router.push('/device-models')">{{ $tp('取消') }}</el-button>
-          <el-button
-            class="pro-btn-confirm"
-            :loading="savingInfo"
-            :disabled="savingInfo || savingDraft || publishing || !canSaveModel"
-            @click="saveProductInfo"
+      <div v-if="isEditingSubModel" class="dme-sub-banner">
+        <div class="dme-sub-banner-main">
+          <span class="biz-sub-dot" aria-hidden="true" />
+          <span>
+            {{ $tp('当前正在编辑子设备') }}
+            <strong>「{{ activeSubLabel }}」</strong>
+            {{ $tp('的物模型与业务配置') }}
+          </span>
+          <code v-if="workingProduct.productKey" class="biz-sub-key">{{ workingProduct.productKey }}</code>
+          <span
+            v-if="loadedWorkingProductId === activeWorkingProductId && !workingLoadError"
+            class="pro-status-pill"
+            :class="modelStatusBadge.tone"
           >
-            {{ $tp('确定') }}
+            {{ modelStatusBadge.text }}
+          </span>
+        </div>
+        <div class="dme-sub-banner-actions">
+          <el-button link type="primary" size="small" @click="requestSwitchDevice('')">
+            {{ $tp('返回主设备') }}
           </el-button>
         </div>
       </div>
 
-      <!-- TAB 2: 创建主表 (Schema 驱动物模型 TSL + 视图卡片) -->
-      <div v-show="activeTab === 'tsl'" class="tab-panel">
-        <div class="trait-bar">
-          <span class="trait-label">{{ $tp('预置能力') }}：</span>
-          <el-checkbox-group
-            v-model="selectedTraits"
-            :disabled="savingDraft || publishing || loading || !canSaveModel"
-            @change="onTraitsChanged"
+      <el-alert
+        v-if="workingLoadError && isEditingSubModel"
+        type="error"
+        show-icon
+        :closable="false"
+        class="dme-load-alert"
+      >
+        <template #title>
+          <div class="dme-load-alert-row">
+            <span>{{ workingLoadError }}</span>
+            <el-button type="primary" link size="small" :loading="workingSwitching" @click="loadWorkingModel(activeWorkingProductId)">
+              {{ $tp('重新加载') }}
+            </el-button>
+          </div>
+        </template>
+      </el-alert>
+
+      <!-- TIER 3: 4 Working Tabs scoped to the selected Main / Sub Device -->
+      <div v-loading="workingSwitching" class="dme-working-shell">
+        <div class="pro-underline-tabs">
+          <button
+            v-for="tab in editorTabs"
+            :key="tab.key"
+            type="button"
+            class="pro-underline-tab"
+            :class="{ 'is-active': activeTab === tab.key }"
+            @click="activeTab = tab.key"
           >
-            <el-checkbox v-for="t in allTraits" :key="t.traitCode" :value="t.traitCode">
-              {{ t.name }}
-            </el-checkbox>
-          </el-checkbox-group>
+            {{ $tp(tab.label) }}
+          </button>
         </div>
 
+      <!-- TAB 1: 创建主表 (Schema 驱动物模型 TSL + 视图卡片) -->
+      <div v-show="activeTab === 'tsl'" class="tab-panel">
         <div class="pro-section-title" style="margin-bottom: 12px">{{ $tp('主表') }}</div>
 
         <div class="pro-toolbar">
@@ -297,7 +424,7 @@
                 <button
                   type="button"
                   class="pro-btn-ai-magic"
-                  :disabled="aiGeneratingTsl || loading || !canSaveModel"
+                  :disabled="aiGeneratingTsl || loading || workingSwitching || !canSaveWorkingModel"
                 >
                   <el-icon v-if="aiGeneratingTsl" class="is-loading"><Loading /></el-icon>
                   <oort-svg-icon v-else width="14" height="14" name="ai" />
@@ -355,7 +482,7 @@
               <button
                 type="button"
                 class="pro-pill-item"
-                :disabled="savingDraft || publishing || savingInfo || !canSaveModel"
+                :disabled="savingDraft || publishing || savingInfo || !canSaveWorkingModel"
                 @click="saveAllDraft"
               >
                 {{ $tp('保存草稿') }}
@@ -368,6 +495,18 @@
                 @click="deleteSelectedProps"
               >
                 {{ $tp('删除') }}
+              </button>
+              <span class="pro-pill-divider" />
+              <button
+                type="button"
+                class="pro-pill-item dme-more-traits-btn"
+                :class="{ 'is-open': traitsExpanded }"
+                :aria-expanded="traitsExpanded"
+                @click="traitsExpanded = !traitsExpanded"
+              >
+                <span>{{ $tp('更多') }}</span>
+                <span v-if="selectedTraits.length" class="dme-more-count">{{ selectedTraits.length }}</span>
+                <el-icon class="dme-more-arrow" :class="{ 'is-open': traitsExpanded }"><ArrowDown /></el-icon>
               </button>
             </div>
           </div>
@@ -385,6 +524,21 @@
             </el-button>
           </div>
         </div>
+
+        <el-collapse-transition>
+          <div v-show="traitsExpanded" class="trait-bar dme-trait-panel">
+            <span class="trait-label">{{ $tp('预置能力') }}：</span>
+            <el-checkbox-group
+              v-model="selectedTraits"
+              :disabled="savingDraft || publishing || loading || workingSwitching || !canSaveWorkingModel"
+              @change="onTraitsChanged"
+            >
+              <el-checkbox v-for="t in allTraits" :key="t.traitCode" :value="t.traitCode">
+                {{ t.name }}
+              </el-checkbox>
+            </el-checkbox-group>
+          </div>
+        </el-collapse-transition>
 
         <div v-if="aiGeneratingTsl" class="ai-tsl-banner is-loading-state">
           <div class="ai-tsl-banner-main">
@@ -424,7 +578,7 @@
               link
               type="warning"
               size="small"
-              :disabled="savingDraft || publishing || aiGeneratingTsl || !canSaveModel"
+              :disabled="savingDraft || publishing || aiGeneratingTsl || !canSaveWorkingModel"
               @click="undoAiGenerateTsl"
             >
               {{ $tp('撤销本次 AI 生成') }}
@@ -555,8 +709,8 @@
               </div>
             </div>
             <div class="view-card-foot">
-              <span :title="product.createBy || 'system'">{{ product.createBy || 'system' }}</span>
-              <span>{{ formatShortDate(product.updateTime || product.createTime) }}</span>
+              <span :title="workingProduct.createBy || 'system'">{{ workingProduct.createBy || 'system' }}</span>
+              <span>{{ formatShortDate(workingProduct.updateTime || workingProduct.createTime) }}</span>
             </div>
           </div>
         </div>
@@ -598,8 +752,8 @@
               </div>
             </div>
             <div class="view-card-foot muted">
-              <span :title="product.productKey">{{ product.productKey }}</span>
-              <span>{{ product.publishedVersion > 0 ? `${$tp('版本')} v${product.publishedVersion}` : $tp('草稿') }}</span>
+              <span :title="workingProduct.productKey">{{ workingProduct.productKey }}</span>
+              <span>{{ workingProduct.publishedVersion > 0 ? `${$tp('版本')} v${workingProduct.publishedVersion}` : $tp('草稿') }}</span>
             </div>
           </div>
         </div>
@@ -721,104 +875,9 @@
         </div>
       </div>
 
-      <!-- TAB 5: 业务 (主设备/子设备 + 记录/文件/音视频 + From/To/Feed/doc) -->
+      <!-- TAB 4: 业务 (记录/文件/音视频 + From/To/Feed/doc) -->
       <div v-show="activeTab === 'biz'" class="tab-panel">
-        <!-- Top Scope & Sub-Device Selector Bar -->
-        <div class="biz-scope-bar">
-          <div class="biz-scope-row">
-            <div class="biz-scope-main">
-              <button
-                type="button"
-                class="biz-scope-pill"
-                :class="{ 'is-active': activeBizDeviceId === '' }"
-                @click="selectBizDevice('')"
-              >
-                <span>{{ $tp('模型通用规则') }}</span>
-                <span class="biz-count-badge">{{ mainProductDevices.length }} {{ $tp('台') }}</span>
-              </button>
-              <span class="biz-scope-divider" aria-hidden="true" />
-              <el-select
-                v-model="selectedMainDeviceId"
-                size="small"
-                filterable
-                clearable
-                class="biz-main-select"
-                :placeholder="mainProductDevices.length ? `${$tp('按主设备实例调试 / 查看子设备')} (${mainProductDevices.length})` : $tp('暂无已登记主设备')"
-              >
-                <el-option
-                  v-for="dev in mainProductDevices"
-                  :key="dev.deviceId"
-                  :label="`${dev.deviceName || dev.deviceId} (${dev.deviceId})`"
-                  :value="dev.deviceId"
-                >
-                  <div class="biz-opt-row">
-                    <span
-                      class="biz-status-dot"
-                      :class="dev.onlineStatus === 'ONLINE' ? 'is-online' : 'is-offline'"
-                    />
-                    <span class="biz-opt-name">{{ dev.deviceName || dev.deviceId }}</span>
-                    <span class="biz-opt-id">({{ dev.deviceId }})</span>
-                    <span v-if="subCountByParent[dev.deviceId]" class="biz-opt-sub">
-                      {{ subCountByParent[dev.deviceId] }} {{ $tp('子设备') }}
-                    </span>
-                  </div>
-                </el-option>
-              </el-select>
-            </div>
-            <div class="biz-scope-subs">
-              <span class="biz-subs-label">{{ $tp('挂载子设备') }}</span>
-              <button
-                v-for="sub in visibleAttachedSubDevices"
-                :key="`sub-${sub.deviceId}`"
-                type="button"
-                class="pro-device-chip is-sub-chip"
-                :class="{ 'is-active': activeBizDeviceId === sub.deviceId }"
-                @click="selectBizDevice(sub.deviceId)"
-              >
-                <span class="sub-chip-prefix">{{ $tp('子设备') }}:</span>
-                <span>{{ sub.deviceName }} ({{ sub.deviceId }})</span>
-              </button>
-              <button
-                v-if="hiddenSubDeviceCount > 0"
-                type="button"
-                class="pro-device-chip is-sub-overflow"
-                @click="handleOpenAddSubDevice"
-              >
-                +{{ hiddenSubDeviceCount }}
-              </button>
-              <span v-if="visibleAttachedSubDevices.length === 0" class="biz-empty-sub">
-                {{ $tp('暂无挂载子设备') }}
-              </span>
-              <button
-                type="button"
-                class="pro-device-chip is-add-sub"
-                @click="handleOpenAddSubDevice"
-              >
-                <el-icon><Plus /></el-icon>
-                <span>{{ $tp('添加子设备') }}</span>
-              </button>
-            </div>
-          </div>
-          <div class="biz-scope-caption">
-            <span
-              class="biz-caption-dot"
-              :class="isActiveBizSubDevice ? 'is-sub' : (activeBizDeviceId ? 'is-device' : 'is-blueprint')"
-            />
-            <span v-if="activeBizDeviceId === ''">
-              {{ $tp('当前为模型通用蓝图：解析规则、触发器与存储配置对本模型下全部') }}
-              <strong>{{ mainProductDevices.length }}</strong>
-              {{ $tp('台主设备统一生效；选右侧真机可单独调试或管理其子设备。') }}
-            </span>
-            <span v-else-if="isActiveBizSubDevice">
-              {{ $tp('当前聚焦子设备') }}：<strong>{{ activeBizDeviceLabel }}</strong>
-              （{{ $tp('所属主设备') }}：{{ activeSubParentLabel }}）
-            </span>
-            <span v-else>
-              {{ $tp('当前聚焦真机') }}：<strong>{{ activeBizDeviceLabel }}</strong>
-              （{{ $tp('Feed 模拟上报与「添加子设备」将直接作用于此台设备，模型规则仍对同款通用') }}）
-            </span>
-          </div>
-        </div>
+        <div class="biz-workspace-wrap">
 
         <!-- Business Channel Underline Tabs -->
         <div class="pro-underline-tabs">
@@ -895,10 +954,10 @@
                   <button
                     type="button"
                     class="pro-underline-tab"
-                    :class="{ 'is-active': recordFromSubTab === 'gateway' }"
-                    @click="recordFromSubTab = 'gateway'"
+                    :class="{ 'is-active': recordFromSubTab === 'lua' }"
+                    @click="recordFromSubTab = 'lua'"
                   >
-                    {{ $tp('网关接入') }}
+                    {{ $tp('Lua 可视化编辑器') }}
                   </button>
                 </div>
 
@@ -926,6 +985,15 @@
                     <div class="codec-actions">
                       <el-button link type="primary" size="small" @click="loadCodecIntoDryRun(codec)">
                         {{ $tp('试跑') }}
+                      </el-button>
+                      <el-button
+                        v-if="isLuaCodecScript(codec)"
+                        link
+                        type="primary"
+                        size="small"
+                        @click="openCodecInLuaEditor(codec)"
+                      >
+                        {{ $tp('Lua 编辑器') }}
                       </el-button>
                       <el-button
                         link
@@ -1031,9 +1099,9 @@
                       <button type="button" class="pro-tag-chip" @click="addProtoToken('data', 'D?', '', '', false)">[D?]</button>
                       <button type="button" class="pro-tag-chip" @click="addProtoToken('data', 'STR?', '', '', false)">[STR?]</button>
                       <button type="button" class="pro-tag-chip" @click="addProtoToken('data', 'D[', ']', '4', true)">[D[长度]]</button>
-                      <button type="button" class="pro-tag-chip" @click="addProtoToken('data', 'DE[', '', '2]|ABCD', true)">[DE[长度]|数据]</button>
-                      <button type="button" class="pro-tag-chip" @click="addProtoToken('data', 'DEC[', '', '2]|ABCD', true)">[DEC[长度]|数据]</button>
-                      <button type="button" class="pro-tag-chip" @click="addProtoToken('data', 'DSF[', '', '4]|ABCD', true)">[DSF[长度]|数据]</button>
+                      <button type="button" class="pro-tag-chip" @click="addProtoToken('data', 'DE[', '', '2]|AB', true)">[DE[长度]|字节序]</button>
+                      <button type="button" class="pro-tag-chip" @click="addProtoToken('data', 'DEC[', '', '2]|AB', true)">[DEC[长度]|字节序]</button>
+                      <button type="button" class="pro-tag-chip" @click="addProtoToken('data', 'DSF[', '', '4]|ABCD', true)">[DSF[长度]|字节序]</button>
                       <button type="button" class="pro-tag-chip" @click="addProtoToken('data', 'GPS', '', '', false)">[GPS]</button>
                       <el-button class="pro-btn-primary" size="small" @click="openBatchTagDialog">{{ $tp('批量添加') }}</el-button>
                     </div>
@@ -1048,125 +1116,16 @@
                   </div>
                 </div>
 
-                <!-- 网关接入 -->
-                <div v-else class="gateway-panel">
-                  <div class="pro-toolbar">
-                    <div class="pro-toolbar-left">
-                      <el-button class="pro-btn-primary" @click="openGatewayDialog()">
-                        <el-icon><Plus /></el-icon>
-                        <span>{{ $tp('新增接入网关') }}</span>
-                      </el-button>
-                      <div class="pro-pill-group">
-                        <button
-                          v-for="opt in gatewayFilterOptions"
-                          :key="opt.key"
-                          type="button"
-                          class="pro-pill-item"
-                          :class="{ 'is-active-filter': gatewayProtocolFilter === opt.key }"
-                          @click="gatewayProtocolFilter = opt.key"
-                        >
-                          {{ $tp(opt.label) }}
-                        </button>
-                      </div>
-                    </div>
-                    <div class="pro-toolbar-right">
-                      <el-button class="pro-icon-btn" :title="$tp('刷新')" @click="refreshGateways">
-                        <el-icon><RefreshRight /></el-icon>
-                      </el-button>
-                    </div>
-                  </div>
-
-                  <el-table :data="filteredGateways" class="pro-table gateway-table">
-                    <el-table-column :label="$tp('网关通道名称')" min-width="144" show-overflow-tooltip>
-                      <template #default="{ row }">
-                        <div class="pro-two-line">
-                          <span class="pro-primary-text">{{ row.name }}</span>
-                          <span class="pro-sub-text">{{ row.deviceId || $tp(isPolling(row.protocolType) ? '待绑定设备' : '报文动态识别') }}</span>
-                        </div>
-                      </template>
-                    </el-table-column>
-                    <el-table-column :label="$tp('接入协议')" width="138">
-                      <template #default="{ row }">
-                        <span class="pro-status-pill is-blue">{{ $tp(formatGatewayProtocol(row.protocolType)) }}</span>
-                      </template>
-                    </el-table-column>
-                    <el-table-column :label="$tp('监听 / 目标端点')" min-width="152" show-overflow-tooltip>
-                      <template #default="{ row }">
-                        <div class="pro-two-line">
-                          <span class="pro-primary-text">
-                            {{ row.host ? row.host + ':' + (row.activePort || row.port || 0) : $tp('待填写地址') }}
-                          </span>
-                          <span class="pro-sub-text">
-                            {{ isPolling(row.protocolType)
-                              ? `${row.protocolType === 'SNMP' ? row.snmpVersion : 'Unit ' + (row.slaveId ?? 1)} · ${row.pollIntervalSeconds || 30}s`
-                              : `${$tp('已接收')} ${row.receivedCount || 0} ${$tp('帧')}` }}
-                          </span>
-                        </div>
-                      </template>
-                    </el-table-column>
-                    <el-table-column :label="$tp('运行状态')" width="98">
-                      <template #default="{ row }">
-                        <el-tooltip :disabled="!row.lastError" :content="row.lastError || ''" placement="top">
-                          <span
-                            class="pro-status-pill"
-                            :class="row.status === 'RUNNING' ? 'is-green' : (row.status === 'ERROR' ? 'is-red' : 'is-gray')"
-                          >
-                            {{ $tp(formatGatewayStatus(row.status, row.transportMode)) }}
-                          </span>
-                        </el-tooltip>
-                      </template>
-                    </el-table-column>
-                    <el-table-column :label="$tp('操作')" width="284" fixed="right">
-                      <template #default="{ row }">
-                        <el-button
-                          v-if="row.status !== 'RUNNING'"
-                          :disabled="needsConfiguration(row)"
-                          link
-                          type="success"
-                          :loading="gatewayBusyId === row.id"
-                          @click="handleStartGateway(row)"
-                        >
-                          {{ $tp('启动') }}
-                        </el-button>
-                        <el-button
-                          v-else
-                          link
-                          type="warning"
-                          :loading="gatewayBusyId === row.id"
-                          @click="handleStopGateway(row)"
-                        >
-                          {{ $tp('停止') }}
-                        </el-button>
-                        <el-button
-                          v-if="isPolling(row.protocolType)"
-                          :disabled="needsConfiguration(row)"
-                          link
-                          type="primary"
-                          :loading="gatewayBusyId === row.id"
-                          @click="handlePollGatewayNow(row)"
-                        >
-                          {{ $tp('轮询') }}
-                        </el-button>
-                        <el-button link type="primary" @click="openSimulateGatewayDialog(row)">
-                          {{ $tp('模拟上报') }}
-                        </el-button>
-                        <el-button v-if="row.status !== 'RUNNING'" link type="primary" @click="openGatewayDialog(row)">
-                          {{ $tp(needsConfiguration(row) ? '去配置' : '编辑') }}
-                        </el-button>
-                        <el-button
-                          v-if="canWriteGateway(row, product, menuPermissions) && writablePoints(row, tsl.properties || []).length"
-                          link type="warning"
-                          @click="writeDialog.open(row)"
-                        >
-                          {{ $tp('写入') }}
-                        </el-button>
-                        <el-button link type="danger" @click="handleDeleteGateway(row.id)">
-                          {{ $tp('删除') }}
-                        </el-button>
-                      </template>
-                    </el-table-column>
-                  </el-table>
-                </div>
+                <!-- Lua 可视化编辑器 -->
+                <IotLuaVisualEditor
+                  v-else
+                  ref="luaEditorRef"
+                  :product-id="activeWorkingProductId"
+                  :tsl-properties="tsl.properties || []"
+                  :tsl-services="tsl.services || []"
+                  :saving-disabled="savingDraft || publishing || loading || workingSwitching || !canSaveWorkingModel"
+                  @saved="onLuaCodecSaved"
+                />
 
                 <!-- Online Codec Dry-Run Card (Visible on 解释器 & 协议标签) -->
                 <div v-if="recordFromSubTab === 'codec' || recordFromSubTab === 'tags'" class="dryrun-panel">
@@ -1686,11 +1645,11 @@
                   </el-table>
                 </template>
 
-                <!-- Northbound AppKey Pool & Model Open API -->
+                <!-- Northbound Open API Apps (Unified with /vls/iot/open-apps & OpenApiGuard) -->
                 <template v-else-if="toSubTab === 'northbound'">
                   <div class="pro-toolbar">
                     <div class="pro-toolbar-left">
-                      <div class="pro-section-title">{{ $tp('北向开放 (AppKey)') }}</div>
+                      <div class="pro-section-title">{{ $tp('北向开放 (Open API AppKey)') }}</div>
                     </div>
                     <div class="pro-toolbar-right">
                       <el-button class="pro-btn-soft" @click="router.push('/iot-open-platform')">
@@ -1705,11 +1664,11 @@
                   </div>
 
                   <div class="notice-banner" style="margin-bottom: 12px">
-                    {{ $tp('租户级 AppKey / AppSecret 北向凭证池可在多个设备模型间按需订阅共享；密钥落库采用 AES 密文存储并默认脱敏显示。') }}
+                    {{ $tp('此处直接管理平台真实 HMAC-SHA256 开放平台凭证池（与 /open/v1/iot/** 鉴权网关同源），支持作用域授权、限流与实时验签自测。') }}
                   </div>
 
                   <el-table :data="northboundApps" class="pro-table">
-                    <el-table-column :label="$tp('应用名称')" min-width="150">
+                    <el-table-column :label="$tp('应用名称')" min-width="145">
                       <template #default="{ row }">
                         <div class="pro-two-line">
                           <span class="pro-primary-text">{{ row.appName }}</span>
@@ -1717,7 +1676,7 @@
                         </div>
                       </template>
                     </el-table-column>
-                    <el-table-column label="AppKey" min-width="175">
+                    <el-table-column label="AppKey" min-width="165">
                       <template #default="{ row }">
                         <div class="nb-key-row">
                           <code>{{ row.appKey }}</code>
@@ -1725,24 +1684,37 @@
                         </div>
                       </template>
                     </el-table-column>
-                    <el-table-column label="AppSecret" width="130">
+                    <el-table-column :label="$tp('权限作用域')" min-width="190">
                       <template #default="{ row }">
-                        <code>{{ row.appSecretMasked || 'sk_••••••••' }}</code>
+                        <div style="display: flex; flex-wrap: wrap; gap: 4px">
+                          <el-tag v-for="scope in parseJsonArraySafe(row.scopesJson)" :key="scope" size="small" effect="plain">
+                            {{ scope }}
+                          </el-tag>
+                          <span v-if="!parseJsonArraySafe(row.scopesJson).length" class="hint-caption">{{ $tp('未授权') }}</span>
+                        </div>
                       </template>
                     </el-table-column>
-                    <el-table-column :label="$tp('订阅当前模型')" width="118" align="center">
+                    <el-table-column :label="$tp('限流/调用')" width="110" align="center">
+                      <template #default="{ row }">
+                        <div class="pro-two-line">
+                          <span>{{ row.rateLimitQps || 20 }} QPS</span>
+                          <span class="pro-sub-text">{{ row.callCount || 0 }} {{ $tp('次') }}</span>
+                        </div>
+                      </template>
+                    </el-table-column>
+                    <el-table-column :label="$tp('启用')" width="78" align="center">
                       <template #default="{ row }">
                         <el-switch
-                          :model-value="Boolean(row.subscribedToProduct)"
-                          @change="val => handleToggleNorthboundSub(row, val)"
+                          :model-value="Number(row.enabled) === 1"
+                          @change="val => handleToggleOpenAppEnabled(row, val)"
                         />
                       </template>
                     </el-table-column>
-                    <el-table-column :label="$tp('Webhook 回调')" min-width="180" show-overflow-tooltip>
-                      <template #default="{ row }">{{ row.webhookUrl || '-' }}</template>
-                    </el-table-column>
-                    <el-table-column :label="$tp('操作')" width="205" align="right">
+                    <el-table-column :label="$tp('操作')" width="260" align="right">
                       <template #default="{ row }">
+                        <el-button link type="primary" size="small" :loading="openAppTestLoadingId === row.id" @click="handleLiveTestOpenApp(row)">
+                          {{ $tp('验签自测') }}
+                        </el-button>
                         <el-button link type="warning" size="small" @click="handleRotateNorthboundSecret(row)">
                           {{ $tp('轮换密钥') }}
                         </el-button>
@@ -1755,6 +1727,17 @@
                       </template>
                     </el-table-column>
                   </el-table>
+
+                  <el-alert
+                    v-if="openAppTestResult"
+                    style="margin-top: 12px"
+                    :type="openAppTestResult.status === 200 ? 'success' : 'warning'"
+                    :closable="true"
+                    show-icon
+                    :title="`${$tp('实时验签自测结果')} · HTTP ${openAppTestResult.status} · ${openAppTestResult.latencyMs || 0}ms`"
+                    :description="openAppTestResult.error || `${$tp('已验证')} GET ${openAppTestResult.path} ${$tp('并返回真实租户数据')}`"
+                    @close="openAppTestResult = null"
+                  />
 
                   <div class="ddl-preview-box" style="margin-top: 14px">
                     <div class="ddl-preview-header">
@@ -1772,7 +1755,7 @@
                   <div class="pro-toolbar-left">
                     <span class="pro-section-title">{{ $tp('静态数据(JSON)') }}</span>
                     <el-select v-model="feedForm.deviceId" clearable :placeholder="$tp('仅校验格式（不写入设备数据）')" style="width: 240px">
-                      <el-option v-for="d in bizSelectableDevices" :key="d.deviceId" :label="`${d.deviceName} (${d.deviceId})`" :value="d.deviceId" />
+                      <el-option v-for="d in workingDevices" :key="d.deviceId" :label="`${d.deviceName} (${d.deviceId})`" :value="d.deviceId" />
                     </el-select>
                   </div>
                   <div class="pro-toolbar-right">
@@ -1826,9 +1809,16 @@
                     </tr>
                   </thead>
                   <tbody>
-                    <tr><td>{{ $tp('上行 Topic (v3.0)') }}</td><td><code>{{ integrationDoc.upTopic }}</code></td></tr>
-                    <tr><td>{{ $tp('下行 Topic (v3.0)') }}</td><td><code>{{ integrationDoc.downTopic }}</code></td></tr>
-                    <tr><td>{{ $tp('向下兼容 Topic (v2.2)') }}</td><td><code>vlstream/v2.2/dev/{deviceId}/bus</code></td></tr>
+                    <tr><td>{{ $tp('接入协议') }}</td><td><code>{{ integrationDoc.protocolType || workingProduct.protocolType }}</code></td></tr>
+                    <template v-if="integrationDoc.httpEndpoint">
+                      <tr><td>{{ $tp('HTTP 上报接口') }}</td><td><code>POST {{ browserOrigin }}{{ integrationDoc.httpEndpoint }}</code></td></tr>
+                      <tr><td>{{ $tp('认证请求头') }}</td><td><code>X-Device-Secret: &lt;secret&gt;</code> {{ $tp('或') }} <code>X-Device-Proof: &lt;proof&gt;</code></td></tr>
+                    </template>
+                    <template v-else-if="integrationDoc.upTopic">
+                      <tr><td>{{ $tp('上行 Topic (v3.0)') }}</td><td><code>{{ integrationDoc.upTopic }}</code></td></tr>
+                      <tr><td>{{ $tp('下行 Topic (v3.0)') }}</td><td><code>{{ integrationDoc.downTopic }}</code></td></tr>
+                      <tr><td>{{ $tp('向下兼容 Topic (v2.2)') }}</td><td><code>vlstream/v2.2/dev/{deviceId}/bus</code></td></tr>
+                    </template>
                     <tr><td>{{ $tp('设备接入凭据') }}</td><td>{{ integrationDoc.productKey }}</td></tr>
                   </tbody>
                 </table>
@@ -1837,12 +1827,22 @@
               </template>
             </template>
 
-            <!-- FILE CHANNEL -->
+            <!-- FILE CHANNEL (Real upload / SHA-256 validation / ledger + OSS_FILE routes) -->
             <template v-else-if="bizChannel === 'file'">
               <template v-if="fileStage === 'from'">
                 <div class="pro-kpi-grid cols-3" style="margin-bottom: 16px">
                   <div class="pro-kpi-card">
                     <div class="pro-kpi-badge tone-blue"><el-icon><Document /></el-icon></div>
+                    <div>
+                      <div class="pro-kpi-label">{{ $tp('已记录文件 / 归档') }}</div>
+                      <div class="pro-kpi-value-row">
+                        <span class="pro-kpi-value">{{ fileRecords.length }}</span>
+                        <span class="pro-kpi-unit">{{ $tp('条') }}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="pro-kpi-card">
+                    <div class="pro-kpi-badge tone-green"><el-icon><CircleCheckFilled /></el-icon></div>
                     <div>
                       <div class="pro-kpi-label">{{ $tp('已绑定 OSS 路由') }}</div>
                       <div class="pro-kpi-value-row">
@@ -1851,74 +1851,111 @@
                       </div>
                     </div>
                   </div>
-                  <div class="pro-kpi-card">
-                    <div class="pro-kpi-badge tone-green"><el-icon><CircleCheckFilled /></el-icon></div>
-                    <div>
-                      <div class="pro-kpi-label">{{ $tp('存储引擎') }}</div>
-                      <div class="pro-kpi-value-row">
-                        <span class="pro-kpi-value" style="font-size: 16px">{{ $tp('平台对象存储') }}</span>
-                      </div>
-                    </div>
+                </div>
+
+                <div class="pro-surface" style="padding: 14px; margin-bottom: 14px; border: 1px solid #e2e8f0">
+                  <div class="pro-section-title" style="margin-bottom: 10px">{{ $tp('真实文件上传与完整性校验') }}</div>
+                  <div class="meta-row" style="flex-wrap: wrap; gap: 10px">
+                    <el-select v-model="fileUploadForm.deviceId" clearable :placeholder="$tp('关联设备（可选）')" style="width: 210px">
+                      <el-option v-for="d in workingDevices" :key="d.deviceId" :label="`${d.deviceName} (${d.deviceId})`" :value="d.deviceId" />
+                    </el-select>
+                    <el-input v-model="fileUploadForm.allowedExtensions" :placeholder="$tp('允许扩展名，如 png,jpg,csv,bin')" style="width: 220px" />
+                    <el-input-number v-model="fileUploadForm.maxSizeMb" :min="1" :max="100" />
+                    <span class="hint-caption">MB</span>
+                    <el-switch v-model="fileUploadForm.validateOnly" :active-text="$tp('仅校验不落盘')" />
+                    <el-button class="pro-btn-primary" :loading="fileUploading" @click="triggerRealFileUpload">
+                      <el-icon><UploadFilled /></el-icon>
+                      <span>{{ $tp('选择文件并提交') }}</span>
+                    </el-button>
+                    <input ref="realFileInputRef" type="file" style="display: none" @change="onRealFileSelected" />
                   </div>
                 </div>
-                <div class="notice-banner" style="margin-bottom: 16px">
-                  {{ $tp('文件通道使用平台对象存储（按租户隔离保存），无需配置本地服务器路径。') }}
+
+                <div class="pro-toolbar" style="margin-bottom: 8px">
+                  <div class="pro-section-title">{{ $tp('文件记录与 OSS 自动归档台账') }}</div>
+                  <el-button class="pro-btn-soft" size="small" :loading="fileRecordsLoading" @click="refreshFileRecords">{{ $tp('刷新') }}</el-button>
                 </div>
+                <el-table v-loading="fileRecordsLoading" :data="fileRecords" class="pro-table">
+                  <el-table-column prop="fileName" :label="$tp('文件名')" min-width="180" show-overflow-tooltip />
+                  <el-table-column :label="$tp('设备ID')" width="130" show-overflow-tooltip>
+                    <template #default="{ row }">{{ row.deviceId || '-' }}</template>
+                  </el-table-column>
+                  <el-table-column :label="$tp('大小')" width="96">
+                    <template #default="{ row }">{{ formatFileSize(row.sizeBytes) }}</template>
+                  </el-table-column>
+                  <el-table-column label="SHA-256" width="130" show-overflow-tooltip>
+                    <template #default="{ row }"><code>{{ String(row.sha256 || '').slice(0, 12) }}…</code></template>
+                  </el-table-column>
+                  <el-table-column prop="storageBackend" :label="$tp('存储后端')" width="115" />
+                  <el-table-column :label="$tp('状态')" width="110">
+                    <template #default="{ row }">
+                      <el-tooltip :disabled="!row.errorMessage" :content="row.errorMessage" placement="top">
+                        <span class="pro-status-pill" :class="row.status === 'FAILED' ? 'is-red' : (row.status === 'VALIDATED' ? 'is-blue' : 'is-green')">
+                          {{ row.status }}
+                        </span>
+                      </el-tooltip>
+                    </template>
+                  </el-table-column>
+                  <el-table-column :label="$tp('操作')" width="120" align="right">
+                    <template #default="{ row }">
+                      <a v-if="row.downloadUrl" :href="resolveMediaSrc(row.downloadUrl)" target="_blank" rel="noopener" class="el-button el-button--primary is-link el-button--small">
+                        {{ $tp('下载') }}
+                      </a>
+                      <el-button link type="danger" size="small" @click="handleDeleteFileRecord(row.id)">
+                        <el-icon><Delete /></el-icon>
+                      </el-button>
+                    </template>
+                  </el-table-column>
+                  <template #empty>
+                    <el-empty :description="$tp('暂无文件上传或归档记录')" :image-size="48" />
+                  </template>
+                </el-table>
+              </template>
+              <template v-else-if="fileStage === 'to'">
                 <div class="pro-toolbar" style="margin-bottom: 12px">
-                  <div class="pro-section-title">{{ $tp('已配置 OSS 文件路由') }}</div>
+                  <div class="pro-section-title">{{ $tp('已配置 OSS 自动归档路由') }}</div>
                   <el-button class="pro-btn-primary" size="small" @click="openOssRouteDialog()">
                     <el-icon><Plus /></el-icon>
                     <span>{{ $tp('绑定 OSS 文件路由') }}</span>
                   </el-button>
                 </div>
+                <div class="notice-banner" style="margin-bottom: 12px">
+                  {{ $tp('启用后的 OSS_FILE 路由会在设备遥测/事件到达时真实写入对象存储，并将 ARCHIVED 或 FAILED 结果记入文件台账。') }}
+                </div>
                 <el-table :data="ossRoutes" class="pro-table">
                   <el-table-column prop="name" :label="$tp('路由名称')" min-width="160" show-overflow-tooltip />
-                  <el-table-column :label="$tp('存储配置')" min-width="140" show-overflow-tooltip>
+                  <el-table-column :label="$tp('存储配置')" min-width="120">
                     <template #default="{ row }">
-                      <span class="pro-status-pill is-blue">
-                        {{ parseRouteConfig(row.configJson).ossConfigKey || '-' }}
-                      </span>
+                      <span class="pro-status-pill is-blue">{{ parseRouteConfig(row.configJson).ossConfigKey || 'default' }}</span>
                     </template>
                   </el-table-column>
-                  <el-table-column :label="$tp('路径后缀')" min-width="160" show-overflow-tooltip>
+                  <el-table-column :label="$tp('归档子目录')" min-width="150">
+                    <template #default="{ row }"><code>{{ parseRouteConfig(row.configJson).pathSuffix || 'records' }}</code></template>
+                  </el-table-column>
+                  <el-table-column :label="$tp('状态')" width="90">
                     <template #default="{ row }">
-                      <code>{{ parseRouteConfig(row.configJson).pathSuffix || '-' }}</code>
+                      <span class="pro-status-pill" :class="Number(row.enabled) === 0 ? 'is-gray' : 'is-green'">
+                        {{ Number(row.enabled) === 0 ? $tp('已停用') : $tp('启用中') }}
+                      </span>
                     </template>
                   </el-table-column>
                   <el-table-column :label="$tp('操作')" width="120" align="right">
                     <template #default="{ row }">
-                      <div class="pro-row-actions">
-                        <el-button link type="primary" :title="$tp('编辑')" @click="openOssRouteDialog(row)">
-                          <el-icon><EditPen /></el-icon>
-                        </el-button>
-                        <el-button link type="danger" :title="$tp('删除')" @click="removeRoute(row.id)">
-                          <el-icon><Delete /></el-icon>
-                        </el-button>
-                      </div>
+                      <el-button link type="primary" @click="openOssRouteDialog(row)"><el-icon><EditPen /></el-icon></el-button>
+                      <el-button link type="danger" @click="removeRoute(row.id)"><el-icon><Delete /></el-icon></el-button>
                     </template>
                   </el-table-column>
-                  <template #empty>
-                    <el-empty :description="$tp('暂未配置 OSS 文件路由')" :image-size="48" />
-                  </template>
                 </el-table>
               </template>
-              <template v-else-if="fileStage === 'to'">
-                <div class="pro-smart-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
-                  <div class="pro-smart-card">
-                    <div>
-                      <strong style="display: block; margin-bottom: 6px">{{ $tp('平台对象存储') }}</strong>
-                      <div class="hint-caption">{{ $tp('使用平台默认受控对象存储与租户隔离前缀') }}</div>
-                    </div>
-                    <el-button class="pro-btn-primary" style="align-self: flex-start" @click="openOssRouteDialog()">
-                      {{ $tp('绑定 OSS 文件路由') }}
-                    </el-button>
-                  </div>
-                </div>
-              </template>
               <template v-else>
-                <div class="notice-banner">
-                  {{ $tp('请通过标准文件上传接口或设备事件消息携带文件标识完成文件校验。') }}
+                <div class="pro-toolbar" style="margin-bottom: 12px">
+                  <div class="pro-section-title">{{ $tp('文件完整性校验测试（SHA-256，不落盘）') }}</div>
+                  <el-button class="pro-btn-primary" :loading="fileUploading" @click="triggerQuickValidateFile">
+                    {{ $tp('选择文件执行校验') }}
+                  </el-button>
+                  <input ref="quickValidateFileInputRef" type="file" style="display: none" @change="onQuickValidateFileSelected" />
                 </div>
+                <pre class="pro-dark-terminal" style="min-height: 220px">{{ fileFeedResult ? JSON.stringify(fileFeedResult, null, 2) : $tp('选择本地文件后将调用真实后端接口计算 SHA-256 摘要并核验扩展名与大小上限。') }}</pre>
               </template>
             </template>
 
@@ -1937,7 +1974,7 @@
                     </tr>
                   </thead>
                   <tbody>
-                    <tr><td>{{ $tp('接入协议') }}</td><td>{{ $tp(formatProtocol(videoIntegration?.mediaProtocol || product.protocolType)) }}</td></tr>
+                    <tr><td>{{ $tp('接入协议') }}</td><td>{{ $tp(formatProtocol(videoIntegration?.protocolType || workingProduct.protocolType)) }}</td></tr>
                     <tr><td>{{ $tp('已开通视频能力') }}</td><td>{{ selectedTraits.filter(t => t === 'video_stream' || t === 'ptz_control').map(t => $tp(formatTraitLabel(t))).join('、') || '-' }}</td></tr>
                     <tr><td>{{ $tp('媒体服务器') }}</td><td>WVP + ZLMediaKit</td></tr>
                   </tbody>
@@ -1975,7 +2012,7 @@
                 <div v-if="avToSubTab === 'cascade'">
                   <div class="pro-toolbar">
                     <div class="pro-section-title">{{ $tp('对接上级平台 (国标级联)') }}</div>
-                    <el-button class="pro-btn-primary" @click="router.push('/custom/device')">
+                    <el-button class="pro-btn-primary" @click="router.push(videoIntegration?.cascadeRoute || '/gbmanger/platform')">
                       {{ $tp('前往国标级联配置') }}
                     </el-button>
                   </div>
@@ -2057,7 +2094,7 @@
                   <div class="notice-banner" style="margin-bottom: 12px">
                     {{ $tp('选择已绑定通道后可直接前往 WVP / ZLMediaKit 实时预览画面与云台控制。') }}
                   </div>
-                  <el-table :data="productDevices" class="pro-table">
+                  <el-table :data="workingDevices" class="pro-table">
                     <el-table-column prop="deviceName" :label="$tp('设备名称')" min-width="150" />
                     <el-table-column prop="deviceId" :label="$tp('设备通道 ID')" min-width="150" />
                     <el-table-column :label="$tp('在线状态')" width="100">
@@ -2105,6 +2142,8 @@
             </template>
           </div>
         </div>
+        </div>
+      </div>
       </div>
     </div>
 
@@ -2116,7 +2155,7 @@
           :key="preset.key"
           type="button"
           class="icon-preset-item"
-          :class="{ 'is-selected': product.iconUrl === preset.key }"
+          :class="{ 'is-selected': mainProduct.iconUrl === preset.key }"
           @click="selectPresetIcon(preset.key)"
         >
           <el-icon :size="24"><component :is="preset.comp" /></el-icon>
@@ -2191,9 +2230,9 @@
             <button type="button" class="pro-tag-chip" @click="selectBatchTemplate('data', 'D?', '', '', false)">[D?]</button>
             <button type="button" class="pro-tag-chip" @click="selectBatchTemplate('data', 'STR?', '', '', false)">[STR?]</button>
             <button type="button" class="pro-tag-chip" @click="selectBatchTemplate('data', 'D[', ']', '4', true)">[D[长度]]</button>
-            <button type="button" class="pro-tag-chip" @click="selectBatchTemplate('data', 'DE[', '', '2]|ABCD', true)">[DE[长度]|数据]</button>
-            <button type="button" class="pro-tag-chip" @click="selectBatchTemplate('data', 'DEC[', '', '2]|ABCD', true)">[DEC[长度]|数据]</button>
-            <button type="button" class="pro-tag-chip" @click="selectBatchTemplate('data', 'DSF[', '', '4]|ABCD', true)">[DSF[长度]|数据]</button>
+            <button type="button" class="pro-tag-chip" @click="selectBatchTemplate('data', 'DE[', '', '2]|AB', true)">[DE[长度]|字节序]</button>
+            <button type="button" class="pro-tag-chip" @click="selectBatchTemplate('data', 'DEC[', '', '2]|AB', true)">[DEC[长度]|字节序]</button>
+            <button type="button" class="pro-tag-chip" @click="selectBatchTemplate('data', 'DSF[', '', '4]|ABCD', true)">[DSF[长度]|字节序]</button>
             <button type="button" class="pro-tag-chip" @click="selectBatchTemplate('data', 'GPS', '', '', false)">[GPS]</button>
           </div>
         </el-form-item>
@@ -2228,7 +2267,7 @@
         <el-descriptions-item :label="$tp('界面名称')">{{ $tp(viewMetaDialog.card.title) }}</el-descriptions-item>
         <el-descriptions-item :label="$tp('界面标识')">{{ viewMetaDialog.card.key }}</el-descriptions-item>
         <el-descriptions-item :label="$tp('功能说明')">{{ $tp(viewMetaDialog.card.sub) }}</el-descriptions-item>
-        <el-descriptions-item :label="$tp('关联物模型字段数')">{{ (tsl.properties || []).length }}</el-descriptions-item>
+        <el-descriptions-item :label="$tp('关联物模型字段数')">{{ viewMetaFieldCount(viewMetaDialog.card) }}</el-descriptions-item>
         <el-descriptions-item :label="$tp('编辑器默认分组')">{{ defaultViewKeys.includes(viewMetaDialog.card.key) ? $tp('是') : $tp('否') }}</el-descriptions-item>
         <template v-if="viewMetaDialog.card.key === 'detail'">
           <el-descriptions-item :label="$tp('设备基础信息字段')">
@@ -2258,7 +2297,7 @@
     <DeviceDetailViewConfigDialog
       v-model="detailViewConfigVisible"
       :tsl="tsl"
-      :product="product"
+      :product="workingProduct"
       :sample-device="detailPreviewSampleDevice"
       @apply="handleApplyDetailViewConfig"
     />
@@ -2544,13 +2583,23 @@
           <el-input v-model="triggerDialog.contactsText" :placeholder="$tp('多个联系人请用逗号分隔，例如：张三, 李四')" />
         </el-form-item>
         <el-form-item :label="$tp('报警方式')">
-          <el-checkbox-group v-model="triggerDialog.channels">
-            <el-checkbox value="WEB_INBOX">{{ $tp('站内信') }}</el-checkbox>
-            <el-checkbox value="PHONE">{{ $tp('电话提醒') }}</el-checkbox>
-            <el-checkbox value="SMS">{{ $tp('短信提醒') }}</el-checkbox>
-            <el-checkbox value="APP_MSG">{{ $tp('应用号消息提醒') }}</el-checkbox>
-            <el-checkbox value="TOP_BAR">{{ $tp('顶部通知栏消息提醒') }}</el-checkbox>
-          </el-checkbox-group>
+          <div style="display: flex; flex-direction: column; gap: 6px; width: 100%">
+            <el-checkbox-group v-model="triggerDialog.channels">
+              <el-checkbox value="WEB_INBOX">{{ $tp('站内信（告警记录）') }}</el-checkbox>
+              <el-checkbox
+                v-for="ch in notificationChannels"
+                :key="ch.id"
+                :value="ch.id"
+              >
+                {{ ch.name }} ({{ $tp(formatNotifyChannel(ch.channelType)) }})
+              </el-checkbox>
+            </el-checkbox-group>
+            <span v-if="!notificationChannels.length" class="hint-caption">
+              {{ $tp('暂未配置外部通知渠道，可在') }}
+              <el-button link type="primary" size="small" @click="router.push('/iot-alarm-center')">{{ $tp('告警联动中心') }}</el-button>
+              {{ $tp('添加企业微信 / 钉钉 / 邮件 / Webhook 渠道。') }}
+            </span>
+          </div>
         </el-form-item>
 
         <div class="pro-section-title" style="margin: 16px 0 12px">{{ $tp('联动及转发') }}</div>
@@ -2598,6 +2647,14 @@
               />
             </el-select>
           </el-form-item>
+          <el-form-item :label="$tp('联动参数 (JSON)')">
+            <el-input
+              v-model="triggerDialog.form.linkageParamsJson"
+              type="textarea"
+              :rows="2"
+              placeholder='{}'
+            />
+          </el-form-item>
         </template>
       </el-form>
       <template #footer>
@@ -2620,7 +2677,7 @@
         <el-table-column prop="identifier" :label="$tp('监控字段')" width="120" />
         <el-table-column prop="triggerValue" :label="$tp('触发值')" width="100" />
         <el-table-column prop="alarmMessage" :label="$tp('报警内容')" show-overflow-tooltip />
-        <el-table-column prop="createdAt" :label="$tp('报警时间')" width="170" />
+        <el-table-column prop="triggeredAt" :label="$tp('报警时间')" width="170" />
       </el-table>
     </el-drawer>
 
@@ -2785,6 +2842,8 @@
       <el-form label-width="100px">
         <el-form-item :label="$tp('规则名称')" required><el-input v-model="webhookDialog.name" /></el-form-item>
         <el-form-item label="URL" required><el-input v-model="webhookDialog.url" placeholder="https://example.com/hook" /></el-form-item>
+        <el-form-item :label="$tp('签名密钥')"><el-input v-model="webhookDialog.secret" show-password :placeholder="$tp('可选：留空保持原密钥')" /></el-form-item>
+        <el-form-item :label="$tp('启用规则')"><el-switch v-model="webhookDialog.enabled" :active-value="1" :inactive-value="0" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button class="pro-btn-cancel" @click="webhookDialog.visible = false">{{ $tp('取消') }}</el-button>
@@ -2798,6 +2857,7 @@
         <el-form-item :label="$tp('规则名称')" required><el-input v-model="ossRouteDialog.name" /></el-form-item>
         <el-form-item :label="$tp('存储配置标识')"><el-input v-model="ossRouteDialog.ossConfigKey" placeholder="default" /></el-form-item>
         <el-form-item :label="$tp('归档子目录')"><el-input v-model="ossRouteDialog.pathSuffix" placeholder="records" /></el-form-item>
+        <el-form-item :label="$tp('启用规则')"><el-switch v-model="ossRouteDialog.enabled" :active-value="1" :inactive-value="0" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button class="pro-btn-cancel" @click="ossRouteDialog.visible = false">{{ $tp('取消') }}</el-button>
@@ -2806,8 +2866,9 @@
     </el-dialog>
 
     <!-- Sandbox Codec Dialog -->
-    <el-dialog v-model="codecDialog.visible" :title="codecDialog.form.id ? $tp('编辑解释器') : $tp('新建解释器')" width="620px" class="pro-dialog" append-to-body>
-      <el-form label-width="100px">
+    <el-dialog v-model="codecDialog.visible" :title="codecDialog.form.id ? $tp('编辑解释器') : $tp('新建解释器')"
+      :width="codecDialog.mode === 'plaza' ? 'min(760px, 94vw)' : 'min(620px, 94vw)'" class="pro-dialog" align-center append-to-body>
+      <el-form label-width="100px" style="max-height: calc(94vh - 160px); overflow-y: auto; padding-right: 8px">
         <el-form-item :label="$tp('解释器名称')" required><el-input v-model="codecDialog.form.name" /></el-form-item>
         <el-form-item :label="$tp('编解码类型')">
           <el-select v-model="codecDialog.form.codecType" style="width: 100%">
@@ -2816,12 +2877,23 @@
             <el-option :label="$tp('协议标签规则')" value="TAG_RULE" />
           </el-select>
         </el-form-item>
+        <el-form-item :label="$tp('编解码方向')">
+          <el-radio-group v-model="codecDialog.form.direction" size="small">
+            <el-radio-button value="UP">{{ $tp('上行') }}</el-radio-button>
+            <el-radio-button value="DOWN">{{ $tp('下行') }}</el-radio-button>
+            <el-radio-button value="BOTH">{{ $tp('双向') }}</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
         <el-form-item :label="$tp('编辑模式')">
           <el-radio-group v-model="codecDialog.mode">
             <el-radio value="online">{{ $tp('在线编辑') }}</el-radio>
             <el-radio value="upload">{{ $tp('上传脚本文件') }}</el-radio>
+            <el-radio value="plaza">{{ $tp('开发广场') }}</el-radio>
           </el-radio-group>
         </el-form-item>
+        <IotPlazaParserPicker v-if="codecDialog.visible && codecDialog.mode === 'plaza'"
+          :key="workingProduct.id" :prefer-thing-model-uid="workingProduct.sourceDeploymentUid"
+          @select="Object.assign(codecDialog.form, $event)" @busy="codecDialog.selecting = $event" />
         <el-form-item v-if="codecDialog.mode === 'upload'" :label="$tp('选择文件')">
           <div class="codec-dropzone" @click="triggerCodecFileUpload">
             <el-icon :size="24" color="#2468f2"><UploadFilled /></el-icon>
@@ -2856,144 +2928,7 @@
       </el-form>
       <template #footer>
         <el-button class="pro-btn-cancel" @click="codecDialog.visible = false">{{ $tp('取消') }}</el-button>
-        <el-button class="pro-btn-confirm" @click="submitCodec">{{ $tp('确定') }}</el-button>
-      </template>
-    </el-dialog>
-
-    <el-dialog
-      v-model="gatewayDialog.visible"
-      :title="gatewayDialog.form.id ? $tp('编辑接入网关') : $tp('新增接入网关')"
-      width="860px"
-      class="pro-dialog"
-      align-center
-      append-to-body
-      destroy-on-close
-      :close-on-click-modal="false"
-      @close="gatewayDialog.form.snmpCommunity = ''"
-    >
-      <el-form label-width="110px" @submit.prevent>
-        <div class="pro-form-grid-2">
-          <el-form-item :label="$tp('通道名称')" required>
-            <el-input v-model="gatewayDialog.form.name" maxlength="128" :placeholder="$tp('例如：车间 Modbus 电表')" />
-          </el-form-item>
-          <el-form-item :label="$tp('接入协议')" required>
-            <el-select :model-value="gatewayDialog.form.protocolType" @change="onGatewayProtoTypeChange">
-              <el-option v-for="type in gatewayTypes" :key="type" :label="$tp(formatGatewayProtocol(type))" :value="type" />
-            </el-select>
-          </el-form-item>
-          <el-form-item :label="$tp(pollForm ? '目标主机' : '监听绑定 IP')" required>
-            <el-input v-model.trim="gatewayDialog.form.host" :placeholder="$tp(pollForm ? '设备 IP 或主机名' : '监听地址')" />
-          </el-form-item>
-          <el-form-item :label="$tp(pollForm ? '目标端口' : '监听端口 (0自动)')" required>
-            <el-input-number v-model="gatewayDialog.form.port" :min="pollForm ? 1 : 0" :max="65535" style="width: 100%" />
-          </el-form-item>
-          <el-form-item :label="$tp('绑定设备')" :required="pollForm">
-            <div class="gateway-device">
-              <el-select v-model="gatewayDialog.form.deviceId" clearable filterable :placeholder="$tp(pollForm ? '请选择设备' : '可选，默认从帧中识别')">
-                <el-option v-for="d in productDevices" :key="d.deviceId" :label="d.deviceName + ' (' + d.deviceId + ')'" :value="d.deviceId" />
-              </el-select>
-              <el-button v-if="product.nodeType !== 'SUB_DEVICE'" link type="primary" @click="registerGatewayDevice">{{ $tp('登记设备') }}</el-button>
-            </div>
-          </el-form-item>
-          <el-form-item v-if="pollForm" :label="$tp('轮询周期 (秒)')">
-            <el-input-number v-model="gatewayDialog.form.pollIntervalSeconds" :min="1" :max="86400" style="width: 100%" />
-          </el-form-item>
-          <template v-if="snmpForm">
-            <el-form-item :label="$tp('SNMP 版本')" required>
-              <el-select v-model="gatewayDialog.form.snmpVersion">
-                <el-option label="SNMP v1" value="v1" />
-                <el-option label="SNMP v2c" value="v2c" />
-              </el-select>
-            </el-form-item>
-            <el-form-item :label="$tp('只读团体名')" :required="!keepCommunity">
-              <el-input
-                v-model="gatewayDialog.form.snmpCommunity"
-                type="password"
-                autocomplete="new-password"
-                :placeholder="$tp(keepCommunity ? '已设置，留空保留原值' : '请输入 SNMP Community')"
-              />
-            </el-form-item>
-          </template>
-          <el-form-item v-else-if="pollForm" :label="$tp('从站地址')">
-            <el-input-number v-model="gatewayDialog.form.slaveId" :min="0" :max="255" style="width: 100%" />
-          </el-form-item>
-          <template v-else>
-            <el-form-item :label="$tp('关联解析器')">
-              <el-select v-model="gatewayDialog.form.codecId" clearable :placeholder="$tp('自动匹配启用解析器')">
-                <el-option v-for="c in codecs" :key="c.id" :label="c.name + ' (' + formatCodecType(c.codecType) + ')'" :value="c.id" />
-              </el-select>
-            </el-form-item>
-            <el-form-item v-if="gatewayDialog.form.protocolType === 'TCP'" :label="$tp('帧分隔符')">
-              <el-input v-model="gatewayDialog.form.frameDelimiter" placeholder="\r\n 或留空按二进制分帧" />
-            </el-form-item>
-          </template>
-        </div>
-        <div class="gateway-hint">
-          <span v-if="snmpForm">{{ $tp('SNMP v1/v2c 在网络中明文传输团体名，请在可信管理网内使用只读凭据。') }}</span>
-          <span v-if="product.serialParams">{{ $tp('串口参数参考') }} · {{ product.serialParams }}</span>
-          <details v-if="product.description">
-            <summary>{{ $tp('查看接入说明') }}</summary>
-            <div>{{ product.description }}</div>
-          </details>
-        </div>
-        <IotPointMappings
-          v-if="pollForm"
-          :key="gatewayDialog.form.protocolType"
-          v-model="gatewayDialog.form.registerMappingJson"
-          :snmp="snmpForm"
-          :properties="tsl.properties || []"
-        />
-      </el-form>
-      <template #footer>
-        <el-button class="pro-btn-cancel" @click="gatewayDialog.visible = false">{{ $tp('取消') }}</el-button>
-        <el-button class="pro-btn-confirm" :loading="gatewayDialog.saving" @click="submitGateway">{{ $tp('保存网关') }}</el-button>
-      </template>
-    </el-dialog>
-
-    <IotModbusWriteDialog ref="writeDialog" :properties="tsl.properties || []" />
-
-    <!-- Gateway Frame Simulate Dialog -->
-    <el-dialog
-      v-model="gatewaySimDialog.visible"
-      :title="$tp('模拟网关帧上报')"
-      width="640px"
-      class="pro-dialog"
-      append-to-body
-      align-center
-    >
-      <el-alert type="warning" :closable="false" :title="$tp('模拟不会连接设备，但会上报到所选设备，更新影子并可能触发规则。请使用测试设备。')" style="margin-bottom: 14px" />
-      <el-form label-width="96px">
-        <el-form-item :label="$tp('目标设备')">
-          <el-select v-model="gatewaySimDialog.deviceId" clearable filterable style="width: 100%" :placeholder="$tp('默认使用网关注册绑定设备')">
-            <el-option v-for="d in productDevices" :key="d.deviceId" :label="`${d.deviceName} (${d.deviceId})`" :value="d.deviceId" />
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="$tp('报文格式')">
-          <div class="pro-toolbar" style="width: 100%; margin-bottom: 0">
-            <span v-if="gatewaySimDialog.payloadFormat === 'SNMP_JSON'">SNMP · OID JSON</span>
-            <el-radio-group v-else v-model="gatewaySimDialog.payloadFormat" @change="fillGatewaySimSample">
-              <el-radio value="HEX">HEX</el-radio>
-              <el-radio value="ASCII">ASCII</el-radio>
-              <el-radio value="JSON">JSON</el-radio>
-              <el-radio v-if="isModbus(gatewaySimDialog.gateway?.protocolType)" value="MODBUS_HEX">Modbus PDU</el-radio>
-            </el-radio-group>
-            <el-button class="pro-btn-soft" size="small" @click="fillGatewaySimSample">
-              {{ $tp('填入测试帧') }}
-            </el-button>
-          </div>
-        </el-form-item>
-        <el-form-item :label="$tp('上报报文')">
-          <div class="pro-dark-terminal" style="width: 100%">
-            <el-input v-model="gatewaySimDialog.payload" type="textarea" :rows="4" />
-          </div>
-        </el-form-item>
-        <el-form-item v-if="gatewaySimDialog.result" :label="$tp('解析结果')">
-          <pre class="pro-dark-terminal" style="width: 100%; max-height: 180px">{{ JSON.stringify(gatewaySimDialog.result, null, 2) }}</pre>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button class="pro-btn-cancel" @click="gatewaySimDialog.visible = false">{{ $tp('关闭') }}</el-button>
-        <el-button class="pro-btn-confirm" :loading="gatewaySimDialog.running" @click="submitGatewaySimulate">{{ $tp('执行模拟上报') }}</el-button>
+        <el-button class="pro-btn-confirm" :disabled="codecDialog.selecting" @click="submitCodec">{{ $tp('确定') }}</el-button>
       </template>
     </el-dialog>
 
@@ -3317,11 +3252,11 @@
       </template>
     </el-dialog>
 
-    <!-- Northbound App Create / Edit Dialog -->
+    <!-- Northbound Open API App Create / Edit Dialog -->
     <el-dialog
       v-model="northboundDialog.visible"
-      :title="northboundDialog.form.id ? $tp('编辑北向凭证') : $tp('创建北向凭证')"
-      width="520px"
+      :title="northboundDialog.form.id ? $tp('编辑开放平台凭证') : $tp('创建开放平台凭证')"
+      width="560px"
       class="pro-dialog"
       append-to-body
     >
@@ -3329,11 +3264,20 @@
         <el-form-item :label="$tp('应用名称')" required>
           <el-input v-model="northboundDialog.form.appName" :placeholder="$tp('例如：智慧楼宇第三方系统')" />
         </el-form-item>
-        <el-form-item :label="$tp('Webhook 回调')">
-          <el-input v-model="northboundDialog.form.webhookUrl" :placeholder="$tp('可选：https://example.com/hook（拒绝内网/回环）')" />
+        <el-form-item :label="$tp('权限作用域')">
+          <el-checkbox-group v-model="northboundDialog.scopes">
+            <el-checkbox value="iot:product:read">iot:product:read</el-checkbox>
+            <el-checkbox value="iot:device:read">iot:device:read</el-checkbox>
+            <el-checkbox value="iot:telemetry:read">iot:telemetry:read</el-checkbox>
+            <el-checkbox value="iot:telemetry:write">iot:telemetry:write</el-checkbox>
+            <el-checkbox value="iot:command:write">iot:command:write</el-checkbox>
+          </el-checkbox-group>
         </el-form-item>
-        <el-form-item :label="$tp('订阅当前模型')">
-          <el-switch v-model="northboundDialog.subscribeCurrent" />
+        <el-form-item :label="$tp('限流 (QPS)')">
+          <el-input-number v-model="northboundDialog.form.rateLimitQps" :min="1" :max="1000" />
+        </el-form-item>
+        <el-form-item :label="$tp('启用状态')">
+          <el-switch v-model="northboundDialog.form.enabled" :active-value="1" :inactive-value="0" />
         </el-form-item>
         <el-form-item :label="$tp('备注说明')">
           <el-input v-model="northboundDialog.form.description" :placeholder="$tp('可选：外部集成用途说明')" />
@@ -3376,53 +3320,220 @@
       </template>
     </el-dialog>
 
-    <SubDeviceManagerDrawer
-      v-model="subDeviceDrawer.visible"
-      :parent-device="subDeviceDrawer.parentDevice"
-      @changed="refreshBizDevices"
-    />
+    <el-dialog
+      v-model="addSubModelDialog.visible"
+      :title="addSubModelDialog.mode === 'template' ? $tp('开发广场子设备库') : $tp('添加子设备')"
+      :width="addSubModelDialog.mode === 'template' ? 'min(1060px, 94vw)' : 'min(540px, 92vw)'"
+      class="pro-dialog"
+      align-center
+      append-to-body
+      :close-on-click-modal="!addSubModelDialog.saving"
+      :close-on-press-escape="!addSubModelDialog.saving"
+      :show-close="!addSubModelDialog.saving"
+      @close="onAddSubModelDialogClose"
+    >
+      <div class="sub-model-mode-bar">
+        <div class="pro-pill-group">
+          <button
+            type="button"
+            class="pro-pill-item"
+            :class="{ 'is-active-filter': addSubModelDialog.mode === 'template' }"
+            @click="switchAddSubModelMode('template')"
+          >
+            {{ $tp('开发广场子设备库') }}
+          </button>
+          <span class="pro-pill-divider" />
+          <button
+            type="button"
+            class="pro-pill-item"
+            :class="{ 'is-active-filter': addSubModelDialog.mode === 'attach' }"
+            @click="switchAddSubModelMode('attach')"
+          >
+            {{ $tp('关联已有物模型') }}
+          </button>
+          <span class="pro-pill-divider" />
+          <button
+            type="button"
+            class="pro-pill-item"
+            :class="{ 'is-active-filter': addSubModelDialog.mode === 'create' }"
+            @click="switchAddSubModelMode('create')"
+          >
+            {{ $tp('新建子设备模型') }}
+          </button>
+        </div>
+      </div>
+
+      <IotTemplateLibraryPanel
+        v-if="addSubModelDialog.mode === 'template'"
+        ref="subTemplatePanelRef"
+        node-scope="SUB_DEVICE"
+        :parent-product-id="productId"
+        compact
+        @attached="onSubModelAttachedFromTemplate"
+        @busy-change="addSubModelDialog.saving = $event"
+      />
+
+      <el-form v-else-if="addSubModelDialog.mode === 'attach'" label-width="110px">
+        <el-form-item :label="$tp('选择物模型')" required>
+          <el-select
+            v-model="addSubModelDialog.selectedSubProductId"
+            filterable
+            clearable
+            style="width: 100%"
+            :loading="addSubModelDialog.loadingOptions"
+            :placeholder="$tp('搜索要关联的子设备物模型')"
+          >
+            <el-option
+              v-for="item in attachableSubModelOptions"
+              :key="item.id"
+              :label="`${item.name} (${item.productKey})`"
+              :value="item.id"
+            >
+              <div class="biz-opt-row">
+                <span class="biz-opt-name">{{ item.name }}</span>
+                <span class="pro-status-pill is-blue" style="margin-left: auto; font-size: 11px">{{ $tp(formatNodeType(item.nodeType)) }}</span>
+                <span class="biz-opt-id">{{ item.productKey }}</span>
+              </div>
+            </el-option>
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="$tp('显示名称')">
+          <el-input
+            v-model.trim="addSubModelDialog.displayAlias"
+            maxlength="128"
+            :placeholder="$tp('选填，默认使用所选物模型名称')"
+          />
+        </el-form-item>
+      </el-form>
+
+      <el-form v-else label-width="110px">
+        <el-form-item :label="$tp('子设备模型名称')" required>
+          <el-input
+            v-model.trim="addSubModelDialog.createForm.name"
+            maxlength="128"
+            :placeholder="$tp('例如：打印机 / 投影仪 / RS485温湿度探头')"
+          />
+        </el-form-item>
+        <el-form-item :label="$tp('接入协议')">
+          <el-select v-model="addSubModelDialog.createForm.protocolType" style="width: 100%">
+            <el-option
+              v-for="opt in PROTOCOL_OPTIONS"
+              :key="opt.value"
+              :label="$tp(opt.label)"
+              :value="opt.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="$tp('显示名称')">
+          <el-input
+            v-model.trim="addSubModelDialog.createForm.displayAlias"
+            maxlength="128"
+            :placeholder="$tp('选填，默认使用子设备模型名称')"
+          />
+        </el-form-item>
+        <el-form-item :label="$tp('简介')">
+          <el-input
+            v-model="addSubModelDialog.createForm.description"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            :placeholder="$tp('选填，说明该子设备的用途或协议特征')"
+          />
+        </el-form-item>
+      </el-form>
+
+      <template #footer>
+        <el-button class="pro-btn-cancel" :disabled="addSubModelDialog.saving" @click="addSubModelDialog.visible = false">
+          {{ addSubModelDialog.mode === 'template' ? $tp('关闭') : $tp('取消') }}
+        </el-button>
+        <el-button
+          v-if="addSubModelDialog.mode !== 'template'"
+          class="pro-btn-confirm"
+          :loading="addSubModelDialog.saving"
+          @click="submitAddSubModel"
+        >
+          {{ $tp('确定') }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="subModelMoreDialog.visible"
+      :title="$tp('全部子设备模型')"
+      width="780px"
+      class="pro-dialog"
+      append-to-body
+    >
+      <div class="pro-toolbar" style="margin-bottom: 12px">
+        <el-input
+          v-model="subModelMoreDialog.keyword"
+          class="pro-search-pill"
+          clearable
+          :placeholder="$tp('搜索子设备名称 / ProductKey')"
+          style="max-width: 300px"
+        >
+          <template #prefix><el-icon><Search /></el-icon></template>
+        </el-input>
+        <el-button class="pro-btn-primary" size="small" @click="subModelMoreDialog.visible = false; openAddSubModelDialog()">
+          <el-icon><Plus /></el-icon>
+          <span>{{ $tp('添加子设备') }}</span>
+        </el-button>
+      </div>
+      <el-table :data="filteredAllSubModels" class="pro-table" max-height="420">
+        <el-table-column :label="$tp('显示名称')" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">
+            <strong>{{ resolveSubModelLabel(row) }}</strong>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$tp('子设备物模型')" min-width="180" show-overflow-tooltip>
+          <template #default="{ row }">
+            <div class="pro-two-line">
+              <span class="pro-primary-text">{{ row.subProduct?.name || row.subProductId }}</span>
+              <span class="pro-sub-text">{{ row.subProduct?.productKey || '-' }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$tp('接入协议')" width="130">
+          <template #default="{ row }">
+            <span class="pro-status-pill is-blue">{{ $tp(formatProtocol(row.subProduct?.protocolType)) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$tp('操作')" width="180" align="right">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="subModelMoreDialog.visible = false; requestSwitchDevice(row.subProductId)">
+              {{ $tp('切换编辑') }}
+            </el-button>
+            <el-button link type="danger" size="small" @click="handleDetachSubModel(row)">
+              {{ $tp('移除关联') }}
+            </el-button>
+          </template>
+        </el-table-column>
+        <template #empty>
+          <el-empty :description="$tp('暂未关联子设备模型')" :image-size="48" />
+        </template>
+      </el-table>
+    </el-dialog>
 
     <el-dialog
       v-model="subParentDialog.visible"
-      :title="subParentDialog.mode === 'pick' ? $tp('选择挂载主设备') : $tp('登记主设备')"
+      :title="$tp('登记设备')"
       width="480px"
       class="pro-dialog"
       append-to-body
     >
-      <template v-if="subParentDialog.mode === 'pick'">
-        <p style="margin: 0 0 12px; color: #475569; font-size: 13px;">
-          {{ $tp('当前模型下有多台主设备，请先选择要挂载子设备的主设备：') }}
-        </p>
-        <el-form label-width="96px">
-          <el-form-item :label="$tp('所属主设备')" required>
-            <el-select v-model="subParentDialog.selectedDeviceId" filterable style="width: 100%" :placeholder="$tp('请选择主设备')">
-              <el-option
-                v-for="dev in mainProductDevices"
-                :key="dev.deviceId"
-                :label="`${dev.deviceName} (${dev.deviceId})`"
-                :value="dev.deviceId"
-              />
-            </el-select>
-          </el-form-item>
-        </el-form>
-      </template>
-      <template v-else>
-        <p v-if="subParentDialog.mode !== 'gateway'" style="margin: 0 0 12px; color: #475569; font-size: 13px;">
-          {{ $tp('当前模型下还没有已登记的主设备，请先登记一台主设备，再为其添加子设备：') }}
-        </p>
-        <el-form label-width="96px">
-          <el-form-item :label="$tp('主设备名称')" required>
-            <el-input v-model.trim="subParentDialog.form.deviceName" :placeholder="$tp('例如：1号大门网关 / 边缘AI摄像机')" />
-          </el-form-item>
-          <el-form-item :label="$tp('主设备编号')">
-            <el-input v-model.trim="subParentDialog.form.deviceId" :placeholder="$tp('可选，留空自动生成')" />
-          </el-form-item>
-        </el-form>
-      </template>
+      <el-form label-width="96px">
+        <el-form-item :label="$tp('设备名称')" required>
+          <el-input v-model.trim="subParentDialog.form.deviceName" :placeholder="$tp('例如：1号大门网关 / 边缘AI摄像机')" />
+        </el-form-item>
+        <el-form-item :label="$tp('设备编号')">
+          <el-input v-model.trim="subParentDialog.form.deviceId" :placeholder="$tp('可选，留空自动生成')" />
+        </el-form-item>
+      </el-form>
       <template #footer>
         <el-button class="pro-btn-cancel" @click="subParentDialog.visible = false">{{ $tp('取消') }}</el-button>
         <el-button class="pro-btn-confirm" :loading="subParentDialog.saving" @click="confirmSubParentDialog">
-          {{ subParentDialog.mode === 'create_parent' ? $tp('下一步：管理子设备') : $tp('确定') }}
+          {{ $tp('确定') }}
         </el-button>
       </template>
     </el-dialog>
@@ -3432,10 +3543,9 @@
 <script setup>
 import '@/assets/style/pro-design.scss'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import IotPointMappings from './IotPointMappings.vue'
-import IotModbusWriteDialog from './IotModbusWriteDialog.vue'
+import IotLuaVisualEditor from '@/components/IotLuaVisualEditor.vue'
 import DeviceDetailViewConfigDialog from './DeviceDetailViewConfigDialog.vue'
 import { DETAIL_BASE_FIELDS } from '@/utils/deviceDetailView.mjs'
 import {
@@ -3455,11 +3565,21 @@ import {
   toggleEditorDefaultViewKey
 } from './deviceModelViewConfig.mjs'
 import {
-  canKeepCommunity, canWriteGateway, gatewayError, gatewayForm, gatewayPayload, isModbus,
-  isPolling, isSafeCodecText, needsConfiguration, readCodecText, simulationSample, writablePoints
-} from '@/utils/iotGateway.mjs'
-import { menuPermissions } from '@/utils/menuAccessState'
+  buildMainDetailSnapshot,
+  buildWorkingModelSnapshot,
+  computeVisibleSubModelChips,
+  filterAttachableSubModels,
+  isMainDetailDirty,
+  isWorkingModelDirty,
+  normalizeEditorTab,
+  resolveActiveBizTarget,
+  resolveSubModelLabel
+} from '@/utils/bizSubModelStrip.mjs'
+import { isSafeCodecText, readCodecText } from '@/utils/iotGateway.mjs'
+import { isLuaCodecScript } from '@/utils/iotLuaBuilder.mjs'
 import {
+  Aim,
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
   Camera,
@@ -3484,18 +3604,21 @@ import {
   VideoCamera
 } from '@element-plus/icons-vue'
 import {
+  attachIotProductSubModel,
+  createAndAttachIotProductSubModel,
   createIotRestream,
   startIotRestream,
   stopIotRestream,
   syncIotRestream,
   deleteIotCodec,
-  deleteIotGateway,
+  deleteIotProductFile,
   deleteIotRestream,
   deleteIotRoute,
   deleteIotSchedule,
   deleteIotTrigger,
-  deleteNorthboundApp,
-  createNorthboundApp,
+  deleteOpenApp,
+  detachIotProductSubModel,
+  createOpenApp,
   dryRunIotCodec,
   generateIotModelDescriptionWithOortCloud,
   generateIotTslWithOortCloud,
@@ -3505,31 +3628,32 @@ import {
   listIotAlarmLogs,
   listIotCodecs,
   listIotDevices,
-  listIotGateways,
+  listIotProductFiles,
+  listIotProductSubModels,
+  listIotProducts,
   listIotReferencedTriggers,
   listIotRoutes,
-  listNorthboundApps,
-  rotateNorthboundAppSecret,
-  toggleNorthboundAppSubscription,
-  updateNorthboundApp,
+  listNotificationChannels,
+  listOpenApps,
+  recommendIotProductIconWithOortCloud,
+  rotateOpenAppSecret,
+  testOpenAppLive,
+  updateOpenApp,
+  uploadIotProductFile,
+  uploadIotProductMedia,
   listIotScheduleLogs,
   listIotSchedules,
   listIotTraits,
   listIotTriggers,
-  pollIotGatewayNow,
   publishIotProductTsl,
   registerIotDevice,
   runIotScheduleNow,
   saveIotCodec,
-  saveIotGateway,
   saveIotProductTsl,
   saveIotRoute,
   saveIotSchedule,
   saveIotTrigger,
   simulateIotFeed,
-  simulateIotGateway,
-  startIotGateway,
-  stopIotGateway,
   testIotRouteConnection,
   updateIotProduct
 } from '@/api/proIot'
@@ -3547,8 +3671,6 @@ import {
   formatAccessMode,
   formatDispatchStatus,
   formatExternalDbType,
-  formatGatewayProtocol,
-  formatGatewayStatus,
   formatMqType,
   formatNodeType,
   formatNotifyChannel,
@@ -3556,8 +3678,15 @@ import {
   formatTraitLabel,
   normalizeProtocolValue
 } from '@/utils/proLabels'
+import {
+  CANONICAL_MODEL_ICONS,
+  isImageMediaUrl,
+  resolveModelIconMeta,
+  resolveModelMediaUrl
+} from '@/utils/proModelIcons'
 import CommonExpressions from '@/components/commonExpressions.vue'
-import SubDeviceManagerDrawer from '@/components/SubDeviceManagerDrawer.vue'
+import IotTemplateLibraryPanel from './IotTemplateLibraryPanel.vue'
+import IotPlazaParserPicker from './IotPlazaParserPicker.vue'
 import { translatePhrase as tp } from '@/i18n'
 
 defineOptions({ name: 'DeviceModelEditor' })
@@ -3567,7 +3696,6 @@ const router = useRouter()
 const productId = computed(() => String(route.params.id || ''))
 
 const editorTabs = [
-  { key: 'info', label: '详情' },
   { key: 'tsl', label: '创建主表' },
   { key: 'shadow', label: '创建状态表' },
   { key: 'control', label: '控制面板' },
@@ -3598,28 +3726,44 @@ const cycleOptions = [
   { label: '每月', value: 'MONTHLY' }
 ]
 
-const iconPresets = [
-  { key: 'icon:camera', label: '视觉摄像机', comp: VideoCamera },
-  { key: 'icon:ptz', label: '云台球机', comp: Camera },
-  { key: 'icon:sensor', label: '环境传感器', comp: Odometer },
-  { key: 'icon:gateway', label: '边缘网关', comp: Connection },
-  { key: 'icon:switch', label: '智能开关', comp: SwitchButton },
-  { key: 'icon:cpu', label: '边缘算力盒', comp: Cpu },
-  { key: 'icon:monitor', label: '终端大屏', comp: Monitor },
-  { key: 'icon:grid', label: '通用物模型', comp: Grid }
-]
+const ICON_COMP_MAP = {
+  'video-camera': VideoCamera,
+  aim: Aim,
+  odometer: Odometer,
+  connection: Connection,
+  'switch-button': SwitchButton,
+  cpu: Cpu,
+  monitor: Monitor,
+  grid: Grid
+}
+
+const iconPresets = CANONICAL_MODEL_ICONS.map(item => ({
+  key: item.key,
+  label: item.label,
+  comp: ICON_COMP_MAP[item.iconName] || Cpu
+}))
 
 const loading = ref(false)
 const loadedProductId = ref('')
 const loadError = ref('')
+const loadedWorkingProductId = ref('')
+const workingLoadError = ref('')
 const savingDraft = ref(false)
 const publishing = ref(false)
 const savingInfo = ref(false)
 let loadSeq = 0
+let workingLoadSeq = 0
 let persistOpSeq = 0
 let aiOpSeq = 0
-const activeTab = ref('info')
-const activeBizDeviceId = ref('')
+const activeTab = ref('tsl')
+const detailsExpanded = ref(false)
+const traitsExpanded = ref(false)
+const activeSubProductId = ref('')
+const workingSwitching = ref(false)
+const subModels = ref([])
+const allProductsForSub = ref([])
+const mainDetailBaseline = ref('')
+const workingBaseline = ref('')
 const bizChannel = ref('record')
 const recordStage = ref('from')
 const fileStage = ref('from')
@@ -3633,11 +3777,34 @@ const feedFreqPopoverVisible = ref(false)
 const feedIntervalSeconds = ref(0)
 let feedTimerId = null
 
-const product = ref({})
+const mainProduct = ref({})
+const workingProduct = ref({})
 const currentModel = ref(null)
 const coverImages = ref([])
 const detailUndoStack = ref([])
 const detailRedoStack = ref([])
+const detailPreviewMode = ref(false)
+const detailHtmlInputRef = ref(null)
+const aiRecommendingIcon = ref(false)
+let lastDetailCommittedText = ''
+let detailInputDebounceTimer = null
+let detailSummarySeq = 0
+const notificationChannels = ref([])
+const fileRecords = ref([])
+const fileRecordsLoading = ref(false)
+const fileUploading = ref(false)
+const fileFeedResult = ref(null)
+const realFileInputRef = ref(null)
+const quickValidateFileInputRef = ref(null)
+const fileUploadForm = reactive({
+  deviceId: '',
+  allowedExtensions: '',
+  maxSizeMb: 50,
+  validateOnly: false
+})
+const openAppTestLoadingId = ref('')
+const openAppTestResult = ref(null)
+const browserOrigin = computed(() => (typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'https://<host>'))
 const defaultViewKeys = ref([...DEFAULT_EDITOR_VIEW_KEYS])
 const detailViewConfigVisible = ref(false)
 const coverInputRef = ref(null)
@@ -3650,80 +3817,59 @@ const selectedTraits = ref([])
 const propKeyword = ref('')
 const selectedPropRows = ref([])
 
-const productDevices = ref([])
+const workingDevices = ref([])
 const allTenantDevices = ref([])
-const productDeviceIdSet = computed(() => new Set(productDevices.value.map(d => d.deviceId).filter(Boolean)))
-const mainProductDevices = computed(() =>
-  productDevices.value.filter(d => !d.parentGatewayDeviceId || !productDeviceIdSet.value.has(d.parentGatewayDeviceId))
+const activeWorkingProductId = computed(() => resolveActiveBizTarget(productId.value, activeSubProductId.value))
+const isEditingSubModel = computed(() => Boolean(activeSubProductId.value))
+const activeSubLink = computed(() =>
+  subModels.value.find(item => item.subProductId === activeSubProductId.value) || null
 )
-const attachedSubDevices = computed(() =>
-  allTenantDevices.value.filter(d => d.deviceId && d.parentGatewayDeviceId && productDeviceIdSet.value.has(d.parentGatewayDeviceId))
+const activeSubLabel = computed(() =>
+  resolveSubModelLabel(activeSubLink.value) || workingProduct.value?.name || activeSubProductId.value
 )
-const bizSelectableDevices = computed(() => {
-  const seen = new Set()
-  const merged = []
-  for (const item of [...mainProductDevices.value, ...attachedSubDevices.value]) {
-    if (!item?.deviceId || seen.has(item.deviceId)) continue
-    seen.add(item.deviceId)
-    merged.push(item)
+const isMainDetailsDirty = computed(() =>
+  isMainDetailDirty(mainDetailBaseline.value, mainProduct.value, coverImages.value)
+)
+const hasUnsavedWorkingChanges = computed(() =>
+  isWorkingModelDirty(workingBaseline.value, tsl.value, selectedTraits.value)
+)
+const visibleChipState = computed(() => computeVisibleSubModelChips(subModels.value, activeSubProductId.value, 6))
+const visibleSubModelChips = computed(() => visibleChipState.value.visibleChips)
+const hasMoreSubModels = computed(() => visibleChipState.value.hasMore)
+const attachableSubModelOptions = computed(() =>
+  filterAttachableSubModels(allProductsForSub.value, productId.value, subModels.value)
+)
+const subTemplatePanelRef = ref(null)
+const addSubModelDialog = reactive({
+  visible: false,
+  mode: 'template',
+  loadingOptions: false,
+  saving: false,
+  selectedSubProductId: '',
+  displayAlias: '',
+  createForm: {
+    name: '',
+    protocolType: 'VLS_MQTT_V3',
+    displayAlias: '',
+    description: ''
   }
-  return merged
 })
-const subCountByParent = computed(() => {
-  const counts = {}
-  for (const sub of attachedSubDevices.value) {
-    const pid = String(sub.parentGatewayDeviceId || '').trim()
-    if (pid) counts[pid] = (counts[pid] || 0) + 1
-  }
-  return counts
+const subModelMoreDialog = reactive({
+  visible: false,
+  keyword: ''
 })
-const activeParentMainId = computed(() => {
-  const currentId = String(activeBizDeviceId.value || '').trim()
-  if (!currentId) return ''
-  if (mainProductDevices.value.some(d => d.deviceId === currentId)) return currentId
-  const sub = attachedSubDevices.value.find(d => d.deviceId === currentId)
-  return sub?.parentGatewayDeviceId || ''
+const filteredAllSubModels = computed(() => {
+  const kw = String(subModelMoreDialog.keyword || '').trim().toLowerCase()
+  if (!kw) return subModels.value
+  return subModels.value.filter(row => {
+    const label = resolveSubModelLabel(row).toLowerCase()
+    const name = String(row.subProduct?.name || '').toLowerCase()
+    const key = String(row.subProduct?.productKey || '').toLowerCase()
+    return label.includes(kw) || name.includes(kw) || key.includes(kw)
+  })
 })
-const selectedMainDeviceId = computed({
-  get: () => activeParentMainId.value,
-  set: val => selectBizDevice(val || '')
-})
-const activeBizDeviceObj = computed(() => {
-  const currentId = String(activeBizDeviceId.value || '').trim()
-  if (!currentId) return null
-  return bizSelectableDevices.value.find(d => d.deviceId === currentId) || null
-})
-const isActiveBizSubDevice = computed(() => {
-  const currentId = String(activeBizDeviceId.value || '').trim()
-  return Boolean(currentId && attachedSubDevices.value.some(d => d.deviceId === currentId))
-})
-const activeBizDeviceLabel = computed(() => {
-  const dev = activeBizDeviceObj.value
-  if (!dev) return activeBizDeviceId.value
-  return `${dev.deviceName || dev.deviceId} (${dev.deviceId})`
-})
-const activeSubParentLabel = computed(() => {
-  const pid = activeParentMainId.value
-  if (!pid) return '-'
-  const parent = mainProductDevices.value.find(d => d.deviceId === pid)
-  return parent ? `${parent.deviceName || parent.deviceId} (${parent.deviceId})` : pid
-})
-const scopedAttachedSubDevices = computed(() => {
-  const pid = activeParentMainId.value
-  if (!pid) return attachedSubDevices.value
-  return attachedSubDevices.value.filter(s => s.parentGatewayDeviceId === pid)
-})
-const visibleAttachedSubDevices = computed(() => (
-  activeParentMainId.value ? scopedAttachedSubDevices.value : scopedAttachedSubDevices.value.slice(0, 4)
-))
-const hiddenSubDeviceCount = computed(() => (
-  activeParentMainId.value ? 0 : Math.max(0, scopedAttachedSubDevices.value.length - 4)
-))
-const subDeviceDrawer = reactive({ visible: false, parentDevice: {} })
 const subParentDialog = reactive({
   visible: false,
-  mode: 'pick',
-  selectedDeviceId: '',
   saving: false,
   form: { deviceName: '', deviceId: '' }
 })
@@ -3733,14 +3879,14 @@ const targetModelServicesCache = reactive({})
 const northboundDialog = reactive({
   visible: false,
   saving: false,
-  subscribeCurrent: true,
-  form: { id: '', appName: '', webhookUrl: '', description: '' }
+  scopes: ['iot:product:read', 'iot:device:read', 'iot:telemetry:read'],
+  form: { id: '', appName: '', rateLimitQps: 20, enabled: 1, description: '' }
 })
 const nbSecretModal = reactive({ visible: false, appKey: '', plainAppSecret: '' })
 
 const linkageDeviceOptions = computed(() => {
   const list = [...allTenantDevices.value]
-  list.sort((a, b) => (a.productId === productId.value ? 1 : 0) - (b.productId === productId.value ? 1 : 0))
+  list.sort((a, b) => (a.productId === activeWorkingProductId.value ? 1 : 0) - (b.productId === activeWorkingProductId.value ? 1 : 0))
   return list
 })
 
@@ -3754,25 +3900,26 @@ const targetDeviceServiceOptions = computed(() => {
 
 const northboundCurlPreview = computed(() => {
   const activeKey = northboundApps.value[0]?.appKey || '<YOUR_APP_KEY>'
-  const devId = productDevices.value[0]?.deviceId || '<DEVICE_ID>'
+  const devId = workingDevices.value[0]?.deviceId || '<DEVICE_ID>'
+  const firstSvc = tsl.value?.services?.[0]?.identifier || '<service_identifier>'
+  const origin = browserOrigin.value
   return [
-    `# 查询当前模型设备列表 (${product.value?.name || productId.value})`,
-    `curl -sS "http://127.0.0.1:8080/open/v1/iot/devices?productId=${productId.value}" \\`,
+    `# 查询当前租户设备列表 (${workingProduct.value?.name || activeWorkingProductId.value})`,
+    `curl -sS "${origin}/open/v1/iot/devices?productId=${activeWorkingProductId.value}" \\`,
     `  -H "X-Vls-App-Key: ${activeKey}" \\`,
-    `  -H "X-Vls-Timestamp: $(date +%s%3N)" \\`,
-    `  -H "X-Vls-Nonce: $(uuidgen)" \\`,
-    `  -H "X-Vls-Signature: <HMAC_SHA256_SIGNATURE>"`,
+    `  -H "X-Vls-Timestamp: <UNIX_SECONDS>" \\`,
+    `  -H "X-Vls-Nonce: <UNIQUE_NONCE_MIN_8_CHARS>" \\`,
+    `  -H "X-Vls-Signature: <HEX_HMAC_SHA256(secret, method\\npath\\ntimestamp\\nnonce\\nsha256(body))>"`,
     ``,
-    `# 读取设备影子与下发控制指令`,
-    `curl -sS "http://127.0.0.1:8080/open/v1/iot/devices/${devId}/shadow"`,
-    `curl -sS -X POST "http://127.0.0.1:8080/open/v1/iot/devices/${devId}/commands" \\`,
-    `  -H "Content-Type: application/json" -d '{"serviceIdentifier":"toggle_relay","params":{"state":true}}'`
+    `# 读取影子 / 上报遥测 (需 iot:telemetry:write) / 下发指令 (需 iot:command:write)`,
+    `curl -sS "${origin}/open/v1/iot/devices/${devId}/shadow" -H "X-Vls-App-Key: ${activeKey}" ...`,
+    `curl -sS -X POST "${origin}/open/v1/iot/devices/${devId}/commands" \\`,
+    `  -H "Content-Type: application/json" -H "X-Vls-App-Key: ${activeKey}" ... \\`,
+    `  -d '{"serviceIdentifier":"${firstSvc}","params":{}}'`
   ].join('\n')
 })
 const codecs = ref([])
-const gateways = ref([])
-const gatewayProtocolFilter = ref('ALL')
-const gatewayBusyId = ref('')
+const luaEditorRef = ref(null)
 const dryRun = reactive({
   codecId: '__TAG_BUILDER__',
   payloadFormat: 'HEX',
@@ -3781,20 +3928,6 @@ const dryRun = reactive({
   showMapping: false,
   running: false,
   result: null
-})
-const gatewayFilterOptions = [
-  { key: 'ALL', label: '全部协议' },
-  { key: 'TCP', label: 'TCP' },
-  { key: 'MODBUS', label: 'Modbus' },
-  { key: 'SNMP', label: 'SNMP' },
-  { key: 'COAP', label: 'CoAP' }
-]
-const filteredGateways = computed(() => {
-  const f = gatewayProtocolFilter.value
-  if (f === 'ALL') return gateways.value
-  if (f === 'TCP') return gateways.value.filter(g => g.protocolType === 'TCP' || g.protocolType === 'TCP_JSON')
-  if (f === 'MODBUS') return gateways.value.filter(g => String(g.protocolType || '').startsWith('MODBUS'))
-  return gateways.value.filter(g => g.protocolType === f)
 })
 const dryRunOutputText = computed(() => {
   if (!dryRun.result) return tp('输入报文并点击“执行试跑解析”，即可验证标签切分、Modbus CRC16 与脚本沙箱解析结果')
@@ -3844,7 +3977,7 @@ const controlTargetDialog = reactive({
   targetIdentifier: '',
   selectedDeviceId: ''
 })
-const boundModelDevices = computed(() => (productDevices.value || []).filter(d => d && d.deviceId))
+const boundModelDevices = computed(() => (workingDevices.value || []).filter(d => d && d.deviceId))
 const triggerDialog = reactive({
   visible: false,
   linkage: false,
@@ -3863,7 +3996,8 @@ const triggerDialog = reactive({
     cooldownSeconds: 60,
     enabled: 1,
     linkageTargetDeviceId: '',
-    linkageServiceIdentifier: ''
+    linkageServiceIdentifier: '',
+    linkageParamsJson: '{}'
   }
 })
 const alarmDrawer = reactive({ visible: false, keyword: '', logs: [] })
@@ -3886,33 +4020,22 @@ const scheduleDialog = reactive({
   }
 })
 const scheduleLogDrawer = reactive({ visible: false, loading: false, logs: [] })
-const webhookDialog = reactive({ visible: false, id: '', name: '', url: '' })
-const ossRouteDialog = reactive({ visible: false, id: '', name: '默认 OSS 文件归档', ossConfigKey: 'default', pathSuffix: 'records' })
-const codecDialog = reactive({ visible: false, mode: 'online', form: { id: '', name: '', codecType: 'JSONPATH', direction: 'BOTH', enabled: 1, scriptContent: '', mappingJson: '' } })
-const gatewayTypes = ['TCP', 'TCP_JSON', 'MODBUS_TCP', 'MODBUS_RTU', 'SNMP', 'COAP']
-const gatewayDialog = reactive({ visible: false, saving: false, previous: null, form: gatewayForm('TCP') })
-const pollForm = computed(() => isPolling(gatewayDialog.form.protocolType))
-const snmpForm = computed(() => gatewayDialog.form.protocolType === 'SNMP')
-const keepCommunity = computed(() => canKeepCommunity(gatewayDialog.form, gatewayDialog.previous))
-const writeDialog = ref(null)
-const gatewaySimDialog = reactive({
-  visible: false,
-  running: false,
-  gateway: null,
-  deviceId: '',
-  payloadFormat: 'HEX',
-  payload: '',
-  result: null
-})
+const webhookDialog = reactive({ visible: false, id: '', name: '', url: '', secret: '', enabled: 1 })
+const ossRouteDialog = reactive({ visible: false, id: '', name: '默认 OSS 文件归档', ossConfigKey: 'default', pathSuffix: 'records', enabled: 1 })
+const codecDialog = reactive({ visible: false, selecting: false, mode: 'online', form: { id: '', name: '', codecType: 'JSONPATH', direction: 'BOTH', enabled: 1, scriptContent: '', mappingJson: '' } })
 const restreamDialog = reactive({ visible: false, name: '', url: '', sourceStreamUrl: '' })
 const restreamBusy = reactive(new Set())
 async function controlRestream(row, action) {
   if (restreamBusy.has(row.id)) return
+  const targetId = activeWorkingProductId.value
+  const seq = workingLoadSeq
   restreamBusy.add(row.id)
   try {
-    await action(productId.value, row.id)
-    const { data } = await getIotVideoIntegration(productId.value)
-    videoIntegration.value = data
+    await action(targetId, row.id)
+    const { data } = await getIotVideoIntegration(targetId)
+    if (seq === workingLoadSeq && targetId === activeWorkingProductId.value) {
+      videoIntegration.value = data
+    }
   } finally { restreamBusy.delete(row.id) }
 }
 const testingRouteId = ref('')
@@ -4101,15 +4224,24 @@ const activeProtocolGroups = computed(() => {
   ]
 })
 
-const canSaveModel = computed(() =>
+const canSaveMainInfo = computed(() =>
   Boolean(productId.value) &&
   loadedProductId.value === productId.value &&
   !loading.value &&
   !loadError.value
 )
 
+const canSaveWorkingModel = computed(() =>
+  Boolean(activeWorkingProductId.value) &&
+  loadedWorkingProductId.value === activeWorkingProductId.value &&
+  !loading.value &&
+  !workingSwitching.value &&
+  !loadError.value &&
+  !workingLoadError.value
+)
+
 const modelStatusBadge = computed(() => {
-  const status = resolveModelStatus(currentModel.value, product.value)
+  const status = resolveModelStatus(currentModel.value, workingProduct.value)
   if (status.state === 'PUBLISHED') {
     return {
       tone: status.tone,
@@ -4131,7 +4263,7 @@ const modelStatusBadge = computed(() => {
 })
 
 const detailPreviewSampleDevice = computed(() =>
-  mainProductDevices.value[0] || productDevices.value[0] || null
+  workingDevices.value.find(d => !d.parentGatewayDeviceId) || workingDevices.value[0] || null
 )
 
 const effectiveDetailSelection = computed(() =>
@@ -4141,7 +4273,7 @@ const effectiveDetailSelection = computed(() =>
 const allSchemaViews = computed(() =>
   buildEditorSchemaViews({
     traitCodes: selectedTraits.value,
-    protocolType: product.value?.protocolType,
+    protocolType: workingProduct.value?.protocolType,
     tsl: tsl.value,
     baseFieldDefs: DETAIL_BASE_FIELDS
   })
@@ -4160,156 +4292,483 @@ const shadowSchemaPreview = computed(() => {
   const reported = {}
   const desired = {}
   for (const p of tsl.value.properties || []) {
-    reported[p.identifier] = p.dataType === 'BOOL' ? false : 0
-    if (p.accessMode === 'rw') desired[p.identifier] = reported[p.identifier]
+    const dt = String(p.dataType || '').toUpperCase()
+    let sample = 0
+    if (dt === 'BOOL') sample = false
+    else if (dt === 'STRING') sample = ''
+    else if (dt === 'JSON') sample = {}
+    else if (dt === 'ENUM') {
+      const keys = Object.keys(p.specs?.enumMap || {})
+      sample = keys.length ? keys[0] : ''
+    } else if (dt === 'DOUBLE' || dt === 'FLOAT' || dt === 'NUMERIC') sample = 0.0
+    reported[p.identifier] = sample
+    if (p.accessMode === 'rw') desired[p.identifier] = sample
   }
   return JSON.stringify({ reported, desired, delta: {} }, null, 2)
 })
 
 function isImageUrl(val) {
-  return typeof val === 'string' && (val.startsWith('http://') || val.startsWith('https://') || val.startsWith('data:image/') || val.startsWith('/'))
+  return isImageMediaUrl(val)
+}
+
+function resolveMediaSrc(val) {
+  return resolveModelMediaUrl(val, import.meta.env.VITE_APP_BASE_API || '')
 }
 
 function resolveIconComp(key) {
-  const found = iconPresets.find(i => i.key === key)
-  return found ? found.comp : Cpu
+  const meta = resolveModelIconMeta(key)
+  return ICON_COMP_MAP[meta.iconName] || Cpu
+}
+
+function viewMetaFieldCount(card) {
+  if (!card) return 0
+  if (card.key === 'control') return (tsl.value?.services || []).length
+  if (card.key === 'alarms') return (tsl.value?.events || []).length
+  if (card.key === 'detail') return effectiveDetailSelection.value.baseFields.length + effectiveDetailSelection.value.properties.length
+  return (tsl.value?.properties || []).length
+}
+
+function formatFileSize(bytes) {
+  const n = Number(bytes || 0)
+  if (!Number.isFinite(n) || n <= 0) return '0 B'
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`
 }
 
 function formatShortDate(val) {
   return val ? String(val).slice(0, 10) : '-'
 }
 
-function selectBizDevice(deviceId) {
-  activeBizDeviceId.value = deviceId
-  feedForm.deviceId = deviceId
+function clearWorkingTransientState() {
+  clearFeedTimer()
+  feedIntervalSeconds.value = 0
+  feedFreqPopoverVisible.value = false
+  feedForm.deviceId = ''
+  feedResult.value = null
+  dryRun.codecId = '__TAG_BUILDER__'
+  dryRun.result = null
+  propKeyword.value = ''
+  selectedPropRows.value = []
+  selectedTriggerRows.value = []
+  selectedScheduleRows.value = []
+  protoTags.value = []
+  presetProtoKey.value = ''
+  aiTslFeedback.value = null
+  aiTslError.value = ''
+  aiTslUndoSnapshot.value = null
+  aiTslPopoverVisible.value = false
 }
 
-function openSubDeviceDrawerFor(dev) {
-  if (!dev?.deviceId) return
-  subDeviceDrawer.parentDevice = {
-    deviceId: dev.deviceId,
-    deviceName: dev.deviceName || dev.deviceId,
-    ensured: true
+async function requestSwitchDevice(nextSubProductId) {
+  const cleanId = String(nextSubProductId || '').trim()
+  if (cleanId === activeSubProductId.value) return true
+  if (savingDraft.value || publishing.value || aiGeneratingTsl.value) {
+    ElMessage.warning(tp('正在处理中，请稍后再切换'))
+    return false
   }
-  subDeviceDrawer.visible = true
+  if (hasUnsavedWorkingChanges.value) {
+    const currentLabel = isEditingSubModel.value
+      ? `${tp('子设备')}「${activeSubLabel.value}」`
+      : tp('主设备')
+    try {
+      await ElMessageBox.confirm(
+        `${currentLabel}${tp('存在未保存的修改，切换前是否保存草稿？')}`,
+        tp('未保存的修改'),
+        {
+          confirmButtonText: tp('保存并切换'),
+          cancelButtonText: tp('放弃改动'),
+          distinguishCancelAndClose: true,
+          type: 'warning'
+        }
+      )
+      const ok = await saveAllDraft()
+      if (!ok) return false
+    } catch (action) {
+      if (action !== 'cancel') return false
+    }
+  }
+  activeSubProductId.value = cleanId
+  await loadWorkingModel(activeWorkingProductId.value)
+  return true
 }
 
-function handleOpenAddSubDevice() {
-  const currentId = String(activeBizDeviceId.value || '').trim()
-  if (currentId) {
-    const activeMain = mainProductDevices.value.find(d => d.deviceId === currentId)
-    if (activeMain) {
-      openSubDeviceDrawerFor(activeMain)
-      return
+async function loadWorkingModel(targetId, preloadedTslData = null) {
+  if (!targetId) return false
+  const seq = ++workingLoadSeq
+  const isSub = targetId !== productId.value
+  workingSwitching.value = true
+  workingLoadError.value = ''
+  clearWorkingTransientState()
+  try {
+    const requests = [
+      listIotDevices({ productId: targetId }),
+      listIotCodecs(targetId),
+      listIotTriggers(targetId),
+      listIotReferencedTriggers(targetId),
+      listIotSchedules(targetId),
+      listIotRoutes(targetId),
+      listOpenApps(),
+      getIotIntegrationDoc(targetId),
+      getIotVideoIntegration(targetId),
+      listNotificationChannels(),
+      listIotProductFiles(targetId)
+    ]
+    if (!preloadedTslData) {
+      requests.push(getIotProductTsl(targetId))
     }
-    const activeSub = attachedSubDevices.value.find(d => d.deviceId === currentId)
-    if (activeSub) {
-      const parentMain = mainProductDevices.value.find(d => d.deviceId === activeSub.parentGatewayDeviceId)
-      openSubDeviceDrawerFor(parentMain || activeSub)
-      return
+    const results = await Promise.allSettled(requests)
+    if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return false
+    const [devRes, codecRes, trigRes, refTrigRes, schedRes, routeRes, nbRes, docRes, avRes, notifyRes, fileRes, tslRes] = results
+    const payload = preloadedTslData || (tslRes?.status === 'fulfilled' ? tslRes.value?.data : null)
+    if (payload?.product?.id === targetId && payload?.tsl) {
+      const normalizedProduct = {
+        ...payload.product,
+        protocolType: normalizeProtocolValue(payload.product.protocolType)
+      }
+      workingProduct.value = normalizedProduct
+      currentModel.value = payload.currentModel || null
+      tsl.value = normalizeTslDocument(payload.tsl, DETAIL_BASE_FIELDS)
+      defaultViewKeys.value = getEditorDefaultViewKeys(tsl.value.viewConfig)
+      selectedTraits.value = Array.isArray(payload.traitCodes) ? payload.traitCodes : []
+      loadedWorkingProductId.value = targetId
+      workingLoadError.value = ''
+      workingBaseline.value = buildWorkingModelSnapshot(tsl.value, selectedTraits.value)
+    } else {
+      const fallbackLink = isSub ? subModels.value.find(item => item.subProductId === targetId) : null
+      workingProduct.value = fallbackLink?.subProduct ? { ...fallbackLink.subProduct } : (isSub ? {} : { ...mainProduct.value })
+      currentModel.value = null
+      tsl.value = createEmptyTsl()
+      defaultViewKeys.value = [...DEFAULT_EDITOR_VIEW_KEYS]
+      selectedTraits.value = []
+      loadedWorkingProductId.value = ''
+      workingBaseline.value = ''
+      const errReason = tslRes?.status === 'rejected' ? tslRes.reason : null
+      workingLoadError.value = errReason?.response?.data?.msg || errReason?.message || tp('加载设备模型失败，为避免覆盖数据已暂停保存，请重新加载')
+    }
+    workingDevices.value = devRes.status === 'fulfilled' ? (devRes.value?.data || []) : []
+    codecs.value = codecRes.status === 'fulfilled' ? (codecRes.value?.data || []) : []
+    triggers.value = trigRes.status === 'fulfilled' ? (trigRes.value?.data || []) : []
+    referencedTriggers.value = refTrigRes.status === 'fulfilled' && Array.isArray(refTrigRes.value?.data) ? refTrigRes.value.data : []
+    schedules.value = schedRes.status === 'fulfilled' ? (schedRes.value?.data || []) : []
+    routes.value = routeRes.status === 'fulfilled' ? (routeRes.value?.data || []) : []
+    northboundApps.value = nbRes.status === 'fulfilled' && Array.isArray(nbRes.value?.data) ? nbRes.value.data : []
+    integrationDoc.value = docRes.status === 'fulfilled' ? (docRes.value?.data || null) : null
+    videoIntegration.value = avRes.status === 'fulfilled' ? (avRes.value?.data || null) : null
+    notificationChannels.value = notifyRes?.status === 'fulfilled' && Array.isArray(notifyRes.value?.data)
+      ? notifyRes.value.data.filter(ch => Number(ch?.enabled) !== 0)
+      : []
+    fileRecords.value = fileRes?.status === 'fulfilled' && Array.isArray(fileRes.value?.data) ? fileRes.value.data : []
+    openAppTestResult.value = null
+    lastDetailCommittedText = mainProduct.value?.detailHtml || ''
+    rebuildFeedSampleJson()
+    return loadedWorkingProductId.value === targetId && !workingLoadError.value
+  } finally {
+    if (seq === workingLoadSeq) {
+      workingSwitching.value = false
     }
   }
-  if (mainProductDevices.value.length === 1) {
-    openSubDeviceDrawerFor(mainProductDevices.value[0])
+}
+
+async function refreshSubModels() {
+  const targetId = productId.value
+  const seq = loadSeq
+  const res = await listIotProductSubModels(targetId)
+  if (seq !== loadSeq || targetId !== productId.value) return
+  subModels.value = Array.isArray(res?.data) ? res.data : []
+}
+
+async function openAddSubModelDialog() {
+  addSubModelDialog.mode = 'template'
+  addSubModelDialog.selectedSubProductId = ''
+  addSubModelDialog.displayAlias = ''
+  allProductsForSub.value = []
+  addSubModelDialog.createForm = {
+    name: '',
+    protocolType: mainProduct.value?.protocolType || 'VLS_MQTT_V3',
+    displayAlias: '',
+    description: ''
+  }
+  addSubModelDialog.visible = true
+  await nextTick()
+  subTemplatePanelRef.value?.resetAndLoad()
+}
+
+async function switchAddSubModelMode(mode) {
+  if (addSubModelDialog.saving) return
+  addSubModelDialog.mode = mode
+  if (mode === 'template') {
+    await nextTick()
+    subTemplatePanelRef.value?.resetAndLoad()
     return
   }
-  if (mainProductDevices.value.length > 1) {
-    subParentDialog.mode = 'pick'
-    subParentDialog.selectedDeviceId = mainProductDevices.value[0].deviceId
-    subParentDialog.visible = true
+  if (mode === 'attach' && !allProductsForSub.value.length && !addSubModelDialog.loadingOptions) {
+    addSubModelDialog.loadingOptions = true
+    try {
+      const res = await listIotProducts()
+      allProductsForSub.value = Array.isArray(res?.data) ? res.data : []
+    } finally {
+      addSubModelDialog.loadingOptions = false
+    }
+  }
+}
+
+function onAddSubModelDialogClose() {
+  subTemplatePanelRef.value?.cancelPending()
+}
+
+async function onSubModelAttachedFromTemplate(linkData, templateRow) {
+  const attachedSubId = linkData?.subProductId || linkData?.subProduct?.id || ''
+  await refreshSubModels()
+  allProductsForSub.value = []
+  addSubModelDialog.visible = false
+  if (attachedSubId) {
+    await requestSwitchDevice(attachedSubId)
+  }
+}
+
+function openSubModelMoreDialog() {
+  subModelMoreDialog.keyword = ''
+  subModelMoreDialog.visible = true
+}
+
+async function submitAddSubModel() {
+  if (addSubModelDialog.saving) return
+  const mainId = productId.value
+  if (addSubModelDialog.mode === 'attach') {
+    if (!addSubModelDialog.selectedSubProductId) {
+      ElMessage.warning(tp('请选择要关联的子设备物模型'))
+      return
+    }
+    addSubModelDialog.saving = true
+    try {
+      const res = await attachIotProductSubModel(mainId, {
+        subProductId: addSubModelDialog.selectedSubProductId,
+        displayAlias: addSubModelDialog.displayAlias || undefined
+      })
+      const attachedSubId = res?.data?.subProductId || addSubModelDialog.selectedSubProductId
+      await refreshSubModels()
+      addSubModelDialog.visible = false
+      ElMessage.success(tp('已添加子设备模型'))
+      await requestSwitchDevice(attachedSubId)
+    } finally {
+      addSubModelDialog.saving = false
+    }
     return
   }
-  subParentDialog.mode = 'create_parent'
-  subParentDialog.form.deviceName = ''
-  subParentDialog.form.deviceId = ''
-  subParentDialog.visible = true
+
+  const name = String(addSubModelDialog.createForm.name || '').trim()
+  if (!name) {
+    ElMessage.warning(tp('请输入子设备模型名称'))
+    return
+  }
+  addSubModelDialog.saving = true
+  try {
+    const res = await createAndAttachIotProductSubModel(mainId, {
+      name,
+      protocolType: addSubModelDialog.createForm.protocolType || mainProduct.value?.protocolType || 'VLS_MQTT_V3',
+      displayAlias: addSubModelDialog.createForm.displayAlias || undefined,
+      description: addSubModelDialog.createForm.description || undefined
+    })
+    const createdSubId = res?.data?.subProductId || res?.data?.subProduct?.id || ''
+    await refreshSubModels()
+    addSubModelDialog.visible = false
+    ElMessage.success(tp('已新建并关联子设备模型'))
+    if (createdSubId) await requestSwitchDevice(createdSubId)
+  } finally {
+    addSubModelDialog.saving = false
+  }
+}
+
+async function handleDetachSubModel(sub) {
+  const subId = String(sub?.subProductId || '').trim()
+  if (!subId) return
+  const label = resolveSubModelLabel(sub)
+  try {
+    await ElMessageBox.confirm(
+      `${tp('确定移除与子设备')}「${label}」${tp('的关联吗？不会删除该子设备物模型本身。')}`,
+      tp('移除子设备关联'),
+      { type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  await detachIotProductSubModel(productId.value, subId)
+  subModels.value = subModels.value.filter(item => item.subProductId !== subId)
+  ElMessage.success(tp('已移除子设备模型关联'))
+  if (activeSubProductId.value === subId) {
+    activeSubProductId.value = ''
+    await loadWorkingModel(productId.value)
+  }
 }
 
 async function confirmSubParentDialog() {
-  if (subParentDialog.mode === 'pick') {
-    const target = mainProductDevices.value.find(d => d.deviceId === subParentDialog.selectedDeviceId)
-    if (!target) {
-      ElMessage.warning(tp('请选择所属主设备'))
-      return
-    }
-    subParentDialog.visible = false
-    openSubDeviceDrawerFor(target)
-    return
-  }
   const deviceName = String(subParentDialog.form.deviceName || '').trim()
   if (!deviceName) {
-    ElMessage.warning(tp('请输入主设备名称'))
+    ElMessage.warning(tp('请输入设备名称'))
     return
   }
+  const targetProdId = activeWorkingProductId.value
+  const nodeType = workingProduct.value?.nodeType === 'GATEWAY' ? 'GATEWAY' : 'DIRECT'
   subParentDialog.saving = true
   try {
-    const res = await registerIotDevice({
-      productId: productId.value,
-      nodeType: product.value.nodeType === 'GATEWAY' ? 'GATEWAY' : 'DIRECT',
+    await registerIotDevice({
+      productId: targetProdId,
+      nodeType,
       deviceName,
       deviceId: String(subParentDialog.form.deviceId || '').trim() || undefined
     })
-    ElMessage.success(tp('已创建主设备'))
+    ElMessage.success(tp('已登记设备'))
     await refreshBizDevices()
     subParentDialog.visible = false
-    const created = res?.data || mainProductDevices.value.find(d => d.deviceName === deviceName) || mainProductDevices.value[0]
-    if (subParentDialog.mode === 'gateway') gatewayDialog.form.deviceId = created?.deviceId || ''
-    else if (created) openSubDeviceDrawerFor(created)
   } finally {
     subParentDialog.saving = false
   }
 }
 
 async function refreshBizDevices() {
-  const targetId = productId.value
-  const seq = loadSeq
+  const targetWorkingId = activeWorkingProductId.value
+  const seq = workingLoadSeq
   const [devRes, allDevRes] = await Promise.allSettled([
-    listIotDevices({ productId: targetId }),
+    listIotDevices({ productId: targetWorkingId }),
     listIotDevices()
   ])
-  if (seq !== loadSeq || targetId !== productId.value) return
-  if (devRes.status === 'fulfilled') productDevices.value = devRes.value?.data || []
+  if (seq !== workingLoadSeq || targetWorkingId !== activeWorkingProductId.value) return
+  if (devRes.status === 'fulfilled') workingDevices.value = devRes.value?.data || []
   if (allDevRes.status === 'fulfilled') allTenantDevices.value = allDevRes.value?.data || []
-  if (activeBizDeviceId.value && !bizSelectableDevices.value.some(d => d.deviceId === activeBizDeviceId.value)) {
-    activeBizDeviceId.value = ''
-    feedForm.deviceId = ''
-  }
 }
 
 function switchBizChannel(ch) {
+  if (ch !== 'record' || recordStage.value !== 'feed') {
+    clearFeedTimer()
+    feedIntervalSeconds.value = 0
+  }
   bizChannel.value = ch
   selectedProtocol.value = ch === 'file' ? 'oss_signed' : (ch === 'av' ? 'av_vlstream' : 'mqtt')
+  if (ch === 'file') void refreshFileRecords()
 }
 
 function selectStage(stage) {
-  if (bizChannel.value === 'record') recordStage.value = stage
-  else if (bizChannel.value === 'file') fileStage.value = stage
-  else avStage.value = stage
+  if (bizChannel.value === 'record') {
+    if (stage !== 'feed') {
+      clearFeedTimer()
+      feedIntervalSeconds.value = 0
+    }
+    recordStage.value = stage
+  } else if (bizChannel.value === 'file') {
+    fileStage.value = stage
+    if (stage === 'from') void refreshFileRecords()
+  } else {
+    avStage.value = stage
+  }
+}
+
+async function refreshFileRecords() {
+  const targetId = activeWorkingProductId.value
+  if (!targetId) return
+  fileRecordsLoading.value = true
+  try {
+    const res = await listIotProductFiles(targetId)
+    fileRecords.value = Array.isArray(res?.data) ? res.data : []
+  } catch {
+    fileRecords.value = []
+  } finally {
+    fileRecordsLoading.value = false
+  }
+}
+
+function triggerRealFileUpload() {
+  realFileInputRef.value?.click()
+}
+
+function triggerQuickValidateFile() {
+  quickValidateFileInputRef.value?.click()
+}
+
+async function submitProductFileUpload(file, validateOnlyOverride = null) {
+  const targetId = activeWorkingProductId.value
+  if (!targetId || !file) return null
+  const form = new FormData()
+  form.append('file', file)
+  if (fileUploadForm.deviceId) form.append('deviceId', fileUploadForm.deviceId)
+  if (fileUploadForm.allowedExtensions.trim()) form.append('allowedExtensions', fileUploadForm.allowedExtensions.trim())
+  form.append('maxSizeMb', String(fileUploadForm.maxSizeMb || 50))
+  const validateOnly = validateOnlyOverride !== null ? validateOnlyOverride : Boolean(fileUploadForm.validateOnly)
+  form.append('validateOnly', validateOnly ? 'true' : 'false')
+  fileUploading.value = true
+  try {
+    const res = await uploadIotProductFile(targetId, form)
+    const rec = res?.data || null
+    await refreshFileRecords()
+    return rec
+  } finally {
+    fileUploading.value = false
+  }
+}
+
+async function onRealFileSelected(event) {
+  const file = event.target?.files?.[0]
+  if (event.target) event.target.value = ''
+  if (!file) return
+  try {
+    const rec = await submitProductFileUpload(file)
+    if (rec) {
+      ElMessage.success(rec.validateOnly ? tp('文件校验通过（SHA-256 已生成）') : `${tp('文件已上传')}: ${rec.fileName} (${rec.storageBackend})`)
+    }
+  } catch (err) {
+    ElMessage.error(err?.response?.data?.msg || err?.message || tp('文件上传失败'))
+  }
+}
+
+async function onQuickValidateFileSelected(event) {
+  const file = event.target?.files?.[0]
+  if (event.target) event.target.value = ''
+  if (!file) return
+  try {
+    const rec = await submitProductFileUpload(file, true)
+    fileFeedResult.value = rec
+    ElMessage.success(tp('文件完整性校验完成'))
+  } catch (err) {
+    fileFeedResult.value = { error: err?.response?.data?.msg || err?.message || tp('文件校验失败') }
+  }
+}
+
+async function handleDeleteFileRecord(fileId) {
+  await deleteIotProductFile(activeWorkingProductId.value, fileId)
+  fileRecords.value = fileRecords.value.filter(item => item.id !== fileId)
+  ElMessage.success(tp('文件记录已删除'))
 }
 
 function triggerCoverUpload() {
   coverInputRef.value?.click()
 }
 
-function onCoverFileSelected(event) {
+async function onCoverFileSelected(event) {
   const file = event.target?.files?.[0]
   if (event.target) event.target.value = ''
   if (!file) return
-  if (!['image/jpeg', 'image/png'].includes(file.type)) {
-    ElMessage.warning(tp('仅支持 JPG / JPEG / PNG 格式图片'))
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    ElMessage.warning(tp('仅支持 JPG / JPEG / PNG / WEBP 格式图片'))
     return
   }
   if (file.size > 5 * 1024 * 1024) {
     ElMessage.warning(tp('图片大小不能超过 5MB'))
     return
   }
-  const reader = new FileReader()
-  reader.onload = () => {
-    if (typeof reader.result === 'string' && coverImages.value.length < 5) {
-      coverImages.value.push(reader.result)
-    }
+  if (coverImages.value.length >= 5) {
+    ElMessage.warning(tp('最多上传 5 张介绍图'))
+    return
   }
-  reader.readAsDataURL(file)
+  try {
+    const res = await uploadIotProductMedia('cover', file)
+    const refUrl = res?.data?.previewUrl || res?.data?.storageRef
+    if (refUrl) {
+      coverImages.value.push(refUrl)
+      ElMessage.success(tp('介绍图已上传'))
+    }
+  } catch (err) {
+    ElMessage.error(err?.response?.data?.msg || err?.message || tp('介绍图上传失败'))
+  }
 }
 
 function removeCoverImage(idx) {
@@ -4320,79 +4779,183 @@ function triggerIconUpload() {
   iconInputRef.value?.click()
 }
 
-function onIconFileSelected(event) {
+async function onIconFileSelected(event) {
   const file = event.target?.files?.[0]
   if (event.target) event.target.value = ''
   if (!file) return
-  if (!['image/jpeg', 'image/png'].includes(file.type)) {
-    ElMessage.warning(tp('仅支持 JPG / JPEG / PNG 格式图片'))
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    ElMessage.warning(tp('仅支持 JPG / JPEG / PNG / WEBP 格式图片'))
     return
   }
   if (file.size > 2 * 1024 * 1024) {
     ElMessage.warning(tp('图标大小不能超过 2MB'))
     return
   }
-  const reader = new FileReader()
-  reader.onload = () => {
-    if (typeof reader.result === 'string') {
-      product.value.iconUrl = reader.result
+  try {
+    const res = await uploadIotProductMedia('icon', file)
+    const refUrl = res?.data?.previewUrl || res?.data?.storageRef
+    if (refUrl) {
+      mainProduct.value.iconUrl = refUrl
+      ElMessage.success(tp('图标已上传'))
     }
+  } catch (err) {
+    ElMessage.error(err?.response?.data?.msg || err?.message || tp('图标上传失败'))
   }
-  reader.readAsDataURL(file)
 }
 
 function selectPresetIcon(key) {
-  product.value.iconUrl = key
+  mainProduct.value.iconUrl = key
   iconLibraryDialog.visible = false
 }
 
-function handleAiPickIcon() {
-  const haystack = `${product.value?.name || ''} ${product.value?.description || ''} ${product.value?.nodeType || ''} ${selectedTraits.value.join(' ')}`.toLowerCase()
-  let picked = 'icon:grid'
-  if (haystack.includes('传感器') || haystack.includes('温度') || haystack.includes('湿度') || haystack.includes('环境') || haystack.includes('sensor')) {
-    picked = 'icon:sensor'
-  } else if (haystack.includes('云台') || haystack.includes('球机') || haystack.includes('ptz') || selectedTraits.value.includes('ptz_control')) {
-    picked = 'icon:ptz'
-  } else if (haystack.includes('开关') || haystack.includes('插座') || haystack.includes('继电') || haystack.includes('switch')) {
-    picked = 'icon:switch'
-  } else if (haystack.includes('网关') || product.value?.nodeType === 'GATEWAY') {
-    picked = 'icon:gateway'
-  } else if (haystack.includes('算力') || haystack.includes('边缘') || haystack.includes('盒子') || haystack.includes('ai')) {
-    picked = 'icon:cpu'
-  } else if (haystack.includes('大屏') || haystack.includes('终端') || haystack.includes('显示')) {
-    picked = 'icon:monitor'
-  } else if (haystack.includes('摄像') || haystack.includes('视频') || selectedTraits.value.includes('video_stream')) {
-    picked = 'icon:camera'
+async function handleAiPickIcon() {
+  if (aiRecommendingIcon.value) return
+  const mainTraits = isEditingSubModel.value ? [] : selectedTraits.value
+  if (!String(mainProduct.value?.name || '').trim() && !String(mainProduct.value?.description || '').trim()) {
+    ElMessage.warning(tp('请先填写物模型名称或简介后再使用 AI 推荐图标'))
+    return
   }
-  product.value.iconUrl = picked
-  const preset = iconPresets.find(i => i.key === picked)
-  ElMessage.success(`${tp('AI 已推荐并应用图标')}：${tp(preset?.label || '通用物模型')}`)
+  aiRecommendingIcon.value = true
+  try {
+    const res = await recommendIotProductIconWithOortCloud({
+      name: mainProduct.value?.name || '',
+      category: mainProduct.value?.category || '',
+      nodeType: mainProduct.value?.nodeType || '',
+      protocolType: mainProduct.value?.protocolType || '',
+      description: mainProduct.value?.description || '',
+      traitCodes: mainTraits
+    })
+    const picked = res?.data?.iconKey
+    if (!picked) {
+      throw new Error(tp('未获取到有效的 AI 推荐图标'))
+    }
+    mainProduct.value.iconUrl = picked
+    const preset = iconPresets.find(i => i.key === picked)
+    const reason = res?.data?.reason ? `：${res.data.reason}` : ''
+    const modelTag = res?.data?.modelName ? ` (${res.data.modelName})` : ''
+    ElMessage.success(`${tp('AI 已推荐')}「${tp(preset?.label || picked)}」${reason}${modelTag}`)
+  } catch (err) {
+    const msg = String(err?.message || '')
+    ElMessage.warning(
+      msg.includes('OortCloud')
+        ? tp('请先点击右上角 OortCloud 完成登录授权，或在「大模型管理」中授权 OortCloud')
+        : (msg || tp('AI 图标推荐失败'))
+    )
+  } finally {
+    aiRecommendingIcon.value = false
+  }
 }
 
-function appendDetailSnippet(snippet) {
-  detailUndoStack.value.push(product.value.detailHtml || '')
-  if (detailUndoStack.value.length > 20) detailUndoStack.value.shift()
+function pushDetailUndoSnapshot(prev) {
+  if (detailUndoStack.value[detailUndoStack.value.length - 1] === prev) return
+  detailUndoStack.value.push(prev)
+  if (detailUndoStack.value.length > 30) detailUndoStack.value.shift()
   detailRedoStack.value = []
-  product.value.detailHtml = `${product.value.detailHtml || ''}${snippet}`
 }
+
+function onDetailHtmlInput() {
+  clearTimeout(detailInputDebounceTimer)
+  detailInputDebounceTimer = setTimeout(() => {
+    commitDetailHistorySnapshot()
+  }, 400)
+}
+
+function commitDetailHistorySnapshot() {
+  const current = mainProduct.value.detailHtml || ''
+  if (current !== lastDetailCommittedText) {
+    pushDetailUndoSnapshot(lastDetailCommittedText)
+    lastDetailCommittedText = current
+  }
+}
+
+function applyDetailFormat(mode) {
+  detailPreviewMode.value = false
+  const el = detailHtmlInputRef.value
+  const current = mainProduct.value.detailHtml || ''
+  pushDetailUndoSnapshot(current)
+  const start = el && typeof el.selectionStart === 'number' ? el.selectionStart : current.length
+  const end = el && typeof el.selectionEnd === 'number' ? el.selectionEnd : current.length
+  const selected = current.slice(start, end)
+  let wrapped = selected
+  let cursorOffset = 0
+  if (mode === 'bold') {
+    wrapped = `**${selected || '加粗文本'}**`
+  } else if (mode === 'italic') {
+    wrapped = `*${selected || '斜体文本'}*`
+  } else if (mode === 'underline') {
+    wrapped = `<u>${selected || '下划线文本'}</u>`
+  } else if (mode === 'strike') {
+    wrapped = `~~${selected || '删除线文本'}~~`
+  } else if (mode === 'h2') {
+    wrapped = `\n## ${selected || '章节标题'}\n`
+  } else if (mode === 'list') {
+    const lines = (selected || '列表项说明').split(/\r?\n/).map(line => (line.startsWith('- ') ? line : `- ${line}`))
+    wrapped = `\n${lines.join('\n')}\n`
+  } else if (mode === 'link') {
+    const label = selected || '链接文字'
+    wrapped = `[${label}](https://example.com)`
+  } else if (mode === 'code') {
+    wrapped = `\`${selected || '字段标识'}\``
+  }
+  const nextText = `${current.slice(0, start)}${wrapped}${current.slice(end)}`
+  mainProduct.value.detailHtml = nextText
+  lastDetailCommittedText = nextText
+  cursorOffset = start + wrapped.length
+  if (el) {
+    requestAnimationFrame(() => {
+      el.focus()
+      el.setSelectionRange(cursorOffset, cursorOffset)
+    })
+  }
+}
+
+function escapeHtml(raw) {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+const renderedDetailHtml = computed(() => {
+  const escaped = escapeHtml(mainProduct.value?.detailHtml || '')
+  if (!escaped.trim()) return `<span style="color:#94a3b8">${escapeHtml(tp('暂无详细介绍内容'))}</span>`
+  return escaped
+    .replace(/^##\s+(.+)$/gm, '<h3 style="margin:8px 0 4px;font-size:15px">$1</h3>')
+    .replace(/&lt;u&gt;([\s\S]*?)&lt;\/u&gt;/g, '<u>$1</u>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/~~([^~]+)~~/g, '<s>$1</s>')
+    .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+    .replace(/`([^`]+)`/g, '<code style="background:#eef2ff;padding:1px 4px;border-radius:4px">$1</code>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/^- (.+)$/gm, '<div style="padding-left:14px">• $1</div>')
+    .replace(/\r?\n/g, '<br />')
+})
 
 function undoDetailHtml() {
   if (!detailUndoStack.value.length) return
-  detailRedoStack.value.push(product.value.detailHtml || '')
-  product.value.detailHtml = detailUndoStack.value.pop()
+  const current = mainProduct.value.detailHtml || ''
+  detailRedoStack.value.push(current)
+  const prev = detailUndoStack.value.pop()
+  mainProduct.value.detailHtml = prev
+  lastDetailCommittedText = prev
 }
 
 function redoDetailHtml() {
   if (!detailRedoStack.value.length) return
-  detailUndoStack.value.push(product.value.detailHtml || '')
-  product.value.detailHtml = detailRedoStack.value.pop()
+  const current = mainProduct.value.detailHtml || ''
+  detailUndoStack.value.push(current)
+  const next = detailRedoStack.value.pop()
+  mainProduct.value.detailHtml = next
+  lastDetailCommittedText = next
 }
 
 function clearDetailHtml() {
-  if (!product.value.detailHtml) return
-  detailUndoStack.value.push(product.value.detailHtml)
-  detailRedoStack.value = []
-  product.value.detailHtml = ''
+  if (!mainProduct.value.detailHtml) return
+  pushDetailUndoSnapshot(mainProduct.value.detailHtml)
+  mainProduct.value.detailHtml = ''
+  lastDetailCommittedText = ''
 }
 
 function findPropIndex(row, fallback = 0) {
@@ -4477,7 +5040,7 @@ function openEditorViewTarget(card) {
   if (card.target.tab) activeTab.value = card.target.tab
   if (card.target.channel) switchBizChannel(card.target.channel)
   if (card.key === 'av') {
-    avStage.value = productDevices.value.length ? 'feed' : 'from'
+    avStage.value = workingDevices.value.length ? 'feed' : 'from'
     avFeedSubTab.value = 'channel'
   } else if (card.target.stage) {
     selectStage(card.target.stage)
@@ -4499,7 +5062,7 @@ function handleViewCardClick(card) {
 function exportSchemaView(card) {
   const payload = buildSchemaViewExportPayload({
     card,
-    product: product.value,
+    product: workingProduct.value,
     currentModel: currentModel.value,
     tsl: tsl.value,
     baseFieldDefs: DETAIL_BASE_FIELDS
@@ -4508,7 +5071,7 @@ function exportSchemaView(card) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = `${product.value.productKey || 'model'}-${card.key}-schema.json`
+  a.download = `${workingProduct.value.productKey || 'model'}-${card.key}-schema.json`
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)
@@ -4602,7 +5165,7 @@ function applyPresetProtocol(key) {
     protoTags.value = [
       buildProtoToken('head', 'H:', '', '+NVn:3', true),
       buildProtoToken('sep', 'S:', '', ',', true),
-      buildProtoToken('data', 'DEC[', '', '2]|AB', true),
+      buildProtoToken('data', 'STR?', '', '', false),
       buildProtoToken('tail', 'TE:', '', '0D0A', true)
     ]
   } else if (key === 'HEX_CRC16') {
@@ -4621,7 +5184,7 @@ async function saveProtoTagsAsCodec() {
     ElMessage.warning(tp('请先添加协议标签序列'))
     return
   }
-  await saveIotCodec(productId.value, {
+  await saveIotCodec(activeWorkingProductId.value, {
     name: `${tp('协议标签解析规则')} (${selectedProtocol.value})`,
     codecType: 'TAG_RULE',
     direction: 'UP',
@@ -4630,7 +5193,7 @@ async function saveProtoTagsAsCodec() {
     mappingJson: String(dryRun.mappingJson || '').trim() || '{}'
   })
   ElMessage.success(tp('协议标签规则已保存并同步到解释器'))
-  const res = await listIotCodecs(productId.value)
+  const res = await listIotCodecs(activeWorkingProductId.value)
   codecs.value = res?.data || []
 }
 
@@ -4668,9 +5231,25 @@ function confirmBatchTags() {
 }
 
 async function copyText(txt) {
+  const value = String(txt ?? '')
   try {
-    await navigator.clipboard.writeText(txt)
-    ElMessage.success(tp('已复制到剪贴板'))
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(value)
+      ElMessage.success(tp('已复制到剪贴板'))
+      return
+    }
+  } catch { /* fall through to textarea fallback */ }
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = value
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(ta)
+    if (ok) ElMessage.success(tp('已复制到剪贴板'))
+    else ElMessage.info(tp('请手动复制预览内容'))
   } catch {
     ElMessage.info(tp('请手动复制预览内容'))
   }
@@ -4682,10 +5261,17 @@ function resetModelState() {
   feedFreqPopoverVisible.value = false
   loadedProductId.value = ''
   loadError.value = ''
+  loadedWorkingProductId.value = ''
+  workingLoadError.value = ''
   savingDraft.value = false
   publishing.value = false
   savingInfo.value = false
-  product.value = {}
+  detailsExpanded.value = false
+  traitsExpanded.value = false
+  mainProduct.value = {}
+  workingProduct.value = {}
+  mainDetailBaseline.value = ''
+  workingBaseline.value = ''
   currentModel.value = null
   coverImages.value = []
   detailUndoStack.value = []
@@ -4695,10 +5281,13 @@ function resetModelState() {
   selectedTraits.value = []
   propKeyword.value = ''
   selectedPropRows.value = []
-  productDevices.value = []
-  activeBizDeviceId.value = ''
+  workingDevices.value = []
+  allTenantDevices.value = []
+  activeSubProductId.value = ''
+  workingSwitching.value = false
+  subModels.value = []
+  allProductsForSub.value = []
   codecs.value = []
-  gateways.value = []
   triggers.value = []
   referencedTriggers.value = []
   selectedTriggerRows.value = []
@@ -4740,15 +5329,14 @@ function resetModelState() {
   webhookDialog.visible = false
   ossRouteDialog.visible = false
   codecDialog.visible = false
-  gatewayDialog.visible = false
-  gatewaySimDialog.visible = false
   restreamDialog.visible = false
   mqDialog.visible = false
   dbDialog.visible = false
   ddlPreviewDialog.visible = false
   northboundDialog.visible = false
   nbSecretModal.visible = false
-  subDeviceDrawer.visible = false
+  addSubModelDialog.visible = false
+  subModelMoreDialog.visible = false
   subParentDialog.visible = false
 }
 
@@ -4759,55 +5347,43 @@ async function loadAll() {
   loading.value = true
   loadError.value = ''
   try {
-    const [tslRes, traitsRes, devRes, allDevRes, codecRes, gwRes, trigRes, refTrigRes, schedRes, routeRes, nbRes, docRes, avRes] = await Promise.allSettled([
+    const [tslRes, traitsRes, allDevRes, subModelRes] = await Promise.allSettled([
       getIotProductTsl(targetId),
       listIotTraits(),
-      listIotDevices({ productId: targetId }),
       listIotDevices(),
-      listIotCodecs(targetId),
-      listIotGateways(targetId),
-      listIotTriggers(targetId),
-      listIotReferencedTriggers(targetId),
-      listIotSchedules(targetId),
-      listIotRoutes(targetId),
-      listNorthboundApps({ productId: targetId }),
-      getIotIntegrationDoc(targetId),
-      getIotVideoIntegration(targetId)
+      listIotProductSubModels(targetId)
     ])
     if (seq !== loadSeq || targetId !== productId.value) return false
+    let mainTslPayload = null
     if (tslRes.status === 'fulfilled' && tslRes.value?.data?.product?.id === targetId && tslRes.value.data.tsl) {
-      const payload = tslRes.value.data
-      product.value = payload.product || {}
-      product.value.protocolType = normalizeProtocolValue(product.value.protocolType)
-      currentModel.value = payload.currentModel || null
+      mainTslPayload = tslRes.value.data
+      mainProduct.value = {
+        ...(mainTslPayload.product || {}),
+        protocolType: normalizeProtocolValue(mainTslPayload.product?.protocolType)
+      }
       try {
-        const parsed = JSON.parse(product.value.coverImagesJson || '[]')
+        const parsed = JSON.parse(mainProduct.value.coverImagesJson || '[]')
         coverImages.value = Array.isArray(parsed) ? parsed.slice(0, 5) : []
       } catch {
         coverImages.value = []
       }
-      tsl.value = normalizeTslDocument(payload.tsl, DETAIL_BASE_FIELDS)
-      defaultViewKeys.value = getEditorDefaultViewKeys(tsl.value.viewConfig)
-      selectedTraits.value = Array.isArray(payload.traitCodes) ? payload.traitCodes : []
+      mainDetailBaseline.value = buildMainDetailSnapshot(mainProduct.value, coverImages.value)
       loadedProductId.value = targetId
       loadError.value = ''
-      rebuildFeedSampleJson()
     } else {
       const errReason = tslRes.status === 'rejected' ? tslRes.reason : null
       loadError.value = errReason?.response?.data?.msg || errReason?.message || tp('加载设备模型失败，为避免覆盖数据已暂停保存，请重新加载')
     }
     if (traitsRes.status === 'fulfilled') allTraits.value = traitsRes.value?.data || []
-    if (devRes.status === 'fulfilled') productDevices.value = devRes.value?.data || []
     if (allDevRes.status === 'fulfilled') allTenantDevices.value = allDevRes.value?.data || []
-    if (codecRes.status === 'fulfilled') codecs.value = codecRes.value?.data || []
-    if (gwRes.status === 'fulfilled') gateways.value = gwRes.value?.data || []
-    if (trigRes.status === 'fulfilled') triggers.value = trigRes.value?.data || []
-    if (refTrigRes.status === 'fulfilled') referencedTriggers.value = Array.isArray(refTrigRes.value?.data) ? refTrigRes.value.data : []
-    if (schedRes.status === 'fulfilled') schedules.value = schedRes.value?.data || []
-    if (routeRes.status === 'fulfilled') routes.value = routeRes.value?.data || []
-    if (nbRes.status === 'fulfilled') northboundApps.value = Array.isArray(nbRes.value?.data) ? nbRes.value.data : []
-    if (docRes.status === 'fulfilled') integrationDoc.value = docRes.value?.data || null
-    if (avRes.status === 'fulfilled') videoIntegration.value = avRes.value?.data || null
+    if (subModelRes.status === 'fulfilled') {
+      subModels.value = Array.isArray(subModelRes.value?.data) ? subModelRes.value.data : []
+    }
+    if (activeSubProductId.value && !subModels.value.some(item => item.subProductId === activeSubProductId.value)) {
+      activeSubProductId.value = ''
+    }
+    const targetWorkingId = activeWorkingProductId.value
+    await loadWorkingModel(targetWorkingId, targetWorkingId === targetId ? mainTslPayload : null)
     return loadedProductId.value === targetId && !loadError.value
   } finally {
     if (seq === loadSeq) {
@@ -4817,8 +5393,13 @@ async function loadAll() {
 }
 
 async function saveProductInfo() {
-  if (!canSaveModel.value) {
+  if (!canSaveMainInfo.value) {
     ElMessage.warning(tp('模型数据尚未加载完成，无法保存'))
+    return false
+  }
+  const cleanName = String(mainProduct.value?.name || '').trim()
+  if (!cleanName) {
+    ElMessage.warning(tp('请输入设备模型名称'))
     return false
   }
   if (savingInfo.value || savingDraft.value || publishing.value) return false
@@ -4827,9 +5408,21 @@ async function saveProductInfo() {
   const opSeq = ++persistOpSeq
   savingInfo.value = true
   try {
-    product.value.coverImagesJson = JSON.stringify(coverImages.value)
-    await updateIotProduct(targetId, product.value)
+    mainProduct.value.name = cleanName
+    mainProduct.value.coverImagesJson = JSON.stringify(coverImages.value)
+    const res = await updateIotProduct(targetId, mainProduct.value)
     if (targetId !== productId.value || seq !== loadSeq) return false
+    if (res?.data && typeof res.data === 'object') {
+      mainProduct.value = {
+        ...mainProduct.value,
+        ...res.data,
+        protocolType: normalizeProtocolValue(res.data.protocolType ?? mainProduct.value.protocolType)
+      }
+    }
+    mainDetailBaseline.value = buildMainDetailSnapshot(mainProduct.value, coverImages.value)
+    if (!isEditingSubModel.value) {
+      workingProduct.value = { ...workingProduct.value, ...mainProduct.value }
+    }
     ElMessage.success(tp('模型基本信息已保存'))
     return true
   } catch {
@@ -4883,14 +5476,15 @@ function rebuildFeedSampleJson() {
 }
 
 async function runAiGenerateTsl({ mode = 'MERGE', userHint = '', auto = false } = {}) {
-  if (!canSaveModel.value || aiGeneratingTsl.value || savingDraft.value || publishing.value) return
-  const modelName = String(product.value?.name || '').trim()
+  if (!canSaveWorkingModel.value || aiGeneratingTsl.value || savingDraft.value || publishing.value) return
+  const metaSource = isEditingSubModel.value ? workingProduct.value : mainProduct.value
+  const modelName = String(metaSource?.name || '').trim()
   if (!modelName) {
     if (!auto) ElMessage.warning(tp('请输入设备模型名称'))
     return
   }
-  const targetId = productId.value
-  const seq = loadSeq
+  const targetId = activeWorkingProductId.value
+  const seq = workingLoadSeq
   const opSeq = ++aiOpSeq
   aiGeneratingTsl.value = true
   aiTslError.value = ''
@@ -4899,17 +5493,17 @@ async function runAiGenerateTsl({ mode = 'MERGE', userHint = '', auto = false } 
     const res = await generateIotTslWithOortCloud({
       productId: targetId,
       name: modelName,
-      vendor: product.value?.vendor,
-      nodeType: product.value?.nodeType,
-      protocolType: product.value?.protocolType,
+      vendor: metaSource?.vendor,
+      nodeType: metaSource?.nodeType,
+      protocolType: metaSource?.protocolType,
       traitCodes: selectedTraits.value,
-      description: product.value?.description,
-      detailHtml: product.value?.detailHtml,
+      description: metaSource?.description,
+      detailHtml: metaSource?.detailHtml,
       userHint: String(userHint || '').trim() || undefined,
       existingTslJson: JSON.stringify(tsl.value || createEmptyTsl()),
       mode
     })
-    if (seq !== loadSeq || targetId !== productId.value) return
+    if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return
     const data = res?.data || {}
     if (data.tsl) {
       if (JSON.stringify(tsl.value) !== JSON.stringify(previousSnapshot)) {
@@ -4921,10 +5515,11 @@ async function runAiGenerateTsl({ mode = 'MERGE', userHint = '', auto = false } 
         tslJson: JSON.stringify(nextTsl),
         traitCodes: selectedTraits.value
       })
-      if (seq !== loadSeq || targetId !== productId.value) return
+      if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return
       aiTslUndoSnapshot.value = previousSnapshot
       tsl.value = nextTsl
       defaultViewKeys.value = getEditorDefaultViewKeys(tsl.value.viewConfig)
+      workingBaseline.value = buildWorkingModelSnapshot(tsl.value, selectedTraits.value)
       rebuildFeedSampleJson()
       applyPersistResponse(saveRes?.data, 'DRAFT')
       const counts = {
@@ -4945,7 +5540,7 @@ async function runAiGenerateTsl({ mode = 'MERGE', userHint = '', auto = false } 
       }
     }
   } catch (err) {
-    if (seq !== loadSeq || targetId !== productId.value) return
+    if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return
     const msg = String(err?.message || '')
     const friendly = msg.includes('OortCloud')
       ? tp('请先点击右上角 OortCloud 完成登录授权，或在「大模型管理」中授权 OortCloud')
@@ -4969,9 +5564,9 @@ async function submitManualAiTsl() {
 }
 
 async function undoAiGenerateTsl() {
-  if (!aiTslUndoSnapshot.value || !canSaveModel.value || aiGeneratingTsl.value || savingDraft.value || publishing.value) return
-  const targetId = productId.value
-  const seq = loadSeq
+  if (!aiTslUndoSnapshot.value || !canSaveWorkingModel.value || aiGeneratingTsl.value || savingDraft.value || publishing.value) return
+  const targetId = activeWorkingProductId.value
+  const seq = workingLoadSeq
   const opSeq = ++persistOpSeq
   const restored = normalizeTslDocument(cloneTslSnapshot(aiTslUndoSnapshot.value), DETAIL_BASE_FIELDS)
   savingDraft.value = true
@@ -4980,9 +5575,10 @@ async function undoAiGenerateTsl() {
       tslJson: JSON.stringify(restored),
       traitCodes: selectedTraits.value
     })
-    if (seq !== loadSeq || targetId !== productId.value) return
+    if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return
     tsl.value = restored
     defaultViewKeys.value = getEditorDefaultViewKeys(tsl.value.viewConfig)
+    workingBaseline.value = buildWorkingModelSnapshot(tsl.value, selectedTraits.value)
     rebuildFeedSampleJson()
     applyPersistResponse(saveRes?.data, 'DRAFT')
     aiTslUndoSnapshot.value = null
@@ -4998,9 +5594,9 @@ async function undoAiGenerateTsl() {
 }
 
 async function triggerAutoAiTslIfNeeded(forceFromCreate = false) {
-  if (loading.value || aiGeneratingTsl.value || !canSaveModel.value) return
-  const pid = String(product.value?.id || productId.value || '').trim()
-  const modelName = String(product.value?.name || '').trim()
+  if (loading.value || workingSwitching.value || aiGeneratingTsl.value || !canSaveWorkingModel.value) return
+  const pid = String(workingProduct.value?.id || activeWorkingProductId.value || '').trim()
+  const modelName = String(workingProduct.value?.name || '').trim()
   if (!pid || !modelName || autoAiTslTriggeredIds.has(pid)) return
   const isEmptyTsl =
     !(tsl.value?.properties?.length) &&
@@ -5012,27 +5608,30 @@ async function triggerAutoAiTslIfNeeded(forceFromCreate = false) {
 }
 
 async function handleGenerateDetailSummary() {
-  const modelName = String(product.value?.name || '').trim()
+  const modelName = String(mainProduct.value?.name || '').trim()
   if (!modelName) {
     ElMessage.warning(tp('请输入设备模型名称'))
     return
   }
+  const reqSeq = ++detailSummarySeq
   aiGeneratingSummary.value = true
   try {
     const res = await generateIotModelDescriptionWithOortCloud({
       name: modelName,
-      nodeType: product.value.nodeType,
-      protocolType: product.value.protocolType,
-      traitCodes: selectedTraits.value,
-      existingText: product.value.description,
+      nodeType: mainProduct.value.nodeType,
+      protocolType: mainProduct.value.protocolType,
+      traitCodes: isEditingSubModel.value ? [] : selectedTraits.value,
+      existingText: mainProduct.value.description,
       maxLength: 500,
       scene: 'DETAIL_SUMMARY'
     })
+    if (reqSeq !== detailSummarySeq) return
     if (res?.data?.text) {
-      product.value.description = res.data.text
+      mainProduct.value.description = res.data.text
       ElMessage.success(tp('已通过 OortCloud 生成描述'))
     }
   } catch (err) {
+    if (reqSeq !== detailSummarySeq) return
     const msg = String(err?.message || '')
     ElMessage.warning(
       msg.includes('OortCloud')
@@ -5040,16 +5639,24 @@ async function handleGenerateDetailSummary() {
         : (msg || tp('生成描述失败'))
     )
   } finally {
-    aiGeneratingSummary.value = false
+    if (reqSeq === detailSummarySeq) {
+      aiGeneratingSummary.value = false
+    }
   }
 }
 
 function buildTslPersistPayload() {
-  product.value.coverImagesJson = JSON.stringify(coverImages.value)
   tsl.value = normalizeTslDocument(tsl.value, DETAIL_BASE_FIELDS)
   defaultViewKeys.value = getEditorDefaultViewKeys(tsl.value.viewConfig)
+  if (isEditingSubModel.value) {
+    return {
+      tslJson: JSON.stringify(tsl.value),
+      traitCodes: selectedTraits.value
+    }
+  }
+  mainProduct.value.coverImagesJson = JSON.stringify(coverImages.value)
   return {
-    product: product.value,
+    product: mainProduct.value,
     tslJson: JSON.stringify(tsl.value),
     traitCodes: selectedTraits.value
   }
@@ -5057,10 +5664,19 @@ function buildTslPersistPayload() {
 
 function applyPersistResponse(data, fallbackState = '') {
   if (data?.product && typeof data.product === 'object') {
-    product.value = {
-      ...product.value,
+    const mergedWorking = {
+      ...workingProduct.value,
       ...data.product,
-      protocolType: normalizeProtocolValue(data.product.protocolType ?? product.value.protocolType)
+      protocolType: normalizeProtocolValue(data.product.protocolType ?? workingProduct.value.protocolType)
+    }
+    workingProduct.value = mergedWorking
+    if (!isEditingSubModel.value) {
+      mainProduct.value = {
+        ...mainProduct.value,
+        ...data.product,
+        protocolType: normalizeProtocolValue(data.product.protocolType ?? mainProduct.value.protocolType)
+      }
+      mainDetailBaseline.value = buildMainDetailSnapshot(mainProduct.value, coverImages.value)
     }
   }
   if (data?.currentModel && typeof data.currentModel === 'object') {
@@ -5073,29 +5689,42 @@ function applyPersistResponse(data, fallbackState = '') {
 }
 
 async function onTraitsChanged() {
+  const targetId = activeWorkingProductId.value
+  let prevTraits = []
+  try {
+    const parsed = JSON.parse(workingBaseline.value || '{}')
+    if (Array.isArray(parsed.traitCodes)) prevTraits = parsed.traitCodes
+  } catch { /* ignore */ }
   const ok = await saveAllDraft({ silent: true })
   if (ok) {
-    ElMessage.success(tp('草稿已保存'))
-    await loadAll()
+    ElMessage.success(isEditingSubModel.value ? `${tp('子设备')}「${activeSubLabel.value}」${tp('草稿已保存')}` : tp('草稿已保存'))
+    await loadWorkingModel(targetId)
+  } else {
+    selectedTraits.value = prevTraits
   }
 }
 
 async function saveAllDraft(options = {}) {
   const silent = Boolean(options && typeof options === 'object' && options.silent === true)
-  if (!canSaveModel.value) {
+  if (!canSaveWorkingModel.value) {
     if (!silent) ElMessage.warning(tp('模型数据尚未加载完成，无法保存'))
     return false
   }
   if (savingDraft.value || publishing.value || savingInfo.value) return false
-  const targetId = productId.value
-  const seq = loadSeq
+  const targetId = activeWorkingProductId.value
+  const seq = workingLoadSeq
   const opSeq = ++persistOpSeq
+  const wasSub = isEditingSubModel.value
+  const subLabel = activeSubLabel.value
   savingDraft.value = true
   try {
     const res = await saveIotProductTsl(targetId, buildTslPersistPayload())
-    if (targetId !== productId.value || seq !== loadSeq) return false
+    if (targetId !== activeWorkingProductId.value || seq !== workingLoadSeq) return false
     applyPersistResponse(res?.data, 'DRAFT')
-    if (!silent) ElMessage.success(tp('草稿已保存'))
+    workingBaseline.value = buildWorkingModelSnapshot(tsl.value, selectedTraits.value)
+    if (!silent) {
+      ElMessage.success(wasSub ? `${tp('子设备')}「${subLabel}」${tp('草稿已保存')}` : tp('草稿已保存'))
+    }
     return true
   } catch {
     return false
@@ -5107,21 +5736,24 @@ async function saveAllDraft(options = {}) {
 }
 
 async function handlePublish() {
-  if (!canSaveModel.value) {
+  if (!canSaveWorkingModel.value) {
     ElMessage.warning(tp('模型数据尚未加载完成，无法发布'))
     return false
   }
   if (publishing.value || savingDraft.value || savingInfo.value) return false
-  const targetId = productId.value
-  const seq = loadSeq
+  const targetId = activeWorkingProductId.value
+  const seq = workingLoadSeq
   const opSeq = ++persistOpSeq
+  const wasSub = isEditingSubModel.value
+  const subLabel = activeSubLabel.value
   publishing.value = true
   try {
     const res = await publishIotProductTsl(targetId, buildTslPersistPayload())
-    if (targetId !== productId.value || seq !== loadSeq) return false
+    if (targetId !== activeWorkingProductId.value || seq !== workingLoadSeq) return false
     applyPersistResponse(res?.data, 'PUBLISHED')
-    ElMessage.success(tp('物模型版本已发布'))
-    await loadAll()
+    workingBaseline.value = buildWorkingModelSnapshot(tsl.value, selectedTraits.value)
+    ElMessage.success(wasSub ? `${tp('子设备')}「${subLabel}」${tp('版本已发布')}` : tp('物模型版本已发布'))
+    await loadWorkingModel(targetId)
     return true
   } catch {
     return false
@@ -5426,7 +6058,15 @@ function confirmJumpToDeviceControl() {
     return
   }
   controlTargetDialog.visible = false
-  router.push({ name: 'IotDeviceDetail', params: { deviceId: targetId }, query: { section: controlTargetDialog.kind } })
+  const section = controlTargetDialog.kind === 'property' ? 'control' : controlTargetDialog.kind
+  router.push({
+    name: 'IotDeviceDetail',
+    params: { deviceId: targetId },
+    query: {
+      section,
+      ...(controlTargetDialog.targetIdentifier ? { target: controlTargetDialog.targetIdentifier } : {})
+    }
+  })
 }
 
 function parseJsonArraySafe(raw, fallback = []) {
@@ -5487,15 +6127,18 @@ async function onLinkageTargetChange(targetDeviceId) {
 }
 
 function openNorthboundDialog(row = null) {
-  northboundDialog.subscribeCurrent = row ? Boolean(row.subscribedToProduct) : true
+  northboundDialog.scopes = row
+    ? parseJsonArraySafe(row.scopesJson, ['iot:product:read', 'iot:device:read', 'iot:telemetry:read'])
+    : ['iot:product:read', 'iot:device:read', 'iot:telemetry:read']
   northboundDialog.form = row
     ? {
         id: row.id,
         appName: row.appName || '',
-        webhookUrl: row.webhookUrl || '',
+        rateLimitQps: Number(row.rateLimitQps || 20),
+        enabled: row.enabled == null ? 1 : Number(row.enabled),
         description: row.description || ''
       }
-    : { id: '', appName: '', webhookUrl: '', description: '' }
+    : { id: '', appName: '', rateLimitQps: 20, enabled: 1, description: '' }
   northboundDialog.visible = true
 }
 
@@ -5506,54 +6149,72 @@ async function submitNorthboundApp() {
   }
   northboundDialog.saving = true
   try {
+    const payload = {
+      appName: northboundDialog.form.appName.trim(),
+      scopesJson: JSON.stringify(northboundDialog.scopes || []),
+      rateLimitQps: Number(northboundDialog.form.rateLimitQps || 20),
+      enabled: Number(northboundDialog.form.enabled ?? 1),
+      description: northboundDialog.form.description?.trim() || ''
+    }
     if (northboundDialog.form.id) {
-      await updateNorthboundApp(northboundDialog.form.id, {
-        appName: northboundDialog.form.appName.trim(),
-        webhookUrl: northboundDialog.form.webhookUrl?.trim() || '',
-        description: northboundDialog.form.description?.trim() || ''
-      })
-      await toggleNorthboundAppSubscription(northboundDialog.form.id, productId.value, northboundDialog.subscribeCurrent)
-      ElMessage.success(tp('北向凭证已更新'))
+      await updateOpenApp(northboundDialog.form.id, payload)
+      ElMessage.success(tp('开放平台凭证已更新'))
     } else {
-      const res = await createNorthboundApp({
-        appName: northboundDialog.form.appName.trim(),
-        webhookUrl: northboundDialog.form.webhookUrl?.trim() || '',
-        description: northboundDialog.form.description?.trim() || '',
-        subscribedProductIds: northboundDialog.subscribeCurrent ? [productId.value] : []
-      })
+      const res = await createOpenApp(payload)
       const created = res?.data || {}
       nbSecretModal.appKey = created.appKey || ''
-      nbSecretModal.plainAppSecret = created.plainAppSecret || ''
+      nbSecretModal.plainAppSecret = created.appSecret || created.plainAppSecret || ''
       nbSecretModal.visible = true
-      ElMessage.success(tp('北向凭证已创建'))
+      ElMessage.success(tp('开放平台凭证已创建'))
     }
     northboundDialog.visible = false
-    const listRes = await listNorthboundApps({ productId: productId.value })
+    const listRes = await listOpenApps()
     northboundApps.value = Array.isArray(listRes?.data) ? listRes.data : []
   } finally {
     northboundDialog.saving = false
   }
 }
 
-async function handleToggleNorthboundSub(row, subscribed) {
-  await toggleNorthboundAppSubscription(row.id, productId.value, Boolean(subscribed))
-  row.subscribedToProduct = Boolean(subscribed)
-  ElMessage.success(subscribed ? tp('已启用当前模型北向订阅') : tp('已取消当前模型北向订阅'))
+async function handleToggleOpenAppEnabled(row, enabledBool) {
+  const nextVal = enabledBool ? 1 : 0
+  await updateOpenApp(row.id, { enabled: nextVal })
+  row.enabled = nextVal
+  row.revision = Number(row.revision || 1) + 1
+  ElMessage.success(enabledBool ? tp('已启用该凭证') : tp('已禁用该凭证'))
+}
+
+async function handleLiveTestOpenApp(row) {
+  openAppTestLoadingId.value = row.id
+  openAppTestResult.value = null
+  try {
+    const res = await testOpenAppLive(row.id, { method: 'GET', path: '/open/v1/iot/products' })
+    openAppTestResult.value = { path: '/open/v1/iot/products', ...(res?.data || {}) }
+  } catch (err) {
+    openAppTestResult.value = {
+      status: err?.response?.status || 500,
+      path: '/open/v1/iot/products',
+      error: err?.response?.data?.msg || err?.message || tp('验签自测失败')
+    }
+  } finally {
+    openAppTestLoadingId.value = ''
+  }
 }
 
 async function handleRotateNorthboundSecret(row) {
-  const res = await rotateNorthboundAppSecret(row.id)
+  const res = await rotateOpenAppSecret(row.id)
   const rotated = res?.data || {}
   nbSecretModal.appKey = rotated.appKey || row.appKey
-  nbSecretModal.plainAppSecret = rotated.plainAppSecret || ''
+  nbSecretModal.plainAppSecret = rotated.appSecret || rotated.plainAppSecret || ''
   nbSecretModal.visible = true
+  const listRes = await listOpenApps()
+  northboundApps.value = Array.isArray(listRes?.data) ? listRes.data : []
   ElMessage.success(tp('密钥轮换成功'))
 }
 
 async function handleDeleteNorthboundApp(id) {
-  await deleteNorthboundApp(id)
+  await deleteOpenApp(id)
   northboundApps.value = northboundApps.value.filter(item => item.id !== id)
-  ElMessage.success(tp('北向凭证已删除'))
+  ElMessage.success(tp('开放平台凭证已删除'))
 }
 
 function openTriggerDialog(enableLinkage = false, row = null) {
@@ -5575,7 +6236,8 @@ function openTriggerDialog(enableLinkage = false, row = null) {
         cooldownSeconds: row.cooldownSeconds ?? 60,
         enabled: row.enabled ?? 1,
         linkageTargetDeviceId: row.linkageTargetDeviceId || '',
-        linkageServiceIdentifier: row.linkageServiceIdentifier || ''
+        linkageServiceIdentifier: row.linkageServiceIdentifier || '',
+        linkageParamsJson: row.linkageParamsJson || '{}'
       }
     : {
         id: '',
@@ -5589,7 +6251,8 @@ function openTriggerDialog(enableLinkage = false, row = null) {
         cooldownSeconds: 60,
         enabled: 1,
         linkageTargetDeviceId: '',
-        linkageServiceIdentifier: ''
+        linkageServiceIdentifier: '',
+        linkageParamsJson: '{}'
       }
   if (triggerDialog.form.linkageTargetDeviceId) {
     void onLinkageTargetChange(triggerDialog.form.linkageTargetDeviceId)
@@ -5602,16 +6265,20 @@ function onTriggerSelectionChange(rows) {
 }
 
 async function reloadTriggers() {
-  const res = await listIotTriggers(productId.value)
+  const targetId = activeWorkingProductId.value
+  const seq = workingLoadSeq
+  const res = await listIotTriggers(targetId)
+  if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return
   triggers.value = res?.data || []
 }
 
 async function submitTrigger() {
+  const targetId = activeWorkingProductId.value
   const contacts = triggerDialog.contactsText
     .split(/[,，、\s]+/)
     .map(s => s.trim())
     .filter(Boolean)
-  await saveIotTrigger(productId.value, {
+  await saveIotTrigger(targetId, {
     ...triggerDialog.form,
     id: triggerDialog.form.id || undefined,
     notifyContactsJson: JSON.stringify(contacts),
@@ -5624,7 +6291,7 @@ async function submitTrigger() {
 }
 
 async function toggleTriggerEnabled(row, enabledBool) {
-  await saveIotTrigger(productId.value, {
+  await saveIotTrigger(activeWorkingProductId.value, {
     ...row,
     enabled: enabledBool ? 1 : 0
   })
@@ -5635,7 +6302,7 @@ async function toggleTriggerEnabled(row, enabledBool) {
 async function batchToggleTriggers(enabledVal) {
   if (!selectedTriggerRows.value.length) return
   for (const row of selectedTriggerRows.value) {
-    await saveIotTrigger(productId.value, { ...row, enabled: enabledVal })
+    await saveIotTrigger(activeWorkingProductId.value, { ...row, enabled: enabledVal })
   }
   ElMessage.success(enabledVal ? tp('已批量开启触发器') : tp('已批量关闭触发器'))
   await reloadTriggers()
@@ -5644,7 +6311,7 @@ async function batchToggleTriggers(enabledVal) {
 async function batchDeleteTriggers() {
   if (!selectedTriggerRows.value.length) return
   for (const row of selectedTriggerRows.value) {
-    await deleteIotTrigger(productId.value, row.id)
+    await deleteIotTrigger(activeWorkingProductId.value, row.id)
   }
   selectedTriggerRows.value = []
   ElMessage.success(tp('已批量删除触发器'))
@@ -5652,13 +6319,13 @@ async function batchDeleteTriggers() {
 }
 
 async function removeTrigger(id) {
-  await deleteIotTrigger(productId.value, id)
+  await deleteIotTrigger(activeWorkingProductId.value, id)
   triggers.value = triggers.value.filter(item => item.id !== id)
 }
 
 async function openAlarmLogsDrawer() {
   alarmDrawer.keyword = ''
-  const res = await listIotAlarmLogs(productId.value)
+  const res = await listIotAlarmLogs(activeWorkingProductId.value)
   alarmDrawer.logs = res?.data || []
   alarmDrawer.visible = true
 }
@@ -5706,7 +6373,7 @@ function onSelectSchedulePhrase(phrase) {
 
 async function handleGenerateScheduleDescription() {
   const taskName = String(scheduleDialog.form.name || '').trim()
-  const modelName = String(product.value?.name || taskName || '').trim()
+  const modelName = String(workingProduct.value?.name || taskName || '').trim()
   if (!modelName) {
     ElMessage.warning(tp('请先输入任务名称'))
     return
@@ -5715,8 +6382,8 @@ async function handleGenerateScheduleDescription() {
   try {
     const res = await generateIotModelDescriptionWithOortCloud({
       name: `${modelName} · ${taskName || tp('定时任务')}`,
-      nodeType: product.value.nodeType,
-      protocolType: product.value.protocolType,
+      nodeType: workingProduct.value.nodeType,
+      protocolType: workingProduct.value.protocolType,
       traitCodes: selectedTraits.value,
       existingText: scheduleDialog.form.description,
       maxLength: 200,
@@ -5743,12 +6410,15 @@ function onScheduleSelectionChange(rows) {
 }
 
 async function reloadSchedules() {
-  const res = await listIotSchedules(productId.value)
+  const targetId = activeWorkingProductId.value
+  const seq = workingLoadSeq
+  const res = await listIotSchedules(targetId)
+  if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return
   schedules.value = res?.data || []
 }
 
 async function submitSchedule() {
-  await saveIotSchedule(productId.value, {
+  await saveIotSchedule(activeWorkingProductId.value, {
     ...scheduleDialog.form,
     id: scheduleDialog.form.id || undefined,
     startTime: scheduleDialog.form.startTime || null,
@@ -5760,7 +6430,7 @@ async function submitSchedule() {
 }
 
 async function toggleScheduleEnabled(row, enabledBool) {
-  await saveIotSchedule(productId.value, {
+  await saveIotSchedule(activeWorkingProductId.value, {
     ...row,
     enabled: enabledBool ? 1 : 0
   })
@@ -5771,7 +6441,7 @@ async function toggleScheduleEnabled(row, enabledBool) {
 async function batchToggleSchedules(enabledVal) {
   if (!selectedScheduleRows.value.length) return
   for (const row of selectedScheduleRows.value) {
-    await saveIotSchedule(productId.value, { ...row, enabled: enabledVal })
+    await saveIotSchedule(activeWorkingProductId.value, { ...row, enabled: enabledVal })
   }
   ElMessage.success(enabledVal ? tp('已批量开启定时任务') : tp('已批量关闭定时任务'))
   await reloadSchedules()
@@ -5780,7 +6450,7 @@ async function batchToggleSchedules(enabledVal) {
 async function batchDeleteSchedules() {
   if (!selectedScheduleRows.value.length) return
   for (const row of selectedScheduleRows.value) {
-    await deleteIotSchedule(productId.value, row.id)
+    await deleteIotSchedule(activeWorkingProductId.value, row.id)
   }
   selectedScheduleRows.value = []
   ElMessage.success(tp('已批量删除定时任务'))
@@ -5788,12 +6458,12 @@ async function batchDeleteSchedules() {
 }
 
 async function removeSchedule(id) {
-  await deleteIotSchedule(productId.value, id)
+  await deleteIotSchedule(activeWorkingProductId.value, id)
   schedules.value = schedules.value.filter(item => item.id !== id)
 }
 
 async function handleRunScheduleNow(row) {
-  const res = await runIotScheduleNow(productId.value, row.id)
+  const res = await runIotScheduleNow(activeWorkingProductId.value, row.id)
   const created = Array.isArray(res?.data) ? res.data : []
   ElMessage.success(`${tp('已触发立即执行，生成日志')} ${created.length} ${tp('条')}`)
   await openScheduleLogsDrawer()
@@ -5803,7 +6473,7 @@ async function openScheduleLogsDrawer() {
   scheduleLogDrawer.visible = true
   scheduleLogDrawer.loading = true
   try {
-    const res = await listIotScheduleLogs(productId.value)
+    const res = await listIotScheduleLogs(activeWorkingProductId.value)
     scheduleLogDrawer.logs = Array.isArray(res?.data) ? res.data : []
   } finally {
     scheduleLogDrawer.loading = false
@@ -5816,19 +6486,26 @@ function openWebhookDialog(row = null) {
   webhookDialog.id = isEdit ? row.id : ''
   webhookDialog.name = isEdit ? (row.name || '') : ''
   webhookDialog.url = cfg.url || ''
+  webhookDialog.secret = ''
+  webhookDialog.enabled = isEdit && row.enabled != null ? Number(row.enabled) : 1
   webhookDialog.visible = true
 }
 
 async function submitWebhook() {
-  await saveIotRoute(productId.value, {
+  await saveIotRoute(activeWorkingProductId.value, {
     id: webhookDialog.id || undefined,
     name: webhookDialog.name,
     routeType: 'API_WEBHOOK',
-    configJson: JSON.stringify({ url: webhookDialog.url, method: 'POST' })
+    enabled: Number(webhookDialog.enabled ?? 1),
+    configJson: JSON.stringify({
+      url: webhookDialog.url,
+      method: 'POST',
+      secret: webhookDialog.secret || ''
+    })
   })
   ElMessage.success(tp('转发规则已保存'))
   webhookDialog.visible = false
-  const res = await listIotRoutes(productId.value)
+  const res = await listIotRoutes(activeWorkingProductId.value)
   routes.value = res?.data || []
 }
 
@@ -5839,6 +6516,7 @@ function openOssRouteDialog(row = null) {
   ossRouteDialog.name = isEdit ? (row.name || '默认 OSS 文件归档') : '默认 OSS 文件归档'
   ossRouteDialog.ossConfigKey = cfg.ossConfigKey || 'default'
   ossRouteDialog.pathSuffix = cfg.pathSuffix || 'records'
+  ossRouteDialog.enabled = isEdit && row.enabled != null ? Number(row.enabled) : 1
   ossRouteDialog.visible = true
 }
 
@@ -5847,10 +6525,11 @@ async function submitOssRoute() {
     ElMessage.warning(tp('请输入规则名称'))
     return
   }
-  await saveIotRoute(productId.value, {
+  await saveIotRoute(activeWorkingProductId.value, {
     id: ossRouteDialog.id || undefined,
     name: ossRouteDialog.name.trim(),
     routeType: 'OSS_FILE',
+    enabled: Number(ossRouteDialog.enabled ?? 1),
     configJson: JSON.stringify({
       ossConfigKey: ossRouteDialog.ossConfigKey.trim() || 'default',
       pathSuffix: ossRouteDialog.pathSuffix.trim() || 'records'
@@ -5858,14 +6537,14 @@ async function submitOssRoute() {
   })
   ElMessage.success(tp('OSS 文件路由已保存'))
   ossRouteDialog.visible = false
-  const res = await listIotRoutes(productId.value)
+  const res = await listIotRoutes(activeWorkingProductId.value)
   routes.value = res?.data || []
 }
 
 function onSelectDetailPhrase(phrase) {
   const text = String(phrase || '').trim()
   if (!text) return
-  product.value.description = text.slice(0, 500)
+  mainProduct.value.description = text.slice(0, 500)
 }
 
 function parseRouteConfig(configJson) {
@@ -6022,7 +6701,7 @@ async function handleTestMqForm() {
   mqDialog.testing = true
   mqDialog.testResult = null
   try {
-    const res = await testIotRouteConnection(productId.value, payload)
+    const res = await testIotRouteConnection(activeWorkingProductId.value, payload)
     const data = res?.data || {}
     mqDialog.testResult = {
       ok: true,
@@ -6044,10 +6723,10 @@ async function submitMq() {
   if (!payload) return
   mqDialog.saving = true
   try {
-    await saveIotRoute(productId.value, payload)
+    await saveIotRoute(activeWorkingProductId.value, payload)
     ElMessage.success(tp('MQ 转发规则已保存'))
     mqDialog.visible = false
-    const res = await listIotRoutes(productId.value)
+    const res = await listIotRoutes(activeWorkingProductId.value)
     routes.value = res?.data || []
   } finally {
     mqDialog.saving = false
@@ -6266,7 +6945,7 @@ async function handleTestDbForm() {
   dbDialog.testing = true
   dbDialog.testResult = null
   try {
-    const res = await testIotRouteConnection(productId.value, payload)
+    const res = await testIotRouteConnection(activeWorkingProductId.value, payload)
     const data = res?.data || {}
     dbDialog.testResult = {
       ok: true,
@@ -6288,10 +6967,10 @@ async function submitDb() {
   if (!payload) return
   dbDialog.saving = true
   try {
-    await saveIotRoute(productId.value, payload)
+    await saveIotRoute(activeWorkingProductId.value, payload)
     ElMessage.success(tp('外部数据库同步规则已保存'))
     dbDialog.visible = false
-    const res = await listIotRoutes(productId.value)
+    const res = await listIotRoutes(activeWorkingProductId.value)
     routes.value = res?.data || []
   } finally {
     dbDialog.saving = false
@@ -6302,7 +6981,7 @@ async function handleTestSavedRoute(row) {
   if (!row?.id) return
   testingRouteId.value = row.id
   try {
-    const res = await testIotRouteConnection(productId.value, {
+    const res = await testIotRouteConnection(activeWorkingProductId.value, {
       id: row.id,
       name: row.name,
       routeType: row.routeType,
@@ -6320,7 +6999,7 @@ async function handleTestSavedRoute(row) {
 }
 
 async function removeRoute(id) {
-  await deleteIotRoute(productId.value, id)
+  await deleteIotRoute(activeWorkingProductId.value, id)
   routes.value = routes.value.filter(item => item.id !== id)
 }
 
@@ -6333,6 +7012,8 @@ function openCodecDialog(row = null) {
         name: row.name || '',
         codecType: row.codecType || 'JSONPATH',
         direction: row.direction || 'BOTH',
+        sourceParserUid: row.sourceParserUid,
+        sourceParserVersion: row.sourceParserVersion,
         enabled: row.enabled ?? 1,
         scriptContent: row.scriptContent || '',
         mappingJson: row.mappingJson || ''
@@ -6343,11 +7024,12 @@ function openCodecDialog(row = null) {
 
 async function toggleCodecEnabled(codec) {
   const next = Number(codec.enabled) === 0 ? 1 : 0
-  await saveIotCodec(productId.value, {
+  await saveIotCodec(activeWorkingProductId.value, {
     ...codec,
     enabled: next
   })
-  codec.enabled = next
+  const res = await listIotCodecs(activeWorkingProductId.value)
+  codecs.value = res?.data || []
   ElMessage.success(next === 1 ? tp('解释器已启用') : tp('解释器已停用'))
 }
 
@@ -6384,40 +7066,46 @@ async function submitCodec() {
   if (![name, scriptContent, mappingJson].every(s => isSafeCodecText(s || ''))) {
     return ElMessage.error(tp('规则含原生驱动引用、二进制内容或超出长度限制'))
   }
-  await saveIotCodec(productId.value, {
+  await saveIotCodec(activeWorkingProductId.value, {
     ...codecDialog.form,
     id: codecDialog.form.id || undefined
   })
   ElMessage.success(tp('编解码规则已保存'))
   codecDialog.visible = false
-  const res = await listIotCodecs(productId.value)
+  const res = await listIotCodecs(activeWorkingProductId.value)
   codecs.value = res?.data || []
 }
 
 async function removeCodec(id) {
-  await deleteIotCodec(productId.value, id)
+  await deleteIotCodec(activeWorkingProductId.value, id)
   codecs.value = codecs.value.filter(item => item.id !== id)
 }
 
 function onSelectProtocolItem(key) {
   selectedProtocol.value = key
-  if (key === 'mb_tcp' || key === 'mb_rtu') {
-    gatewayProtocolFilter.value = 'MODBUS'
-    recordFromSubTab.value = 'gateway'
-  } else if (key === 'snmp') {
-    gatewayProtocolFilter.value = 'SNMP'
-    recordFromSubTab.value = 'gateway'
-  } else if (key === 'coap') {
-    gatewayProtocolFilter.value = 'COAP'
-  } else if (key === 'tcp' || key === 'tcp_json') {
-    gatewayProtocolFilter.value = 'TCP'
-  } else {
-    gatewayProtocolFilter.value = 'ALL'
+  if (key === 'http') {
+    recordStage.value = 'doc'
+    void loadDoc()
+  } else if (key === 'oss_signed' || key === 'mqtt_image') {
+    fileStage.value = 'from'
+    void refreshFileRecords()
   }
+}
+
+async function openCodecInLuaEditor(codec) {
+  recordFromSubTab.value = 'lua'
+  await nextTick()
+  luaEditorRef.value?.loadCodec(codec)
+}
+
+async function onLuaCodecSaved() {
+  const res = await listIotCodecs(activeWorkingProductId.value)
+  codecs.value = res?.data || []
 }
 
 function loadCodecIntoDryRun(codec) {
   dryRun.codecId = codec.id
+  dryRun.mappingJson = codec.mappingJson || ''
   if (codec.codecType === 'JSONPATH') {
     dryRun.payloadFormat = 'JSON'
   } else if (codec.codecType === 'TAG_RULE') {
@@ -6463,7 +7151,7 @@ async function executeCodecDryRun() {
   }
   dryRun.running = true
   try {
-    const res = await dryRunIotCodec(productId.value, {
+    const res = await dryRunIotCodec(activeWorkingProductId.value, {
       codecType,
       scriptContent,
       payloadFormat: dryRun.payloadFormat,
@@ -6475,144 +7163,6 @@ async function executeCodecDryRun() {
     dryRun.result = { success: false, error: err?.message || String(err) }
   } finally {
     dryRun.running = false
-  }
-}
-
-async function refreshGateways() {
-  const res = await listIotGateways(productId.value)
-  gateways.value = Array.isArray(res?.data) ? res.data : []
-}
-
-async function onGatewayProtoTypeChange(type) {
-  const f = gatewayDialog.form
-  const sameModbus = isModbus(f.protocolType) && isModbus(type)
-  if (f.protocolType === type) return
-  if (!sameModbus && isPolling(f.protocolType) && f.registerMappingJson !== '[]') {
-    try {
-      await ElMessageBox.confirm(tp('切换协议会清除当前表单的点表和团体名，确定切换吗？'), tp('切换接入协议'), { type: 'warning' })
-    } catch { return }
-  }
-  gatewayDialog.form = gatewayForm(type, sameModbus ? f : {
-    id: f.id, revision: f.revision, name: f.name, deviceId: f.deviceId
-  })
-}
-
-function openGatewayDialog(row) {
-  const types = { mb_tcp: 'MODBUS_TCP', mb_rtu: 'MODBUS_RTU', coap: 'COAP', tcp_json: 'TCP_JSON', snmp: 'SNMP' }
-  const filters = { MODBUS: 'MODBUS_TCP', SNMP: 'SNMP', COAP: 'COAP', TCP: 'TCP' }
-  const filter = gatewayProtocolFilter.value
-  const type = filter === 'ALL' ? types[selectedProtocol.value] || 'TCP'
-    : filter === 'MODBUS' && selectedProtocol.value === 'mb_rtu' ? 'MODBUS_RTU'
-      : filter === 'TCP' && selectedProtocol.value === 'tcp_json' ? 'TCP_JSON' : filters[filter]
-  gatewayDialog.previous = row || null
-  gatewayDialog.form = gatewayForm(row?.protocolType || type, row)
-  gatewayDialog.visible = true
-}
-
-function registerGatewayDevice() {
-  subParentDialog.mode = 'gateway'
-  subParentDialog.form = { deviceName: '', deviceId: '' }
-  subParentDialog.visible = true
-}
-
-async function submitGateway() {
-  if (gatewayDialog.saving) return
-  const f = gatewayDialog.form
-  const error = gatewayError(f, gatewayDialog.previous, tsl.value.properties || [])
-  if (error) return ElMessage.warning(tp(error))
-  gatewayDialog.saving = true
-  try {
-    await saveIotGateway(gatewayPayload(f, productId.value))
-    ElMessage.success(tp('网关配置已保存，需手动启动'))
-    gatewayDialog.visible = false
-    await refreshGateways()
-  } catch {
-    // The request interceptor reports the server error. Never log a request carrying credentials.
-    f.snmpCommunity = ''
-  } finally {
-    gatewayDialog.saving = false
-  }
-}
-
-async function handleStartGateway(row) {
-  gatewayBusyId.value = row.id
-  try {
-    await startIotGateway(row.id)
-    ElMessage.success(tp(isPolling(row.protocolType) ? '网关轮询已启动' : '网关监听已启动'))
-    await refreshGateways()
-  } finally {
-    gatewayBusyId.value = ''
-  }
-}
-
-async function handleStopGateway(row) {
-  gatewayBusyId.value = row.id
-  try {
-    await stopIotGateway(row.id)
-    ElMessage.success(tp('网关已停止'))
-    await refreshGateways()
-  } finally {
-    gatewayBusyId.value = ''
-  }
-}
-
-async function handlePollGatewayNow(row) {
-  gatewayBusyId.value = row.id
-  try {
-    const res = await pollIotGatewayNow(row.id)
-    ElMessage.success(`${formatGatewayProtocol(row.protocolType)} · ${tp('轮询完成')} · ${Object.keys(res?.data?.decodedProperties || res?.data || {}).length} ${tp('个点位')}`)
-    await refreshGateways()
-  } finally {
-    gatewayBusyId.value = ''
-  }
-}
-
-async function handleDeleteGateway(id) {
-  await deleteIotGateway(id)
-  gateways.value = gateways.value.filter(g => g.id !== id)
-  ElMessage.success(tp('接入网关已删除'))
-}
-
-function openSimulateGatewayDialog(row) {
-  gatewaySimDialog.gateway = row
-  gatewaySimDialog.deviceId = row.deviceId || ''
-  gatewaySimDialog.payloadFormat = row.protocolType === 'SNMP' ? 'SNMP_JSON'
-    : isModbus(row.protocolType) ? 'MODBUS_HEX' : (row.protocolType === 'TCP_JSON' || row.protocolType === 'COAP' ? 'JSON' : 'HEX')
-  gatewaySimDialog.result = null
-  fillGatewaySimSample()
-  gatewaySimDialog.visible = true
-}
-
-function fillGatewaySimSample() {
-  if (['SNMP_JSON', 'MODBUS_HEX'].includes(gatewaySimDialog.payloadFormat)) {
-    gatewaySimDialog.payload = simulationSample(gatewaySimDialog.gateway)
-  } else if (gatewaySimDialog.payloadFormat === 'JSON') {
-    gatewaySimDialog.payload = JSON.stringify({ temperature: 26.5, humidity: 60 }, null, 2)
-  } else if (gatewaySimDialog.payloadFormat === 'ASCII') {
-    gatewaySimDialog.payload = '#AA,26.5,60\r\n'
-  } else {
-    gatewaySimDialog.payload = '55 00 01 09 02 58 DD 7A'
-  }
-}
-
-async function submitGatewaySimulate() {
-  if (!gatewaySimDialog.gateway?.id) return
-  if (!gatewaySimDialog.deviceId && isPolling(gatewaySimDialog.gateway.protocolType)) return ElMessage.warning(tp('请选择测试设备'))
-  if (!gatewaySimDialog.payload.trim()) return ElMessage.warning(tp('请输入测试报文'))
-  gatewaySimDialog.running = true
-  try {
-    const res = await simulateIotGateway(gatewaySimDialog.gateway.id, {
-      deviceId: gatewaySimDialog.deviceId || undefined,
-      payloadFormat: gatewaySimDialog.payloadFormat,
-      payload: gatewaySimDialog.payload
-    })
-    gatewaySimDialog.result = res?.data || null
-    ElMessage.success(tp('网关帧模拟上报完成'))
-    await refreshGateways()
-  } catch (err) {
-    gatewaySimDialog.result = { error: err?.message || String(err) }
-  } finally {
-    gatewaySimDialog.running = false
   }
 }
 
@@ -6628,7 +7178,7 @@ function applyFeedInterval(secs) {
   feedFreqPopoverVisible.value = false
   if (secs > 0) {
     feedTimerId = setInterval(() => {
-      void runFeedSimulation()
+      void runFeedSimulation({ silent: true })
     }, secs * 1000)
     ElMessage.success(`${tp('已开启定时模拟上报：每')} ${secs}s`)
   } else {
@@ -6636,47 +7186,47 @@ function applyFeedInterval(secs) {
   }
 }
 
-async function runFeedSimulation() {
+async function runFeedSimulation(options = {}) {
+  const silent = Boolean(options && typeof options === 'object' && options.silent === true)
   try {
     const data = JSON.parse(feedForm.jsonText)
-    const res = await simulateIotFeed(productId.value, {
+    const res = await simulateIotFeed(activeWorkingProductId.value, {
       deviceId: feedForm.deviceId || undefined,
       dryRun: !feedForm.deviceId,
       data
     })
     feedResult.value = res?.data
-    ElMessage.success(tp('模拟上报成功'))
+    if (!silent) ElMessage.success(tp('模拟上报成功'))
   } catch (err) {
     feedResult.value = { error: err?.message || String(err) }
   }
 }
 
 async function loadDoc() {
-  const targetId = productId.value
-  const seq = loadSeq
+  const targetId = activeWorkingProductId.value
+  const seq = workingLoadSeq
   const res = await getIotIntegrationDoc(targetId)
-  if (seq !== loadSeq || targetId !== productId.value) return
+  if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return
   integrationDoc.value = res?.data || null
 }
 
 async function submitRestream() {
-  const targetId = productId.value
-  const seq = loadSeq
+  const targetId = activeWorkingProductId.value
+  const seq = workingLoadSeq
   await createIotRestream(targetId, { name: restreamDialog.name, targetRtmpUrl: restreamDialog.url, sourceStreamUrl: restreamDialog.sourceStreamUrl || undefined })
-  if (seq !== loadSeq || targetId !== productId.value) return
+  if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return
   ElMessage.success(tp('转推任务已添加'))
   restreamDialog.visible = false
   Object.assign(restreamDialog, { name: '', url: '', sourceStreamUrl: '' })
   const res = await getIotVideoIntegration(targetId)
-  if (seq !== loadSeq || targetId !== productId.value) return
+  if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return
   videoIntegration.value = res?.data || null
 }
 
 function loadCurrentModelRoute() {
-  const qTab = String(route.query?.tab || '')
-  if (['info', 'tsl', 'shadow', 'control', 'biz'].includes(qTab)) {
-    activeTab.value = qTab
-  }
+  const { tab, expandDetails } = normalizeEditorTab(route.query?.tab)
+  activeTab.value = tab
+  detailsExpanded.value = expandDetails
   const autoFromCreate = route.query?.autoAiTsl === '1'
   if (autoFromCreate) {
     const nextQuery = { ...route.query }
@@ -6686,11 +7236,9 @@ function loadCurrentModelRoute() {
   const targetId = productId.value
   void loadAll().then(loaded => {
     if (!loaded || targetId !== productId.value) return
-    if (route.query?.panel === 'gateway') {
+    if (route.query?.panel === 'lua') {
       activeTab.value = 'biz'
-      recordFromSubTab.value = 'gateway'
-      const protocol = gateways.value[0]?.protocolType
-      if (gateways.value.length === 1) onSelectProtocolItem(({ SNMP: 'snmp', MODBUS_TCP: 'mb_tcp', MODBUS_RTU: 'mb_rtu', COAP: 'coap', TCP: 'tcp', TCP_JSON: 'tcp_json' })[protocol] || 'mqtt')
+      recordFromSubTab.value = 'lua'
     }
     if (autoFromCreate) {
       activeTab.value = 'tsl'
@@ -6702,6 +7250,10 @@ function loadCurrentModelRoute() {
 }
 
 watch(activeTab, tab => {
+  if (tab !== 'biz') {
+    clearFeedTimer()
+    feedIntervalSeconds.value = 0
+  }
   if (tab === 'tsl') {
     void triggerAutoAiTslIfNeeded(false)
   }
@@ -6710,6 +7262,7 @@ watch(activeTab, tab => {
 watch(productId, (nextId, prevId) => {
   if (!nextId || nextId === prevId) return
   loadSeq++
+  workingLoadSeq++
   persistOpSeq++
   aiOpSeq++
   resetModelState()
@@ -6720,8 +7273,24 @@ onMounted(() => {
   loadCurrentModelRoute()
 })
 
+onBeforeRouteLeave(async () => {
+  clearFeedTimer()
+  if (!isMainDetailsDirty.value && !hasUnsavedWorkingChanges.value) return true
+  try {
+    await ElMessageBox.confirm(
+      tp('当前页面存在未保存的更改，离开将丢失未保存内容，确定离开吗？'),
+      tp('未保存更改提示'),
+      { type: 'warning', confirmButtonText: tp('离开'), cancelButtonText: tp('留在本页') }
+    )
+    return true
+  } catch {
+    return false
+  }
+})
+
 onBeforeUnmount(() => {
   clearFeedTimer()
+  clearTimeout(detailInputDebounceTimer)
 })
 </script>
 
@@ -7493,34 +8062,6 @@ onBeforeUnmount(() => {
   padding: 4px 12px;
 }
 
-.gateway-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.gateway-device {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-}
-
-.gateway-device :deep(.el-select) { min-width: 0; }
-.gateway-hint {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  color: #475569;
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.gateway-hint:not(:empty) { margin-bottom: 12px; }
-.gateway-hint summary { color: #1a53e6; cursor: pointer; }
-.gateway-hint details[open] { line-height: 1.6; white-space: pre-wrap; }
-.gateway-table :deep(.el-button + .el-button) { margin-left: 8px; }
-
 .m2m-ref-panel {
   margin-top: 18px;
   padding-top: 14px;
@@ -7575,66 +8116,24 @@ onBeforeUnmount(() => {
   color: #475569;
 }
 
-.pro-device-chip.is-sub-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  background: #f8fbff;
-  border-color: #d5e4ff;
-  color: #334155;
+.dme-page {
+  padding-bottom: 84px;
 }
 
-.pro-device-chip.is-sub-chip:hover {
-  background: #edf4ff;
-  border-color: #93b8ff;
-  color: #1d4ed8;
-}
-
-.pro-device-chip.is-sub-chip.is-active,
-.pro-device-chip.is-sub-chip.is-active:hover {
-  background: #2468f2;
-  border-color: #2468f2;
-  color: #ffffff;
-  font-weight: 500;
-  box-shadow: 0 2px 8px rgba(36, 104, 242, 0.24);
-}
-
-.pro-device-chip.is-sub-chip .sub-chip-prefix {
-  color: #2468f2;
-  font-weight: 500;
-}
-
-.pro-device-chip.is-sub-chip.is-active .sub-chip-prefix,
-.pro-device-chip.is-sub-chip.is-active:hover .sub-chip-prefix {
-  color: #ffffff;
-}
-
-.pro-device-chip.is-add-sub {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border-style: dashed;
-  border-color: #2468f2;
-  background: #f5f9ff;
-  color: #2468f2;
-  font-weight: 500;
-}
-
-.pro-device-chip.is-add-sub:hover {
-  background: #e8f0fe;
-  border-color: #1d54c8;
-  color: #1d54c8;
-}
-
-.biz-scope-bar {
-  background: linear-gradient(180deg, #fafcff 0%, #f5f8fd 100%);
-  border: 1px solid #e4ebf6;
-  border-radius: 10px;
-  padding: 12px 16px;
+.dme-detail-card {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0 0 14px;
+  border-bottom: 1px solid #eef2f7;
   margin-bottom: 14px;
 }
 
-.biz-scope-row {
+.dme-basic-tabs {
+  margin-bottom: 12px;
+}
+
+.dme-detail-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -7642,18 +8141,176 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
-.biz-scope-main,
-.biz-scope-subs {
+.dme-detail-name-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.dme-name-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #334155;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dme-req-star {
+  color: #ef4444;
+}
+
+.dme-name-input {
+  width: 280px;
+  max-width: 100%;
+}
+
+.dme-name-input :deep(.el-input__wrapper) {
+  background: #ffffff;
+  border-radius: 7px;
+  box-shadow: 0 0 0 1px #d7e1ef inset;
+  height: 34px;
+}
+
+.dme-name-input :deep(.el-input__wrapper.is-focus) {
+  box-shadow: 0 0 0 1px #2468f2 inset, 0 0 0 3px rgba(36, 104, 242, 0.08);
+}
+
+.dme-more-traits-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dme-more-traits-btn.is-open {
+  background: rgba(36, 104, 242, 0.12);
+  font-weight: 600;
+}
+
+.dme-more-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #2468f2;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.dme-more-arrow {
+  font-size: 12px;
+  transition: transform 0.2s ease;
+}
+
+.dme-more-arrow.is-open {
+  transform: rotate(180deg);
+}
+
+.dme-trait-panel {
+  margin-top: -2px;
+  margin-bottom: 14px;
+}
+
+.dme-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.dme-expand-btn {
+  border: none;
+  background: transparent;
+  color: #2468f2;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 6px 10px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.dme-expand-btn:hover {
+  background: #edf3ff;
+  color: #1d4ed8;
+}
+
+.dme-expand-icon {
+  transition: transform 0.2s ease;
+}
+
+.dme-expand-icon.is-open {
+  transform: rotate(180deg);
+}
+
+.dme-detail-body {
+  margin-top: 14px;
+  padding-top: 16px;
+  border-top: 1px solid #e6ecf5;
+}
+
+.dme-detail-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px dashed #e2e8f0;
+}
+
+.dme-sub-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  background: #f4f8ff;
+  border: 1px solid #d8e5ff;
+  font-size: 12px;
+  color: #334155;
+}
+
+.dme-sub-banner-main,
+.dme-sub-banner-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
 
-.biz-scope-pill {
+.dme-working-shell {
+  min-height: 220px;
+}
+
+.biz-model-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.biz-model-chip {
   height: 32px;
-  padding: 0 13px;
-  border-radius: 7px;
+  padding: 0 15px;
+  border-radius: 999px;
   border: 1px solid #dbe4f2;
   background: #ffffff;
   color: #334155;
@@ -7661,47 +8318,149 @@ onBeforeUnmount(() => {
   font-weight: 500;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  max-width: 240px;
   cursor: pointer;
   transition: all 0.16s ease;
 }
 
-.biz-scope-pill:hover {
+.biz-model-chip:hover {
   border-color: #2468f2;
   color: #2468f2;
+  background: #f5f9ff;
 }
 
-.biz-scope-pill.is-active,
-.biz-scope-pill.is-active:hover {
+.biz-model-chip.is-active,
+.biz-model-chip.is-active:hover {
   background: #2468f2;
   border-color: #2468f2;
   color: #ffffff;
-  box-shadow: 0 3px 10px rgba(36, 104, 242, 0.22);
+  box-shadow: 0 2px 8px rgba(36, 104, 242, 0.22);
 }
 
-.biz-count-badge {
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  background: #eef3fb;
-  color: #2468f2;
+.biz-model-chip.is-main-chip {
+  padding: 0 18px;
 }
 
-.biz-scope-pill.is-active .biz-count-badge {
-  background: rgba(255, 255, 255, 0.22);
+.biz-model-chip.is-sub-model-chip {
+  padding: 0 10px 0 14px;
+}
+
+.biz-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.biz-chip-detach {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  color: #94a3b8;
+  opacity: 0.72;
+  flex-shrink: 0;
+  transition: all 0.14s ease;
+}
+
+.biz-chip-detach:hover {
+  background: rgba(239, 68, 68, 0.14);
+  color: #ef4444;
+  opacity: 1;
+}
+
+.biz-model-chip.is-active .biz-chip-detach {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.biz-model-chip.is-active .biz-chip-detach:hover {
+  background: rgba(255, 255, 255, 0.24);
   color: #ffffff;
 }
 
-.biz-scope-divider {
-  width: 1px;
-  height: 18px;
-  background: #dce4f0;
+.biz-more-btn {
+  height: 32px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: #2468f2;
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
 }
 
-.biz-main-select {
-  width: 280px;
-  max-width: 100%;
+.biz-more-btn:hover {
+  color: #1d4ed8;
+}
+
+.biz-model-chip.is-add-sub-chip {
+  border-style: dashed;
+  border-color: #2468f2;
+  background: #f5f9ff;
+  color: #2468f2;
+}
+
+.biz-model-chip.is-add-sub-chip:hover {
+  background: #e8f0fe;
+  border-color: #1d54c8;
+  color: #1d54c8;
+}
+
+.biz-sub-context-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  background: #f4f8ff;
+  border: 1px solid #d8e5ff;
+  font-size: 12px;
+  color: #334155;
+}
+
+.biz-sub-context-main,
+.biz-sub-context-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.biz-sub-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2468f2;
+  flex-shrink: 0;
+}
+
+.biz-sub-key {
+  background: #e6efff;
+  color: #1d4ed8;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+}
+
+.biz-workspace-wrap {
+  min-height: 180px;
+}
+
+.sub-model-mode-bar {
+  display: flex;
+  justify-content: flex-start;
+  margin-bottom: 16px;
 }
 
 .biz-opt-row {
@@ -7710,21 +8469,6 @@ onBeforeUnmount(() => {
   gap: 7px;
   width: 100%;
   min-width: 0;
-}
-
-.biz-status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.biz-status-dot.is-online {
-  background: #10b981;
-}
-
-.biz-status-dot.is-offline {
-  background: #94a3b8;
 }
 
 .biz-opt-name {
@@ -7740,80 +8484,13 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1;
-  min-width: 0;
-}
-
-.biz-opt-sub {
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: #eef3fb;
-  color: #2468f2;
   flex-shrink: 0;
-}
-
-.biz-subs-label {
-  font-size: 12px;
-  color: #64748b;
-  font-weight: 500;
-}
-
-.biz-empty-sub {
-  font-size: 12px;
-  color: #94a3b8;
-  padding: 0 4px;
-}
-
-.pro-device-chip.is-sub-overflow {
-  background: #f1f5f9;
-  border-color: #cbd5e1;
-  color: #475569;
-  padding: 0 10px;
-  font-weight: 500;
-}
-
-.pro-device-chip.is-sub-overflow:hover {
-  background: #e2e8f0;
-  border-color: #94a3b8;
-  color: #1e293b;
-}
-
-.biz-scope-caption {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-  padding-top: 9px;
-  border-top: 1px dashed #e2e8f0;
-  font-size: 12px;
-  color: #475569;
-  line-height: 1.45;
-}
-
-.biz-caption-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.biz-caption-dot.is-blueprint {
-  background: #2468f2;
-}
-
-.biz-caption-dot.is-device {
-  background: #10b981;
-}
-
-.biz-caption-dot.is-sub {
-  background: #8b5cf6;
 }
 
 .pro-btn-ai-magic {
-  height: 32px;
-  padding: 0 13px;
-  border-radius: 7px;
+  height: 34px;
+  padding: 0 15px;
+  border-radius: 20px;
   border: 1px solid #c7d7fe;
   background: linear-gradient(135deg, #eef4ff 0%, #f3efff 100%);
   color: #2468f2;

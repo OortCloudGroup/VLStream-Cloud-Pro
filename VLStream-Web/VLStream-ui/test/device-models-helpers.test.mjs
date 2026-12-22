@@ -329,4 +329,9 @@ test('DeviceModels.vue wires protocol resolution, sub-device index invalidation,
   assert.ok(saveTemplateBlock.includes('savingTemplateIds'))
   assert.ok(saveTemplateBlock.includes('saveIotProductAsTemplate(productId)'))
   assert.equal(saveTemplateBlock.includes('publishedVersion'), false)
+
+  // Top-level DeviceModels page must exclude SUB_DEVICE from create/filter/library entries.
+  assert.ok(source.includes('node-scope="MAIN"'))
+  assert.ok(source.includes("nodeScope: nodeTypeFilter.value ? undefined : 'MAIN'"))
+  assert.equal(source.includes('value="SUB_DEVICE"'), false)
 })

@@ -11,7 +11,7 @@
           <div class="pro-pill-group">
             <button type="button" class="pro-pill-item" @click="templateLibrary.open()">
               <el-icon><Grid /></el-icon>
-              <span>{{ $tp('物模型库') }}</span>
+              <span>{{ $tp('开发广场的物模型库') }}</span>
             </button>
             <span class="pro-pill-divider" />
             <button
@@ -34,7 +34,6 @@
           >
             <el-option :label="$tp('联网主设备')" value="DIRECT" />
             <el-option :label="$tp('网关主设备')" value="GATEWAY" />
-            <el-option :label="$tp('子设备')" value="SUB_DEVICE" />
           </el-select>
         </div>
 
@@ -84,7 +83,7 @@
             <div class="pro-circular-icon">
               <img
                 v-if="isImageUrl(row.product?.iconUrl)"
-                :src="row.product.iconUrl"
+                :src="resolveMediaSrc(row.product.iconUrl)"
                 :alt="row.product?.name || 'model'"
               />
               <el-icon v-else :size="18">
@@ -242,10 +241,12 @@
             <el-select v-model="createDialog.form.nodeType" style="width: 100%" @change="changeNodeType">
               <el-option :label="$tp('联网主设备')" value="DIRECT" />
               <el-option :label="$tp('网关主设备')" value="GATEWAY" />
-              <el-option :label="$tp('子设备')" value="SUB_DEVICE" />
             </el-select>
           </el-form-item>
           <el-alert :title="$tp(nodeGuidance[createDialog.form.nodeType])" type="info" :closable="false" />
+          <div class="sub-device-entry-hint">
+            {{ $tp('串口传感器、电量仪、漏水等子设备无需单独创建，请在主设备编辑页点击「+ 添加子设备」从子设备模板库选用或新建。') }}
+          </div>
           <el-form-item :label="$tp('接入协议')">
             <el-select v-model="createDialog.form.protocolType" style="width: 100%">
               <el-option
@@ -271,7 +272,7 @@
       </template>
     </el-dialog>
 
-    <IotTemplateLibrary ref="templateLibrary" @created="onCreatedFromTemplate" />
+    <IotTemplateLibrary ref="templateLibrary" node-scope="MAIN" @created="onCreatedFromTemplate" />
 
     <!-- Device Instance Ledger Drawer -->
     <el-drawer
@@ -557,6 +558,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'v
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
+  Aim,
   ArrowDown,
   ArrowRight,
   Connection,
@@ -566,12 +568,14 @@ import {
   Grid,
   Loading,
   Monitor,
+  Odometer,
   Plus,
   RefreshRight,
   Search,
   SwitchButton,
   VideoCamera
 } from '@element-plus/icons-vue'
+import { isImageMediaUrl, resolveModelIconMeta, resolveModelMediaUrl } from '@/utils/proModelIcons'
 import {
   createIotProduct,
   deleteIotDevice,
@@ -644,21 +648,28 @@ function rowIndex(idx) {
   return (currentPage.value - 1) * pageSize.value + idx + 1
 }
 
+const ICON_COMPONENTS = {
+  'video-camera': VideoCamera,
+  aim: Aim,
+  odometer: Odometer,
+  connection: Connection,
+  'switch-button': SwitchButton,
+  cpu: Cpu,
+  monitor: Monitor,
+  grid: Grid
+}
+
 function isImageUrl(val) {
-  return typeof val === 'string' && (val.startsWith('http://') || val.startsWith('https://') || val.startsWith('data:image/') || val.startsWith('/'))
+  return isImageMediaUrl(val)
+}
+
+function resolveMediaSrc(val) {
+  return resolveModelMediaUrl(val, import.meta.env.VITE_APP_BASE_API || '')
 }
 
 function resolveModelIcon(product) {
-  const key = String(product?.iconUrl || '').toLowerCase()
-  if (key.includes('camera') || key.includes('ipc') || key.includes('ptz')) return VideoCamera
-  if (key.includes('gateway')) return Connection
-  if (key.includes('switch')) return SwitchButton
-  if (product?.nodeType === 'GATEWAY') return Connection
-  if (product?.nodeType === 'SUB_DEVICE') return SwitchButton
-  if (String(product?.protocolType || '').includes('GB') || String(product?.protocolType || '').includes('RTSP')) {
-    return VideoCamera
-  }
-  return Cpu
+  const meta = resolveModelIconMeta(product?.iconUrl, product?.nodeType === 'GATEWAY' ? 'gateway' : (product?.protocolType || product?.category))
+  return ICON_COMPONENTS[meta.iconName] || Cpu
 }
 
 const createDialog = reactive({
@@ -969,7 +980,8 @@ async function loadProducts() {
   try {
     const res = await listIotProducts({
       keyword: keyword.value.trim() || undefined,
-      nodeType: nodeTypeFilter.value || undefined
+      nodeType: nodeTypeFilter.value || undefined,
+      nodeScope: nodeTypeFilter.value ? undefined : 'MAIN'
     })
     if (!productsGuard.isLatest(reqToken) || isUnmounted) return
     products.value = Array.isArray(res?.data) ? res.data : []
@@ -1096,8 +1108,8 @@ async function submitCreate() {
   }
 }
 
-function onCreatedFromTemplate(id, template) {
-  if (id) goEditor(id, template?.endpointCount ? { tab: 'biz', panel: 'gateway' } : undefined)
+function onCreatedFromTemplate(id) {
+  if (id) goEditor(id)
   else void loadProducts()
 }
 
@@ -1504,5 +1516,12 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 145px;
+}
+
+.sub-device-entry-hint {
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.5;
+  margin: 6px 0 10px;
 }
 </style>
