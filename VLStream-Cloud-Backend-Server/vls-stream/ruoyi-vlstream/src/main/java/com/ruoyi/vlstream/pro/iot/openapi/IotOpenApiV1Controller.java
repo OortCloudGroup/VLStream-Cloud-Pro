@@ -9,11 +9,18 @@ import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotProductMapper;
 import com.ruoyi.vlstream.pro.iot.service.IotCommandService;
 import com.ruoyi.vlstream.pro.iot.service.IotDeviceService;
+import com.ruoyi.vlstream.pro.iot.service.IotProductService;
+import com.ruoyi.vlstream.pro.iot.service.IotRuleEngineService;
 import com.ruoyi.vlstream.pro.iot.service.IotShadowService;
+import com.ruoyi.vlstream.pro.iot.service.IotTslValidator;
 import com.ruoyi.vlstream.pro.iot.store.IotTelemetryStore;
+import cn.hutool.json.JSONObject;
+import cn.hutool.json.JSONUtil;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -28,6 +35,13 @@ public class IotOpenApiV1Controller {
     private final IotShadowService shadows;
     private final IotTelemetryStore telemetry;
     private final IotCommandService commands;
+
+    @Autowired(required = false)
+    private IotProductService productService;
+    @Autowired(required = false)
+    private IotTslValidator tslValidator;
+    @Autowired(required = false)
+    private IotRuleEngineService ruleEngineService;
 
     @GetMapping("/products")
     public Object products() {
@@ -85,6 +99,61 @@ public class IotOpenApiV1Controller {
         public String serviceIdentifier;
         public Map<String, Object> params;
         public String clientMessageId;
+    }
+
+    @PostMapping(value = "/devices/{deviceId}/telemetry", consumes = "application/json")
+    public Object ingestTelemetry(@PathVariable("deviceId") String deviceId,
+                                  @RequestBody Map<String, Object> body) {
+        if (body == null || body.isEmpty()) {
+            throw new ServiceException("Telemetry payload required", 400);
+        }
+        String tenant = ProAuthContext.requireTenantId();
+        IotDevice device = deviceService.requireOwnedDevice(deviceId, tenant);
+        if (productService == null || tslValidator == null) {
+            throw new ServiceException("Telemetry ingestion unavailable", 503);
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> candidate = body.get("properties") instanceof Map
+                ? (Map<String, Object>) body.get("properties") : body;
+        String tslJson = productService.resolveEffectiveTslJson(device.getProductId(), tenant);
+        Map<String, JSONObject> defs = tslValidator.indexProperties(tslJson);
+        Map<String, Object> accepted = new LinkedHashMap<String, Object>();
+        for (Map.Entry<String, Object> entry : candidate.entrySet()) {
+            JSONObject def = defs.get(entry.getKey());
+            Object val = entry.getValue();
+            if (def != null && val != null && !JSONUtil.isNull(val)) {
+                tslValidator.validatePropertyValue(entry.getKey(), def, val);
+                accepted.put(entry.getKey(), coerceTelemetryValue(def.getStr("dataType"), val));
+            }
+        }
+        if (accepted.isEmpty()) {
+            throw new ServiceException("No valid TSL properties found in payload", 400);
+        }
+        Instant now = Instant.now();
+        deviceService.updateOnlineStatus(tenant, device.getDeviceId(), "ONLINE", Date.from(now));
+        shadows.updateReported(tenant, device.getDeviceId(), accepted);
+        telemetry.writeTelemetry(tenant, device.getDeviceId(), device.getProductId(), accepted, now);
+        if (ruleEngineService != null) {
+            ruleEngineService.evaluateTelemetry(tenant, device.getProductId(), device.getDeviceId(), accepted, 0);
+        }
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("accepted", true);
+        result.put("deviceId", device.getDeviceId());
+        result.put("reportedCount", accepted.size());
+        return result;
+    }
+
+    private static Object coerceTelemetryValue(String dataType, Object value) {
+        String text = String.valueOf(value).trim();
+        if ("INT".equals(dataType)) return new BigDecimal(text).intValueExact();
+        if ("FLOAT".equals(dataType) || "DOUBLE".equals(dataType) || "NUMERIC".equals(dataType)) {
+            double num = Double.parseDouble(text);
+            if (!Double.isFinite(num)) throw new ServiceException("Non-finite number: " + text, 400);
+            return num;
+        }
+        if ("BOOL".equals(dataType)) return "1".equals(text) || Boolean.parseBoolean(text);
+        if ("STRING".equals(dataType)) return String.valueOf(value);
+        return value;
     }
 
     @PostMapping(value = "/devices/{deviceId}/commands", consumes = "application/json")

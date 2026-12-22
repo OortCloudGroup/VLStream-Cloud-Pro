@@ -56,6 +56,11 @@ public class OpenApiLiveTest {
                 case DEVICES: payload = endpoints.devices(query); break;
                 case SHADOW: payload = endpoints.shadow(device); break;
                 case TELEMETRY: payload = endpoints.telemetry(device, query); break;
+                case TELEMETRY_INGEST:
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> bodyMap = json.readValue(body, Map.class);
+                    payload = endpoints.ingestTelemetry(device, bodyMap);
+                    break;
                 case COMMAND:
                     IotOpenApiV1Controller.CommandRequest command = json.readValue(body, IotOpenApiV1Controller.CommandRequest.class);
                     if (command == null) throw new ServiceException("Missing command body", 400);

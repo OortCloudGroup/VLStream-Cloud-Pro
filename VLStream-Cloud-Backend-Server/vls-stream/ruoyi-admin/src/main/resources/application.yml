@@ -485,6 +485,7 @@ security:
     # 公共路径
     - /open/v1/iot/**
     - /vls/iot/products/media/view
+    - /vls/iot/ingest/http/**
     - /favicon.ico
     - /error
     # swagger 文档配置

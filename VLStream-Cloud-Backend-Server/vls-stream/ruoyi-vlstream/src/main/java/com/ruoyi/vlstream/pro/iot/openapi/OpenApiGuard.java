@@ -28,6 +28,7 @@ public class OpenApiGuard {
         PRODUCTS("GET", "/products", "iot:product:read"), DEVICES("GET", "/devices", "iot:device:read"),
         SHADOW("GET", "/devices/([^/;]+)/shadow", "iot:device:read"),
         TELEMETRY("GET", "/devices/([^/;]+)/telemetry", "iot:telemetry:read"),
+        TELEMETRY_INGEST("POST", "/devices/([^/;]+)/telemetry", "iot:telemetry:write"),
         COMMAND("POST", "/devices/([^/;]+)/commands", "iot:command:write");
 
         final String method, scope;
