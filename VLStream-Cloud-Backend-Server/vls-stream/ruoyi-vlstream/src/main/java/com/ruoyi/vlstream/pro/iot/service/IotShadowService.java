@@ -121,11 +121,25 @@ public class IotShadowService {
         for (String key : desired.keySet()) {
             Object desiredVal = desired.get(key);
             Object reportedVal = reported == null ? null : reported.get(key);
-            if (!Objects.equals(desiredVal, reportedVal)) {
+            if (!valuesEqual(desiredVal, reportedVal)) {
                 delta.set(key, desiredVal);
             }
         }
         return delta;
+    }
+
+    private static boolean valuesEqual(Object a, Object b) {
+        if (Objects.equals(a, b)) {
+            return true;
+        }
+        if (a instanceof Number && b instanceof Number) {
+            try {
+                return new java.math.BigDecimal(a.toString()).compareTo(new java.math.BigDecimal(b.toString())) == 0;
+            } catch (NumberFormatException ignored) {
+                return false;
+            }
+        }
+        return false;
     }
 
     private IotDeviceShadow getOrCreateShadow(String tenantId, String deviceId) {

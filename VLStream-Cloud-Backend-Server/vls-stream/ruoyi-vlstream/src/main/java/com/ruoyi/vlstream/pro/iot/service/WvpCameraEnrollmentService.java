@@ -448,7 +448,7 @@ public class WvpCameraEnrollmentService {
         device.setModelVersion(Math.max(1, Optional.ofNullable(product.getPublishedVersion()).orElse(1)));
         device.setDeviceName(StringUtils.left(StringUtils.defaultIfBlank(deviceName, cleanId), 128));
         device.setNodeType("DIRECT");
-        device.setOnlineStatus("ONLINE");
+        device.setOnlineStatus("UNKNOWN");
         device.setTenantBindingProof(bindingProof);
         device.setDeviceSecretEnc(secret);
         device.setExternalAdapterRefJson(ref.toString());

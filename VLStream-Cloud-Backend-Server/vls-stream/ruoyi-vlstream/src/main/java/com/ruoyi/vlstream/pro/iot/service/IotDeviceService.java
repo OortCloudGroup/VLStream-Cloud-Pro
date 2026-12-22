@@ -10,11 +10,16 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.pro.common.ProAuthContext;
 import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
+import com.ruoyi.vlstream.pro.iot.entity.IotDeviceCommandLog;
 import com.ruoyi.vlstream.pro.iot.entity.IotDeviceShadow;
 import com.ruoyi.vlstream.pro.iot.entity.IotProduct;
+import com.ruoyi.vlstream.pro.iot.entity.IotThingModel;
+import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceCommandLogMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceShadowMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotProductMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotThingModelMapper;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -49,8 +54,29 @@ public class IotDeviceService {
     @Autowired(required = false)
     private IotProductMapper productMapper;
 
+    @Autowired(required = false)
+    private IotThingModelMapper thingModelMapper;
+
+    @Autowired(required = false)
+    private IotDeviceCommandLogMapper commandLogMapper;
+
+    @Autowired(required = false)
+    private IotProductSubModelService productSubModelService;
+
     void setProductMapper(IotProductMapper productMapper) {
         this.productMapper = productMapper;
+    }
+
+    void setThingModelMapper(IotThingModelMapper thingModelMapper) {
+        this.thingModelMapper = thingModelMapper;
+    }
+
+    void setCommandLogMapper(IotDeviceCommandLogMapper commandLogMapper) {
+        this.commandLogMapper = commandLogMapper;
+    }
+
+    void setProductSubModelService(IotProductSubModelService productSubModelService) {
+        this.productSubModelService = productSubModelService;
     }
 
     public List<IotDevice> listDevices(String productId, String nodeType, String onlineStatus, String keyword) {
@@ -135,6 +161,512 @@ public class IotDeviceService {
         result.put("properties", selected);
         result.put("reported", reported);
         return result;
+    }
+
+    /**
+     * Read-only runtime blueprint profile for a real device.
+     * Returns { bound: false } for unbound devices or when a camera-only reader requests a non-VLSTREAM device.
+     * Never auto-enrolls on read.
+     */
+    public Map<String, Object> getDeviceRuntimeProfile(String deviceId, boolean canReadIot) {
+        validateDeviceId(deviceId);
+        String cleanId = deviceId.trim();
+        String tenantId = ProAuthContext.requireTenantId();
+
+        IotDevice device = deviceMapper.selectOne(new LambdaQueryWrapper<IotDevice>()
+                .eq(IotDevice::getTenantId, tenantId)
+                .eq(IotDevice::getDeviceId, cleanId)
+                .eq(IotDevice::getDelFlag, "0"));
+        if (device == null) {
+            Map<String, Object> unbound = new LinkedHashMap<String, Object>();
+            unbound.put("bound", false);
+            unbound.put("deviceId", cleanId);
+            return unbound;
+        }
+        if (!canReadIot && !isVlstreamRef(device.getExternalAdapterRefJson())) {
+            Map<String, Object> unbound = new LinkedHashMap<String, Object>();
+            unbound.put("bound", false);
+            unbound.put("deviceId", cleanId);
+            return unbound;
+        }
+
+        IotProduct product = loadOwnedProductSafe(device.getProductId(), tenantId);
+        Map<String, IotProduct> tenantProducts = loadProductMapSafe(tenantId);
+        if (product != null && StringUtils.isNotBlank(product.getId())) {
+            tenantProducts.put(product.getId(), product);
+        }
+
+        IotThingModel thingModel = resolveRuntimeThingModel(product, tenantId);
+        JSONObject rawTsl = thingModel != null ? parseJsonObjectSafe(thingModel.getTslJson()) : null;
+        Map<String, Object> tsl = normalizeRuntimeTsl(rawTsl);
+
+        String modelState;
+        if (thingModel != null && StringUtils.isNotBlank(thingModel.getState())) {
+            modelState = thingModel.getState().trim().toUpperCase(Locale.ROOT);
+        } else if (product != null && product.getPublishedVersion() != null && product.getPublishedVersion() > 0) {
+            modelState = "PUBLISHED";
+        } else {
+            modelState = "DRAFT";
+        }
+        int modelVersion = 1;
+        if (thingModel != null && thingModel.getVersion() != null && thingModel.getVersion() > 0) {
+            modelVersion = thingModel.getVersion();
+        } else if (product != null && product.getPublishedVersion() != null && product.getPublishedVersion() > 0) {
+            modelVersion = product.getPublishedVersion();
+        } else if (device.getModelVersion() != null && device.getModelVersion() > 0) {
+            modelVersion = device.getModelVersion();
+        }
+
+        List<String> traitCodes = product != null
+                ? parseJsonStringArray(product.getTraitCodesJson())
+                : Collections.<String>emptyList();
+
+        Map<String, Object> shadow = loadShadowReadOnly(tenantId, cleanId);
+        List<Map<String, Object>> subDevices = listDeviceSummariesByParent(tenantId, cleanId, tenantProducts);
+
+        Map<String, Object> parentDevice = null;
+        List<Map<String, Object>> siblingSubDevices = Collections.emptyList();
+        String parentId = StringUtils.trimToNull(device.getParentGatewayDeviceId());
+        if (parentId != null) {
+            IotDevice parentRow = deviceMapper.selectOne(new LambdaQueryWrapper<IotDevice>()
+                    .eq(IotDevice::getTenantId, tenantId)
+                    .eq(IotDevice::getDeviceId, parentId)
+                    .eq(IotDevice::getDelFlag, "0"));
+            if (parentRow != null) {
+                parentDevice = toDeviceSummary(parentRow, tenantProducts.get(parentRow.getProductId()));
+            } else {
+                parentDevice = new LinkedHashMap<String, Object>();
+                parentDevice.put("deviceId", parentId);
+                parentDevice.put("deviceName", parentId);
+                parentDevice.put("onlineStatus", "UNKNOWN");
+                parentDevice.put("nodeType", "GATEWAY");
+            }
+            siblingSubDevices = listDeviceSummariesByParent(tenantId, parentId, tenantProducts);
+        }
+
+        List<Map<String, Object>> blueprintSubModels = Collections.emptyList();
+        if (product != null && productSubModelService != null && StringUtils.isNotBlank(product.getId())) {
+            blueprintSubModels = productSubModelService.listSubModels(product.getId());
+        }
+
+        List<IotDeviceCommandLog> commands = Collections.emptyList();
+        if (commandLogMapper != null) {
+            List<IotDeviceCommandLog> rows = commandLogMapper.selectList(
+                    new LambdaQueryWrapper<IotDeviceCommandLog>()
+                            .eq(IotDeviceCommandLog::getTenantId, tenantId)
+                            .eq(IotDeviceCommandLog::getDeviceId, cleanId)
+                            .orderByDesc(IotDeviceCommandLog::getCreatedAt)
+                            .last("LIMIT 15"));
+            if (rows != null) {
+                commands = rows;
+            }
+        }
+
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("bound", true);
+        result.put("deviceId", cleanId);
+        result.put("device", toSafeDeviceView(device, product));
+        result.put("product", toSafeProductView(product));
+        result.put("traitCodes", traitCodes);
+        result.put("modelState", modelState);
+        result.put("modelVersion", modelVersion);
+        result.put("tsl", tsl);
+        result.put("shadow", shadow);
+        result.put("subDevices", subDevices);
+        result.put("parentDevice", parentDevice);
+        result.put("siblingSubDevices", siblingSubDevices);
+        result.put("blueprintSubModels", blueprintSubModels);
+        result.put("commands", commands);
+        return result;
+    }
+
+    public boolean isOwnedVlstreamCamera(String deviceId) {
+        if (StringUtils.isBlank(deviceId)) {
+            return false;
+        }
+        String tenantId = ProAuthContext.requireTenantId();
+        IotDevice device = deviceMapper.selectOne(new LambdaQueryWrapper<IotDevice>()
+                .eq(IotDevice::getTenantId, tenantId)
+                .eq(IotDevice::getDeviceId, deviceId.trim())
+                .eq(IotDevice::getDelFlag, "0"));
+        return device != null && isVlstreamRef(device.getExternalAdapterRefJson());
+    }
+
+    public boolean isOwnedVlstreamCameraOrSubDevice(String deviceId) {
+        if (StringUtils.isBlank(deviceId)) {
+            return false;
+        }
+        String tenantId = ProAuthContext.requireTenantId();
+        String currentId = deviceId.trim();
+        Set<String> visited = new HashSet<String>();
+        for (int depth = 0; depth < 4 && StringUtils.isNotBlank(currentId) && visited.add(currentId); depth++) {
+            IotDevice device = deviceMapper.selectOne(new LambdaQueryWrapper<IotDevice>()
+                    .eq(IotDevice::getTenantId, tenantId)
+                    .eq(IotDevice::getDeviceId, currentId)
+                    .eq(IotDevice::getDelFlag, "0"));
+            if (device == null) {
+                return false;
+            }
+            if (isVlstreamRef(device.getExternalAdapterRefJson())) {
+                return true;
+            }
+            currentId = StringUtils.trimToEmpty(device.getParentGatewayDeviceId());
+        }
+        return false;
+    }
+
+    /**
+     * Explicitly bind an unbound device (such as a WVP VLStream camera) to an owned product blueprint,
+     * or reassign an existing device to a different owned product without losing topology or shadow state.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public IotDevice bindDeviceModel(String deviceId, BindDeviceModelRequest req) {
+        validateDeviceId(deviceId);
+        if (req == null || StringUtils.isBlank(req.getProductId())) {
+            throw new ServiceException("请选择要关联的设备模型", 400);
+        }
+        String cleanId = deviceId.trim();
+        String tenantId = ProAuthContext.requireTenantId();
+        IotProduct product = productService.requireOwnedProduct(req.getProductId().trim(), tenantId);
+        int targetVersion = (product.getPublishedVersion() != null && product.getPublishedVersion() > 0)
+                ? product.getPublishedVersion()
+                : 1;
+        Date now = new Date();
+
+        IotDevice existing = deviceMapper.selectByDeviceIdUnscoped(cleanId);
+        if (existing != null) {
+            if (!tenantId.equals(existing.getTenantId())) {
+                throw new ServiceException("设备ID已被其他租户占用: " + cleanId, 409);
+            }
+            existing.setProductId(product.getId());
+            existing.setProductKey(product.getProductKey());
+            existing.setModelVersion(targetVersion);
+            String mergedRef = mergeAdapterRef(existing.getExternalAdapterRefJson(), cleanId, req);
+            if (mergedRef != null) {
+                existing.setExternalAdapterRefJson(mergedRef);
+            }
+            if (StringUtils.isBlank(existing.getDeviceName()) && StringUtils.isNotBlank(req.getDeviceName())) {
+                existing.setDeviceName(StringUtils.left(req.getDeviceName().trim(), 128));
+            }
+            if (existing.getLongitude() == null && req.getLongitude() != null) {
+                existing.setLongitude(req.getLongitude());
+            }
+            if (existing.getLatitude() == null && req.getLatitude() != null) {
+                existing.setLatitude(req.getLatitude());
+            }
+            if (StringUtils.isBlank(existing.getAddress()) && StringUtils.isNotBlank(req.getAddress())) {
+                existing.setAddress(req.getAddress().trim());
+            }
+            existing.setUpdateTime(now);
+            deviceMapper.updateById(existing);
+            ensureShadowExists(tenantId, cleanId, now);
+            return existing;
+        }
+
+        String secret = UUID.randomUUID().toString().replace("-", "");
+        String bindingProof = computeBindingProof(cleanId, tenantId, secret);
+        IotDevice device = new IotDevice();
+        device.setId(UUID.randomUUID().toString());
+        device.setTenantId(tenantId);
+        device.setDeviceId(cleanId);
+        device.setProductId(product.getId());
+        device.setProductKey(product.getProductKey());
+        device.setModelVersion(targetVersion);
+        device.setDeviceName(StringUtils.left(StringUtils.defaultIfBlank(req.getDeviceName(), cleanId), 128));
+        device.setNodeType(StringUtils.defaultIfBlank(product.getNodeType(), "DIRECT"));
+        device.setOnlineStatus(normalizeBindOnlineStatus(req.getOnlineStatus(), "UNKNOWN"));
+        device.setTenantBindingProof(bindingProof);
+        device.setDeviceSecretEnc(secret);
+        device.setExternalAdapterRefJson(mergeAdapterRef(null, cleanId, req));
+        device.setLongitude(req.getLongitude());
+        device.setLatitude(req.getLatitude());
+        device.setAddress(StringUtils.trimToNull(req.getAddress()));
+        device.setRevision(1);
+        device.setDelFlag("0");
+        device.setCreateBy(ProAuthContext.currentUsername());
+        device.setCreateTime(now);
+        device.setUpdateTime(now);
+        deviceMapper.insert(device);
+        ensureShadowExists(tenantId, cleanId, now);
+        return device;
+    }
+
+    private void ensureShadowExists(String tenantId, String deviceId, Date now) {
+        if (shadowMapper == null) {
+            return;
+        }
+        IotDeviceShadow existing = shadowMapper.selectOne(new LambdaQueryWrapper<IotDeviceShadow>()
+                .eq(IotDeviceShadow::getTenantId, tenantId)
+                .eq(IotDeviceShadow::getDeviceId, deviceId));
+        if (existing != null) {
+            return;
+        }
+        IotDeviceShadow shadow = new IotDeviceShadow();
+        shadow.setDeviceId(deviceId);
+        shadow.setTenantId(tenantId);
+        shadow.setReportedJson("{}");
+        shadow.setDesiredJson("{}");
+        shadow.setMetadataJson("{}");
+        shadow.setReportedVersion(0L);
+        shadow.setDesiredVersion(0L);
+        shadow.setUpdatedAt(now);
+        shadowMapper.insert(shadow);
+    }
+
+    private IotProduct loadOwnedProductSafe(String productId, String tenantId) {
+        if (StringUtils.isBlank(productId)) {
+            return null;
+        }
+        if (productMapper != null) {
+            return productMapper.selectOne(new LambdaQueryWrapper<IotProduct>()
+                    .eq(IotProduct::getId, productId.trim())
+                    .eq(IotProduct::getTenantId, tenantId)
+                    .eq(IotProduct::getIsTemplate, 0)
+                    .eq(IotProduct::getDelFlag, "0"));
+        }
+        if (productService != null) {
+            try {
+                return productService.requireOwnedProduct(productId.trim(), tenantId);
+            } catch (ServiceException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private Map<String, IotProduct> loadProductMapSafe(String tenantId) {
+        Map<String, IotProduct> map = new LinkedHashMap<String, IotProduct>();
+        if (productMapper == null) {
+            return map;
+        }
+        List<IotProduct> rows = productMapper.selectList(new LambdaQueryWrapper<IotProduct>()
+                .eq(IotProduct::getTenantId, tenantId)
+                .eq(IotProduct::getIsTemplate, 0)
+                .eq(IotProduct::getDelFlag, "0"));
+        if (rows != null) {
+            for (IotProduct p : rows) {
+                if (p != null && StringUtils.isNotBlank(p.getId())) {
+                    map.put(p.getId(), p);
+                }
+            }
+        }
+        return map;
+    }
+
+    private IotThingModel resolveRuntimeThingModel(IotProduct product, String tenantId) {
+        if (product == null || thingModelMapper == null || StringUtils.isBlank(product.getId())) {
+            return null;
+        }
+        if (product.getPublishedVersion() != null && product.getPublishedVersion() > 0) {
+            IotThingModel published = thingModelMapper.selectOne(new LambdaQueryWrapper<IotThingModel>()
+                    .eq(IotThingModel::getTenantId, tenantId)
+                    .eq(IotThingModel::getProductId, product.getId())
+                    .eq(IotThingModel::getVersion, product.getPublishedVersion())
+                    .eq(IotThingModel::getState, "PUBLISHED")
+                    .last("LIMIT 1"));
+            if (published != null) {
+                return published;
+            }
+        }
+        return thingModelMapper.selectOne(new LambdaQueryWrapper<IotThingModel>()
+                .eq(IotThingModel::getTenantId, tenantId)
+                .eq(IotThingModel::getProductId, product.getId())
+                .orderByDesc(IotThingModel::getVersion)
+                .last("LIMIT 1"));
+    }
+
+    private Map<String, Object> loadShadowReadOnly(String tenantId, String deviceId) {
+        Map<String, Object> empty = new LinkedHashMap<String, Object>();
+        empty.put("deviceId", deviceId);
+        empty.put("reported", Collections.emptyMap());
+        empty.put("desired", Collections.emptyMap());
+        empty.put("delta", Collections.emptyMap());
+        empty.put("metadata", Collections.emptyMap());
+        empty.put("reportedVersion", 0L);
+        empty.put("desiredVersion", 0L);
+        empty.put("updatedAt", null);
+        if (shadowMapper == null) {
+            return empty;
+        }
+        IotDeviceShadow shadow = shadowMapper.selectOne(new LambdaQueryWrapper<IotDeviceShadow>()
+                .eq(IotDeviceShadow::getTenantId, tenantId)
+                .eq(IotDeviceShadow::getDeviceId, deviceId));
+        if (shadow == null) {
+            return empty;
+        }
+        JSONObject reported = parseJsonObjectSafe(shadow.getReportedJson());
+        if (reported == null) reported = new JSONObject();
+        JSONObject desired = parseJsonObjectSafe(shadow.getDesiredJson());
+        if (desired == null) desired = new JSONObject();
+        JSONObject metadata = parseJsonObjectSafe(shadow.getMetadataJson());
+        if (metadata == null) metadata = new JSONObject();
+        JSONObject delta = IotShadowService.computeDelta(desired, reported);
+
+        Map<String, Object> view = new LinkedHashMap<String, Object>();
+        view.put("deviceId", shadow.getDeviceId());
+        view.put("reported", reported);
+        view.put("desired", desired);
+        view.put("delta", delta);
+        view.put("metadata", metadata);
+        view.put("reportedVersion", shadow.getReportedVersion() == null ? 0L : shadow.getReportedVersion());
+        view.put("desiredVersion", shadow.getDesiredVersion() == null ? 0L : shadow.getDesiredVersion());
+        view.put("updatedAt", shadow.getUpdatedAt());
+        return view;
+    }
+
+    private List<Map<String, Object>> listDeviceSummariesByParent(String tenantId,
+                                                                  String parentId,
+                                                                  Map<String, IotProduct> tenantProducts) {
+        List<IotDevice> rows = deviceMapper.selectList(new LambdaQueryWrapper<IotDevice>()
+                .eq(IotDevice::getTenantId, tenantId)
+                .eq(IotDevice::getParentGatewayDeviceId, parentId)
+                .eq(IotDevice::getDelFlag, "0")
+                .orderByDesc(IotDevice::getCreateTime));
+        if (rows == null || rows.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Map<String, Object>> result = new ArrayList<Map<String, Object>>(rows.size());
+        for (IotDevice row : rows) {
+            if (row == null || StringUtils.isBlank(row.getDeviceId())) {
+                continue;
+            }
+            result.add(toDeviceSummary(row, tenantProducts.get(row.getProductId())));
+        }
+        return result;
+    }
+
+    private static Map<String, Object> toDeviceSummary(IotDevice row, IotProduct product) {
+        Map<String, Object> map = new LinkedHashMap<String, Object>();
+        map.put("deviceId", row.getDeviceId());
+        map.put("deviceName", StringUtils.defaultIfBlank(row.getDeviceName(), row.getDeviceId()));
+        map.put("productId", row.getProductId());
+        map.put("productKey", row.getProductKey());
+        map.put("productName", product != null ? product.getName() : null);
+        map.put("protocolType", product != null ? product.getProtocolType() : null);
+        map.put("nodeType", row.getNodeType());
+        map.put("onlineStatus", StringUtils.defaultIfBlank(row.getOnlineStatus(), "UNKNOWN"));
+        map.put("lastHeartbeatAt", row.getLastHeartbeatAt());
+        map.put("address", row.getAddress());
+        map.put("parentGatewayDeviceId", row.getParentGatewayDeviceId());
+        return map;
+    }
+
+    private static Map<String, Object> toSafeDeviceView(IotDevice device, IotProduct product) {
+        Map<String, Object> map = new LinkedHashMap<String, Object>();
+        map.put("id", device.getId());
+        map.put("deviceId", device.getDeviceId());
+        map.put("productId", device.getProductId());
+        map.put("productKey", device.getProductKey());
+        map.put("productName", product != null ? product.getName() : null);
+        map.put("protocolType", product != null ? product.getProtocolType() : null);
+        map.put("modelVersion", device.getModelVersion());
+        map.put("deviceName", device.getDeviceName());
+        map.put("nodeType", device.getNodeType());
+        map.put("parentGatewayDeviceId", device.getParentGatewayDeviceId());
+        map.put("onlineStatus", StringUtils.defaultIfBlank(device.getOnlineStatus(), "UNKNOWN"));
+        map.put("lastHeartbeatAt", device.getLastHeartbeatAt());
+        map.put("externalAdapterRefJson", device.getExternalAdapterRefJson());
+        map.put("longitude", device.getLongitude());
+        map.put("latitude", device.getLatitude());
+        map.put("address", device.getAddress());
+        map.put("createTime", device.getCreateTime());
+        map.put("updateTime", device.getUpdateTime());
+        return map;
+    }
+
+    private static Map<String, Object> toSafeProductView(IotProduct product) {
+        if (product == null) {
+            return null;
+        }
+        Map<String, Object> map = new LinkedHashMap<String, Object>();
+        map.put("id", product.getId());
+        map.put("productKey", product.getProductKey());
+        map.put("name", product.getName());
+        map.put("vendor", product.getVendor());
+        map.put("category", product.getCategory());
+        map.put("nodeType", product.getNodeType());
+        map.put("protocolType", product.getProtocolType());
+        map.put("dataFormat", product.getDataFormat());
+        map.put("iconUrl", product.getIconUrl());
+        map.put("publishedVersion", product.getPublishedVersion());
+        map.put("status", product.getStatus());
+        return map;
+    }
+
+    private static Map<String, Object> normalizeRuntimeTsl(JSONObject raw) {
+        Map<String, Object> tsl = new LinkedHashMap<String, Object>();
+        JSONArray properties = raw != null && raw.get("properties") instanceof JSONArray
+                ? raw.getJSONArray("properties") : new JSONArray();
+        JSONArray events = raw != null && raw.get("events") instanceof JSONArray
+                ? raw.getJSONArray("events") : new JSONArray();
+        JSONArray services = raw != null && raw.get("services") instanceof JSONArray
+                ? raw.getJSONArray("services") : new JSONArray();
+        tsl.put("properties", properties);
+        tsl.put("events", events);
+        tsl.put("services", services);
+        if (raw != null && raw.get("viewConfig") instanceof JSONObject) {
+            tsl.put("viewConfig", raw.getJSONObject("viewConfig"));
+        }
+        return tsl;
+    }
+
+    private static boolean isVlstreamRef(String externalAdapterRefJson) {
+        JSONObject ref = parseJsonObjectSafe(externalAdapterRefJson);
+        return ref != null && "VLSTREAM".equalsIgnoreCase(ref.getStr("wvpProtocol"));
+    }
+
+    private static String mergeAdapterRef(String existingJson, String deviceId, BindDeviceModelRequest req) {
+        boolean hasUpdate = StringUtils.isNotBlank(req.getWvpProtocol())
+                || StringUtils.isNotBlank(req.getWvpRowId())
+                || StringUtils.isNotBlank(req.getStreamUrl());
+        if (existingJson == null && !hasUpdate) {
+            return null;
+        }
+        JSONObject ref = parseJsonObjectSafe(existingJson);
+        if (ref == null) {
+            ref = new JSONObject();
+        }
+        if (hasUpdate) {
+            ref.set("deviceId", deviceId);
+        }
+        if (StringUtils.isNotBlank(req.getWvpProtocol())) {
+            String proto = req.getWvpProtocol().trim().toUpperCase(Locale.ROOT);
+            if (!proto.matches("[A-Z0-9_]{1,20}")) {
+                throw new ServiceException("无效的摄像机协议", 400);
+            }
+            ref.set("wvpProtocol", proto);
+        }
+        if (StringUtils.isNotBlank(req.getWvpRowId())) {
+            ref.set("wvpRowId", req.getWvpRowId().trim());
+        }
+        if (StringUtils.isNotBlank(req.getStreamUrl())) {
+            ref.set("streamUrl", req.getStreamUrl().trim());
+        }
+        return ref.isEmpty() ? null : ref.toString();
+    }
+
+    private static String normalizeBindOnlineStatus(String raw, String fallback) {
+        String s = StringUtils.trimToEmpty(raw).toUpperCase(Locale.ROOT);
+        if ("ONLINE".equals(s) || "TRUE".equals(s) || "1".equals(s)) {
+            return "ONLINE";
+        }
+        if ("OFFLINE".equals(s) || "FALSE".equals(s) || "0".equals(s)) {
+            return "OFFLINE";
+        }
+        return fallback;
+    }
+
+    @Data
+    public static class BindDeviceModelRequest {
+        private String productId;
+        private String deviceName;
+        private String wvpProtocol;
+        private String wvpRowId;
+        private String streamUrl;
+        private String onlineStatus;
+        private Double longitude;
+        private Double latitude;
+        private String address;
     }
 
     public List<IotDevice> listSubDevices(String gatewayDeviceId) {
@@ -256,6 +788,17 @@ public class IotDeviceService {
         if (childCount != null && childCount > 0) {
             throw new ServiceException("该主设备下仍有 " + childCount + " 台子设备，请先解绑、迁移或删除子设备", 400);
         }
+        // Release uk_iot_device_id before logical delete so re-registering/re-syncing the same deviceId succeeds.
+        String tombstone = "del_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8) + "_" + existing.getDeviceId();
+        if (tombstone.length() > 64) {
+            tombstone = tombstone.substring(0, 64);
+        }
+        existing.setDeviceId(tombstone);
+        existing.setUpdateTime(new Date());
+        deviceMapper.updateById(existing);
+        shadowMapper.delete(new LambdaQueryWrapper<IotDeviceShadow>()
+                .eq(IotDeviceShadow::getTenantId, tenantId)
+                .eq(IotDeviceShadow::getDeviceId, deviceId.trim()));
         deviceMapper.deleteById(existing.getId());
     }
 

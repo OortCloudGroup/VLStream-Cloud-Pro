@@ -7,7 +7,12 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.pro.common.ProAuthContext;
 import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
 import com.ruoyi.vlstream.pro.iot.entity.IotDeviceCommandLog;
+import com.ruoyi.vlstream.pro.iot.entity.IotGatewayEndpoint;
+import com.ruoyi.vlstream.pro.iot.entity.IotProduct;
+import com.ruoyi.vlstream.pro.iot.gateway.IotModbusCommandService;
+import com.ruoyi.vlstream.pro.iot.gateway.IotProtocolGatewayService;
 import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceCommandLogMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotGatewayEndpointMapper;
 import com.ruoyi.vlstream.pro.iot.mqtt.VlsMqttV3Protocol;
 import com.ruoyi.vlstream.test.vlstream.service.VlsMqttBusService;
 import lombok.RequiredArgsConstructor;
@@ -19,20 +24,30 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 /**
- * Dispatches idempotent property.set and service.invoke commands to devices (direct or gateway-proxied).
+ * Dispatches idempotent property.set and service.invoke commands using protocol-aware routing:
+ * - MQTT v3/v2: real MQTT publish when online, honest PENDING staging when offline.
+ * - Modbus TCP/RTU: bridges explicit operator property writes to IotProtocolGatewayService / IotModbusCommandService.
+ * - Read-only / non-downlink protocols: explicitly rejects with HTTP 400.
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class IotCommandService {
+
+    private static final Set<String> MODBUS_PROTOCOLS = new HashSet<String>(
+            Arrays.asList("MODBUS_TCP", "MODBUS_RTU"));
+    private static final Set<String> MQTT_PROTOCOLS = new HashSet<String>(
+            Arrays.asList("VLS_MQTT_V3", "VLS_MQTT_V2", "MQTT", ""));
 
     private final IotDeviceCommandLogMapper commandLogMapper;
     private final IotDeviceService deviceService;
@@ -44,16 +59,53 @@ public class IotCommandService {
     @Autowired(required = false)
     private VlsMqttBusService mqttBusService;
 
+    @Lazy
+    @Autowired(required = false)
+    private IotProtocolGatewayService protocolGatewayService;
+
+    @Lazy
+    @Autowired(required = false)
+    private IotGatewayEndpointMapper gatewayEndpointMapper;
+
+    void setProtocolGatewayService(IotProtocolGatewayService protocolGatewayService) {
+        this.protocolGatewayService = protocolGatewayService;
+    }
+
+    void setGatewayEndpointMapper(IotGatewayEndpointMapper gatewayEndpointMapper) {
+        this.gatewayEndpointMapper = gatewayEndpointMapper;
+    }
+
+    void setMqttBusService(VlsMqttBusService mqttBusService) {
+        this.mqttBusService = mqttBusService;
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public IotDeviceCommandLog setDesiredProperties(String deviceId, Map<String, Object> props, String clientMessageId) {
         String tenantId = ProAuthContext.requireTenantId();
-        return setDesiredPropertiesScoped(tenantId, deviceId, props, clientMessageId);
+        return setDesiredPropertiesInternal(tenantId, deviceId, props, clientMessageId, true);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public IotDeviceCommandLog setDesiredPropertiesScoped(String tenantId, String deviceId,
                                                           Map<String, Object> props, String clientMessageId) {
+        return setDesiredPropertiesInternal(tenantId, deviceId, props, clientMessageId, false);
+    }
+
+    private IotDeviceCommandLog setDesiredPropertiesInternal(String tenantId, String deviceId,
+                                                             Map<String, Object> props, String clientMessageId,
+                                                             boolean operatorInitiated) {
         IotDevice device = deviceService.requireOwnedDevice(deviceId, tenantId);
+        String protocol = resolveProtocolType(device.getProductId(), tenantId);
+        if (MODBUS_PROTOCOLS.contains(protocol)) {
+            if (!operatorInitiated) {
+                throw new ServiceException("安全策略禁止自动规则或外部接口直接写入 Modbus 寄存器，请在设备详情页由运维人员手动确认", 400);
+            }
+            return dispatchModbusWrites(tenantId, device, props, clientMessageId);
+        }
+        if (!MQTT_PROTOCOLS.contains(protocol)) {
+            throw new ServiceException("当前接入协议 (" + protocol + ") 不支持平台主动下行控制", 400);
+        }
+
         String msgId = StringUtils.isBlank(clientMessageId) ? UUID.randomUUID().toString() : clientMessageId.trim();
         IotDeviceCommandLog existing = findByMessageId(tenantId, deviceId, msgId);
         if (existing != null) {
@@ -72,13 +124,56 @@ public class IotCommandService {
         cmd.setRequestPayloadJson(JSONUtil.toJsonStr(props));
         cmd.setCreatedAt(new Date());
 
-        if ("ONLINE".equalsIgnoreCase(device.getOnlineStatus()) && dispatchV3Envelope(device, "property.set", msgId, new JSONObject(props))) {
+        if (!"ONLINE".equalsIgnoreCase(device.getOnlineStatus())) {
+            cmd.setStatus("PENDING");
+            cmd.setErrorMessage("设备当前离线，期望值已暂存待上线同步");
+        } else if (dispatchV3Envelope(device, "property.set", msgId, new JSONObject(props))) {
             cmd.setStatus("DISPATCHED");
         } else {
             cmd.setStatus("PENDING");
+            cmd.setErrorMessage("MQTT 总线暂不可用，指令已暂存待重试");
         }
         commandLogMapper.insert(cmd);
         return cmd;
+    }
+
+    private IotDeviceCommandLog dispatchModbusWrites(String tenantId, IotDevice device,
+                                                     Map<String, Object> props, String clientMessageId) {
+        if (props == null || props.isEmpty()) {
+            throw new ServiceException("下发属性不能为空", 400);
+        }
+        if (protocolGatewayService == null || gatewayEndpointMapper == null) {
+            throw new ServiceException("Modbus 网关服务不可用", 503);
+        }
+        IotGatewayEndpoint endpoint = gatewayEndpointMapper.selectOne(new LambdaQueryWrapper<IotGatewayEndpoint>()
+                .eq(IotGatewayEndpoint::getTenantId, tenantId)
+                .eq(IotGatewayEndpoint::getProductId, device.getProductId())
+                .eq(IotGatewayEndpoint::getDeviceId, device.getDeviceId())
+                .eq(IotGatewayEndpoint::getStatus, "RUNNING")
+                .in(IotGatewayEndpoint::getProtocolType, MODBUS_PROTOCOLS)
+                .orderByDesc(IotGatewayEndpoint::getUpdateTime)
+                .last("LIMIT 1"));
+        if (endpoint == null) {
+            throw new ServiceException("该 Modbus 设备未关联运行中的采集网关，请先在设备模型中启动 Modbus 网关", 400);
+        }
+        String baseMsgId = StringUtils.isBlank(clientMessageId)
+                ? "mb_" + UUID.randomUUID().toString().replace("-", "").substring(0, 20)
+                : clientMessageId.trim().replaceAll("[^A-Za-z0-9_-]", "_");
+        if (baseMsgId.length() > 54) {
+            baseMsgId = baseMsgId.substring(0, 54);
+        }
+        IotDeviceCommandLog last = null;
+        int idx = 0;
+        for (Map.Entry<String, Object> entry : props.entrySet()) {
+            IotModbusCommandService.WriteRequest req = new IotModbusCommandService.WriteRequest();
+            req.setIdentifier(entry.getKey());
+            req.setValue(entry.getValue());
+            req.setRevision(endpoint.getRevision());
+            req.setConfirmed(true);
+            req.setMessageId(props.size() == 1 ? baseMsgId : baseMsgId + "_" + (idx++));
+            last = protocolGatewayService.write(endpoint.getId(), req);
+        }
+        return last;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -95,11 +190,21 @@ public class IotCommandService {
             throw new ServiceException("服务标识不能为空", 400);
         }
         IotDevice device = deviceService.requireOwnedDevice(deviceId, tenantId);
+        String protocol = resolveProtocolType(device.getProductId(), tenantId);
+        if (MODBUS_PROTOCOLS.contains(protocol)) {
+            throw new ServiceException("Modbus 协议设备仅支持已授权可写寄存器的属性下发，不支持服务调用", 400);
+        }
+        if (!MQTT_PROTOCOLS.contains(protocol)) {
+            throw new ServiceException("当前接入协议 (" + protocol + ") 不支持平台主动下行控制", 400);
+        }
+
         String tslJson = productService.resolveEffectiveTslJson(device.getProductId(), tenantId);
         Map<String, JSONObject> services = tslValidator.indexServices(tslJson);
-        if (!services.containsKey(serviceIdentifier.trim())) {
+        String cleanServiceId = serviceIdentifier.trim();
+        if (!services.containsKey(cleanServiceId)) {
             throw new ServiceException("产品物模型中未定义服务: " + serviceIdentifier, 400);
         }
+        tslValidator.validateServiceParams(tslJson, cleanServiceId, params);
 
         String msgId = StringUtils.isBlank(clientMessageId) ? UUID.randomUUID().toString() : clientMessageId.trim();
         IotDeviceCommandLog existing = findByMessageId(tenantId, deviceId, msgId);
@@ -108,7 +213,7 @@ public class IotCommandService {
         }
 
         JSONObject payload = new JSONObject();
-        payload.set("serviceIdentifier", serviceIdentifier.trim());
+        payload.set("serviceIdentifier", cleanServiceId);
         payload.set("params", params == null ? new JSONObject() : new JSONObject(params));
 
         IotDeviceCommandLog cmd = new IotDeviceCommandLog();
@@ -117,17 +222,30 @@ public class IotCommandService {
         cmd.setDeviceId(deviceId);
         cmd.setMessageId(msgId);
         cmd.setCommandType("SERVICE_INVOKE");
-        cmd.setIdentifier(serviceIdentifier.trim());
+        cmd.setIdentifier(cleanServiceId);
         cmd.setRequestPayloadJson(payload.toString());
         cmd.setCreatedAt(new Date());
 
-        if (dispatchV3Envelope(device, "service.invoke", msgId, payload)) {
+        if (!"ONLINE".equalsIgnoreCase(device.getOnlineStatus())) {
+            cmd.setStatus("PENDING");
+            cmd.setErrorMessage("设备当前离线，服务指令已暂存待上线同步");
+        } else if (dispatchV3Envelope(device, "service.invoke", msgId, payload)) {
             cmd.setStatus("DISPATCHED");
         } else {
             cmd.setStatus("PENDING");
+            cmd.setErrorMessage("MQTT 总线暂不可用，服务指令已暂存待重试");
         }
         commandLogMapper.insert(cmd);
         return cmd;
+    }
+
+    private String resolveProtocolType(String productId, String tenantId) {
+        try {
+            IotProduct product = productService.requireOwnedProduct(productId, tenantId);
+            return StringUtils.upperCase(StringUtils.trimToEmpty(product.getProtocolType()), Locale.ROOT);
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     @Transactional(rollbackFor = Exception.class)

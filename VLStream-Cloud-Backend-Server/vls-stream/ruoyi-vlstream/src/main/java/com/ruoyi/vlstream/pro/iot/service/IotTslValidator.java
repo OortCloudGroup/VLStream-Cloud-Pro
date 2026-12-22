@@ -270,6 +270,40 @@ public class IotTslValidator {
         }
     }
 
+    public void validateServiceParams(String tslJson, String serviceIdentifier, Map<String, Object> params) {
+        Map<String, JSONObject> services = indexServices(tslJson);
+        JSONObject svc = services.get(serviceIdentifier);
+        if (svc == null) {
+            return;
+        }
+        JSONArray inputs = svc.getJSONArray("inputParams");
+        if (inputs == null || inputs.isEmpty()) {
+            return;
+        }
+        Map<String, Object> actual = params == null ? java.util.Collections.<String, Object>emptyMap() : params;
+        for (int i = 0; i < inputs.size(); i++) {
+            JSONObject def = inputs.getJSONObject(i);
+            if (def == null) {
+                continue;
+            }
+            String id = def.getStr("identifier");
+            if (StringUtils.isBlank(id)) {
+                continue;
+            }
+            boolean required = Boolean.TRUE.equals(def.getBool("required"));
+            Object value = actual.get(id);
+            if (value == null) {
+                if (required) {
+                    throw new ServiceException("服务 " + serviceIdentifier + " 缺少必填参数: " + id, 400);
+                }
+                continue;
+            }
+            if (StringUtils.isNotBlank(def.getStr("dataType"))) {
+                validatePropertyValue(serviceIdentifier + "." + id, def, value);
+            }
+        }
+    }
+
     public void validatePropertyValue(String identifier, JSONObject propDef, Object rawValue) {
         if (rawValue == null) {
             return;

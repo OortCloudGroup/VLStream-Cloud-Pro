@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 
 import java.util.Date;
@@ -24,7 +25,9 @@ public class IotDevice {
     private String parentGatewayDeviceId;
     private String onlineStatus;
     private Date lastHeartbeatAt;
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String tenantBindingProof;
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String deviceSecretEnc;
     private String externalAdapterRefJson;
     private Double longitude;

@@ -5,6 +5,7 @@ import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
 import cn.dev33.satoken.stp.StpUtil;
+import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.pro.common.ProAuthContext;
 import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
 import com.ruoyi.vlstream.pro.iot.service.IotCommandService;
@@ -139,6 +140,25 @@ public class IotDeviceController {
         return R.data(deviceService.getPublishedDetailView(deviceId, canReadIot));
     }
 
+    @SaCheckPermission(value = {"vls:iot:device:view", "vls:iot:device:list", "vls:iot:product:list",
+        "vls:menu:vlstream:device"}, mode = SaMode.OR)
+    @GetMapping("/{deviceId}/runtime-profile")
+    public R<?> runtimeProfile(@PathVariable String deviceId) {
+        boolean canReadIot = StpUtil.hasPermission("vls:iot:device:view")
+            || StpUtil.hasPermission("vls:iot:device:list") || StpUtil.hasPermission("vls:iot:product:list");
+        if (!canReadIot && !deviceService.isOwnedVlstreamCameraOrSubDevice(deviceId)) {
+            throw new ServiceException("无权访问该设备运行档案", 403);
+        }
+        return R.data(deviceService.getDeviceRuntimeProfile(deviceId, true));
+    }
+
+    @SaCheckPermission(value = {"vls:iot:device:edit", "vls:iot:product:edit"}, mode = SaMode.OR)
+    @PutMapping("/{deviceId}/bind-model")
+    public R<?> bindModel(@PathVariable String deviceId, @RequestBody IotDeviceService.BindDeviceModelRequest body) {
+        deviceService.bindDeviceModel(deviceId, body);
+        return R.data(deviceService.getDeviceRuntimeProfile(deviceId, true));
+    }
+
     @SaCheckPermission(value = {"vls:iot:device:view", "vls:iot:device:list", "vls:iot:product:list"}, mode = SaMode.OR)
     @GetMapping("/{deviceId}/sub-devices")
     public R<?> subDevices(@PathVariable String deviceId) {
@@ -217,7 +237,8 @@ public class IotDeviceController {
         return R.data(commandService.listRecentCommands(deviceId));
     }
 
-    @SaCheckPermission(value = {"vls:iot:device:view", "vls:iot:device:list", "vls:iot:product:list"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"vls:iot:device:view", "vls:iot:device:list", "vls:iot:product:list",
+        "vls:menu:vlstream:device"}, mode = SaMode.OR)
     @GetMapping("/{deviceId}/telemetry")
     public R<?> telemetry(@PathVariable String deviceId,
                           @RequestParam(required = false) String identifier,
@@ -225,6 +246,11 @@ public class IotDeviceController {
                           @RequestParam(required = false) String to,
                           @RequestParam(defaultValue = "100") int limit) {
         String tenantId = ProAuthContext.requireTenantId();
+        boolean canReadIot = StpUtil.hasPermission("vls:iot:device:view")
+            || StpUtil.hasPermission("vls:iot:device:list") || StpUtil.hasPermission("vls:iot:product:list");
+        if (!canReadIot && !deviceService.isOwnedVlstreamCameraOrSubDevice(deviceId)) {
+            throw new ServiceException("无权访问该设备历史遥测", 403);
+        }
         deviceService.requireOwnedDevice(deviceId, tenantId);
         if (StringUtils.isBlank(identifier)) {
             return R.data(telemetryStore.queryLatest(tenantId, deviceId, limit));

@@ -62,6 +62,11 @@ public class WvpVideoTraitAdapter {
         overview.put("cascadeRoute", "/gbmanger/platform");
         overview.put("nvrCloudStorageRoute", "/service-mall/cloud-storage");
         overview.put("mediaPlane", "WVP + ZLMediaKit / WebRTC");
+        Map<String, Object> gb = new LinkedHashMap<String, Object>();
+        gb.put("enabled", true);
+        gb.put("cascadeRoute", "/gbmanger/platform");
+        gb.put("protocol", "GB/T 28181");
+        overview.put("gb28181", gb);
         overview.put("restreams", restreams);
         return overview;
     }
@@ -145,7 +150,8 @@ public class WvpVideoTraitAdapter {
     }
 
     private JsonNode push(IotVideoRestreamTask task) {
-        return request("addStreamPusherProxy", "vhost", vhost, "app", app, "stream", task.getId(), "schema", "rtmp", "dst_url", task.getTargetRtmpUrl());
+        String schema = StringUtils.startsWithIgnoreCase(task.getTargetRtmpUrl(), "srt://") ? "srt" : "rtmp";
+        return request("addStreamPusherProxy", "vhost", vhost, "app", app, "stream", task.getId(), "schema", schema, "dst_url", task.getTargetRtmpUrl());
     }
 
     private IotVideoRestreamTask save(IotVideoRestreamTask task, String status, String error) {
@@ -219,7 +225,9 @@ public class WvpVideoTraitAdapter {
                         .eq(IotVideoRestreamTask::getTenantId, tenantId)
                         .eq(IotVideoRestreamTask::getProductId, productId));
         if (existing != null) {
-            if (StringUtils.isNotBlank(existing.getZlmProxyKey()) || "ERROR".equals(existing.getStatus())) throw new ServiceException("请先停止转推任务", 409);
+            if (StringUtils.isNotBlank(existing.getZlmProxyKey()) || "PUSHING".equalsIgnoreCase(existing.getStatus())) {
+                throw new ServiceException("请先停止转推任务", 409);
+            }
             restreamTaskMapper.deleteById(existing.getId());
         }
     }
