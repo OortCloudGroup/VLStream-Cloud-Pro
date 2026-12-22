@@ -70,7 +70,7 @@ public class OpenAiVisionClient {
 		return listModels(provider, true, false);
 	}
 
-	List<String> listSceneModels(LlmProvider provider) {
+	public List<String> listSceneModels(LlmProvider provider) {
 		return listModels(provider, false, true);
 	}
 
@@ -167,7 +167,7 @@ public class OpenAiVisionClient {
 		return complete(provider, requestBody(model, prompt, Collections.singletonList(image), mimeType), "智能标注", null);
 	}
 
-	void generateScene(LlmProvider provider, String model, String instructions, String input, Consumer<String> delta) {
+	public void generateScene(LlmProvider provider, String model, String instructions, String input, Consumer<String> delta) {
 		JSONArray messages = new JSONArray();
 		messages.add(new JSONObject().set("role", "system").set("content", instructions));
 		messages.add(new JSONObject().set("role", "user").set("content", input));
