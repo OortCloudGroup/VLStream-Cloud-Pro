@@ -4,20 +4,26 @@ import com.ruoyi.common.exception.ServiceException;
 import org.springframework.http.ResponseEntity;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import cn.dev33.satoken.annotation.SaIgnore;
 import cn.dev33.satoken.annotation.SaMode;
 import com.ruoyi.vlstream.pro.iot.adapter.WvpVideoTraitAdapter;
 import com.ruoyi.vlstream.pro.iot.entity.IotProduct;
 import com.ruoyi.vlstream.pro.iot.entity.IotVideoRestreamTask;
 import com.ruoyi.vlstream.pro.iot.service.IotAiCopywritingService;
 import com.ruoyi.vlstream.pro.iot.service.IotAiTslGeneratorService;
+import com.ruoyi.vlstream.pro.iot.service.IotProductMediaService;
 import com.ruoyi.vlstream.pro.iot.service.IotProductService;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.springblade.core.tool.api.R;
+import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 @RestController
 @RequestMapping("/vls/iot/products")
@@ -29,6 +35,7 @@ public class IotProductController {
     private final WvpVideoTraitAdapter videoTraitAdapter;
     private final IotAiCopywritingService aiCopywritingService;
     private final IotAiTslGeneratorService aiTslGeneratorService;
+    private final IotProductMediaService productMediaService;
 
     @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit", "vls:iot:device:list", "vls:iot:device:edit"}, mode = SaMode.OR)
     @GetMapping
@@ -56,6 +63,26 @@ public class IotProductController {
                              @RequestParam(defaultValue = "12") int pageSize) {
         return IotPlazaCatalogController.respond(() -> productService.pageTemplates(keyword, category, protocolType,
             pageNum, pageSize, mappedOnly, nodeScope, source));
+    }
+
+    @SaCheckPermission(value = {"vls:iot:product:edit", "vls:iot:product:add"}, mode = SaMode.OR)
+    @PostMapping("/media/upload")
+    public R<?> uploadMedia(@RequestParam("type") String type,
+                            @RequestPart("file") MultipartFile file) {
+        return R.data(productMediaService.uploadProductMedia(type, file));
+    }
+
+    @SaIgnore
+    @GetMapping("/media/view")
+    public ResponseEntity<byte[]> viewMedia(@RequestParam("ref") String ref,
+                                            @RequestParam("exp") long exp,
+                                            @RequestParam("sig") String sig) {
+        IotProductMediaService.MediaPayload payload = productMediaService.loadSignedMedia(ref, exp, sig);
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(payload.getContentType()))
+                .cacheControl(CacheControl.maxAge(1800, TimeUnit.SECONDS).cachePrivate())
+                .header("X-Content-Type-Options", "nosniff")
+                .body(payload.getBytes());
     }
 
     @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit", "vls:iot:device:list", "vls:iot:device:edit"}, mode = SaMode.OR)

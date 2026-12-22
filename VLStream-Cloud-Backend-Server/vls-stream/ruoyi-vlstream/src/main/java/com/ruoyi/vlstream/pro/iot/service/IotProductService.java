@@ -47,6 +47,17 @@ public class IotProductService {
     @Autowired
     private IotDeploymentCatalogService catalog;
 
+    @Autowired(required = false)
+    private IotProductMediaService mediaService;
+
+    void setMediaService(IotProductMediaService mediaService) {
+        this.mediaService = mediaService;
+    }
+
+    private IotProduct resolveView(IotProduct product) {
+        return mediaService == null || product == null ? product : mediaService.resolveProductViewUrls(product);
+    }
+
     public List<IotTraitTemplate> listTraits() {
         return traitTemplateMapper.selectList(new LambdaQueryWrapper<IotTraitTemplate>()
                 .orderByAsc(IotTraitTemplate::getTraitCode));
@@ -78,7 +89,7 @@ public class IotProductService {
         List<Map<String, Object>> result = new ArrayList<Map<String, Object>>(products.size());
         for (IotProduct p : products) {
             Map<String, Object> item = new LinkedHashMap<String, Object>();
-            item.put("product", p);
+            item.put("product", resolveView(p));
             item.put("deviceCount", deviceCounts.getOrDefault(p.getId(), 0L));
             result.add(item);
         }
@@ -154,7 +165,7 @@ public class IotProductService {
 
     public IotProduct getProduct(String productId) {
         String tenantId = ProAuthContext.requireTenantId();
-        return requireOwnedProduct(productId, tenantId);
+        return resolveView(requireOwnedProduct(productId, tenantId));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -232,8 +243,21 @@ public class IotProductService {
         }
         applyProductPatch(existing, patch);
         existing.setUpdateTime(new Date());
+        normalizeMediaFields(existing);
         productMapper.updateById(existing);
-        return existing;
+        return resolveView(existing);
+    }
+
+    private void normalizeMediaFields(IotProduct product) {
+        if (mediaService == null || product == null) {
+            return;
+        }
+        if (product.getIconUrl() != null) {
+            product.setIconUrl(mediaService.normalizeIncomingMediaRef(product.getIconUrl()));
+        }
+        if (product.getCoverImagesJson() != null) {
+            product.setCoverImagesJson(mediaService.normalizeIncomingCoverImagesJson(product.getCoverImagesJson()));
+        }
     }
 
     private static void applyProductPatch(IotProduct existing, IotProduct patch) {
@@ -427,7 +451,7 @@ public class IotProductService {
         List<IotThingModel> versions = listModelVersions(product.getId(), tenantId);
         IotThingModel current = versions.isEmpty() ? null : versions.get(0);
         Map<String, Object> result = new LinkedHashMap<String, Object>();
-        result.put("product", product);
+        result.put("product", resolveView(product));
         result.put("currentModel", current);
         result.put("tsl", current != null ? JSONUtil.parseObj(current.getTslJson()) : tslValidator.normalizeAndValidateTsl("{}"));
         result.put("traitCodes", parseTraitCodes(product.getTraitCodesJson()));
@@ -468,6 +492,7 @@ public class IotProductService {
         IotProduct product = requireOwnedProduct(productId, tenantId, true);
         if (patch != null) {
             applyProductPatch(product, patch);
+            normalizeMediaFields(product);
         }
         List<IotThingModel> versions = listModelVersions(product.getId(), tenantId);
         IotThingModel latest = versions.isEmpty() ? null : versions.get(0);

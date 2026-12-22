@@ -83,6 +83,16 @@ public class IotRuleEngineService {
     private IotExternalDbDispatcher externalDbDispatcher;
 
     @Autowired(required = false)
+    private IotOssFileRouteDispatcher ossFileRouteDispatcher;
+
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> conditionMatchSince =
+            new java.util.concurrent.ConcurrentHashMap<String, Long>();
+
+    void setOssFileRouteDispatcher(IotOssFileRouteDispatcher ossFileRouteDispatcher) {
+        this.ossFileRouteDispatcher = ossFileRouteDispatcher;
+    }
+
+    @Autowired(required = false)
     private IotDeviceMapper deviceMapper;
 
     @Autowired(required = false)
@@ -356,7 +366,7 @@ public class IotRuleEngineService {
                 }
             }
         }
-        String productKey = (webhookDispatcher != null || mqDispatcher != null || externalDbDispatcher != null)
+        String productKey = (webhookDispatcher != null || mqDispatcher != null || externalDbDispatcher != null || ossFileRouteDispatcher != null)
                 ? productService.resolveProductKeyBestEffort(productId, tenantId) : "";
         if (webhookDispatcher != null) {
             webhookDispatcher.dispatchTelemetryAsync(tenantId, productId, deviceId, values, fired);
@@ -367,7 +377,33 @@ public class IotRuleEngineService {
         if (externalDbDispatcher != null) {
             externalDbDispatcher.dispatchTelemetryAsync(tenantId, productId, productKey, deviceId, values, fired);
         }
+        if (ossFileRouteDispatcher != null) {
+            ossFileRouteDispatcher.dispatchTelemetryAsync(tenantId, productId, productKey, deviceId, values, fired);
+        }
         return fired;
+    }
+
+    public void evaluateEvent(String tenantId, String productId, String deviceId, String eventId, Map<String, Object> params) {
+        if (StringUtils.isAnyBlank(tenantId, productId, deviceId, eventId)) {
+            return;
+        }
+        Map<String, Object> eventEnvelope = new LinkedHashMap<String, Object>();
+        eventEnvelope.put("eventId", eventId);
+        eventEnvelope.put("params", params == null ? Collections.emptyMap() : params);
+        String productKey = (mqDispatcher != null || externalDbDispatcher != null || ossFileRouteDispatcher != null)
+                ? productService.resolveProductKeyBestEffort(productId, tenantId) : "";
+        if (webhookDispatcher != null) {
+            webhookDispatcher.dispatchTelemetryAsync(tenantId, productId, deviceId, eventEnvelope, Collections.emptyList());
+        }
+        if (mqDispatcher != null) {
+            mqDispatcher.dispatchTelemetryAsync(tenantId, productId, productKey, deviceId, eventEnvelope, Collections.emptyList());
+        }
+        if (externalDbDispatcher != null) {
+            externalDbDispatcher.dispatchTelemetryAsync(tenantId, productId, productKey, deviceId, eventEnvelope, Collections.emptyList());
+        }
+        if (ossFileRouteDispatcher != null) {
+            ossFileRouteDispatcher.dispatchEventAsync(tenantId, productId, productKey, deviceId, eventId, params);
+        }
     }
 
     // --- Schedules ---
