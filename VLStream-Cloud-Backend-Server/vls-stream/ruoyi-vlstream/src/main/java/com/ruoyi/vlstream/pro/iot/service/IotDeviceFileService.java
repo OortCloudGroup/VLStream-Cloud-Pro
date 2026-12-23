@@ -1,7 +1,10 @@
 package com.ruoyi.vlstream.pro.iot.service;
 
+import cn.hutool.json.JSONObject;
+import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.common.helper.TenantContextHolder;
 import com.ruoyi.vlstream.pro.common.ProAuthContext;
 import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
 import com.ruoyi.vlstream.pro.iot.entity.IotDeviceFileRecord;
@@ -13,8 +16,12 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -41,6 +48,32 @@ public class IotDeviceFileService {
     private final IotDeviceService deviceService;
     private final IotProductMediaService mediaService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ruoyi.vlstream.pro.iot.mapper.IotRouteRuleMapper routeRuleMapper;
+
+    void setRouteRuleMapper(com.ruoyi.vlstream.pro.iot.mapper.IotRouteRuleMapper routeRuleMapper) {
+        this.routeRuleMapper = routeRuleMapper;
+    }
+
+    private String resolvePreferredOssConfigKey(String tenantId, String productId) {
+        if (routeRuleMapper == null) return null;
+        try {
+            com.ruoyi.vlstream.pro.iot.entity.IotRouteRule route = routeRuleMapper.selectOne(
+                    new LambdaQueryWrapper<com.ruoyi.vlstream.pro.iot.entity.IotRouteRule>()
+                            .eq(com.ruoyi.vlstream.pro.iot.entity.IotRouteRule::getTenantId, tenantId)
+                            .eq(com.ruoyi.vlstream.pro.iot.entity.IotRouteRule::getProductId, productId)
+                            .eq(com.ruoyi.vlstream.pro.iot.entity.IotRouteRule::getRouteType, "OSS_FILE")
+                            .eq(com.ruoyi.vlstream.pro.iot.entity.IotRouteRule::getEnabled, 1)
+                            .eq(com.ruoyi.vlstream.pro.iot.entity.IotRouteRule::getDelFlag, "0")
+                            .orderByDesc(com.ruoyi.vlstream.pro.iot.entity.IotRouteRule::getUpdateTime)
+                            .last("LIMIT 1"));
+            if (route == null || StringUtils.isBlank(route.getConfigJson())) return null;
+            return StringUtils.trimToNull(JSONUtil.parseObj(route.getConfigJson()).getStr("ossConfigKey"));
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> uploadOrValidate(String productId,
                                                 MultipartFile file,
@@ -48,6 +81,17 @@ public class IotDeviceFileService {
                                                 boolean validateOnly,
                                                 Integer maxSizeMb,
                                                 String allowedExtensions) {
+        return uploadOrValidate(productId, file, deviceId, validateOnly, maxSizeMb, allowedExtensions, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> uploadOrValidate(String productId,
+                                                MultipartFile file,
+                                                String deviceId,
+                                                boolean validateOnly,
+                                                Integer maxSizeMb,
+                                                String allowedExtensions,
+                                                String expectedSha256) {
         String tenantId = ProAuthContext.requireTenantId();
         productService.requireOwnedProduct(productId, tenantId);
         String cleanDeviceId = StringUtils.trimToNull(deviceId);
@@ -57,6 +101,184 @@ public class IotDeviceFileService {
                 throw new ServiceException("所选设备不属于当前设备模型", 400);
             }
         }
+        return processFileBytes(tenantId, productId, cleanDeviceId, file, validateOnly, maxSizeMb, allowedExtensions,
+                expectedSha256, ProAuthContext.currentUsername());
+    }
+
+    public Map<String, Object> issueSignedUploadToken(String productId,
+                                                      String deviceId,
+                                                      Integer maxSizeMb,
+                                                      String allowedExtensions,
+                                                      Integer ttlSeconds) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        String cleanDeviceId = StringUtils.trimToNull(deviceId);
+        if (cleanDeviceId != null) {
+            IotDevice device = deviceService.requireOwnedDevice(cleanDeviceId, tenantId);
+            if (!productId.equals(device.getProductId())) {
+                throw new ServiceException("所选设备不属于当前设备模型", 400);
+            }
+        }
+        int effectiveMaxMb = maxSizeMb == null ? DEFAULT_MAX_MB : Math.max(1, Math.min(maxSizeMb, HARD_MAX_MB));
+        int effectiveTtl = ttlSeconds == null ? 900 : Math.max(60, Math.min(ttlSeconds, 86400));
+        long exp = Instant.now().getEpochSecond() + effectiveTtl;
+        String cleanExts = StringUtils.trimToEmpty(allowedExtensions);
+
+        JSONObject payload = new JSONObject();
+        payload.set("t", tenantId);
+        payload.set("p", productId);
+        payload.set("d", cleanDeviceId == null ? "" : cleanDeviceId);
+        payload.set("m", effectiveMaxMb);
+        payload.set("e", cleanExts);
+        payload.set("x", exp);
+        String token = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(payload.toString().getBytes(StandardCharsets.UTF_8));
+        String sig = mediaService.signPayload("signed-upload\n" + token);
+        String uploadPath;
+        try {
+            uploadPath = "/vls/iot/files/signed-upload?token=" + URLEncoder.encode(token, StandardCharsets.UTF_8.name())
+                    + "&sig=" + URLEncoder.encode(sig, StandardCharsets.UTF_8.name());
+        } catch (Exception ex) {
+            throw new ServiceException("生成签名上传链接失败", 500);
+        }
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("uploadPath", uploadPath);
+        result.put("token", token);
+        result.put("sig", sig);
+        result.put("expiresAt", Instant.ofEpochSecond(exp).toString());
+        result.put("ttlSeconds", effectiveTtl);
+        result.put("maxSizeMb", effectiveMaxMb);
+        result.put("allowedExtensions", cleanExts);
+        result.put("deviceId", cleanDeviceId);
+        return result;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> handleSignedUpload(String token,
+                                                  String sig,
+                                                  MultipartFile file,
+                                                  String expectedSha256) {
+        if (StringUtils.isAnyBlank(token, sig)) {
+            throw new ServiceException("缺少签名上传令牌", 400);
+        }
+        if (!mediaService.verifySignature("signed-upload\n" + token, sig)) {
+            throw new ServiceException("签名上传令牌无效", 403);
+        }
+        JSONObject payload;
+        try {
+            String decoded = new String(Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8);
+            payload = JSONUtil.parseObj(decoded);
+        } catch (Exception ex) {
+            throw new ServiceException("签名上传令牌解析失败", 400);
+        }
+        long exp = payload.getLong("x", 0L);
+        if (exp < Instant.now().getEpochSecond()) {
+            throw new ServiceException("签名上传链接已过期，请重新签发", 403);
+        }
+        String tenantId = payload.getStr("t");
+        String productId = payload.getStr("p");
+        String deviceId = StringUtils.trimToNull(payload.getStr("d"));
+        int maxSizeMb = payload.getInt("m", DEFAULT_MAX_MB);
+        String allowedExts = payload.getStr("e");
+        if (StringUtils.isAnyBlank(tenantId, productId)) {
+            throw new ServiceException("签名上传令牌缺少租户或模型信息", 400);
+        }
+        String prevTenant = TenantContextHolder.getTenantId();
+        TenantContextHolder.setTenantId(tenantId);
+        try {
+            productService.requireOwnedProduct(productId, tenantId);
+            if (deviceId != null) {
+                IotDevice dev = deviceService.requireOwnedDevice(deviceId, tenantId);
+                if (!productId.equals(dev.getProductId())) {
+                    throw new ServiceException("令牌关联设备与模型不匹配", 403);
+                }
+            }
+            return processFileBytes(tenantId, productId, deviceId, file, false, maxSizeMb, allowedExts,
+                    expectedSha256, "signed-upload");
+        } finally {
+            if (StringUtils.isBlank(prevTenant)) {
+                TenantContextHolder.clear();
+            } else {
+                TenantContextHolder.setTenantId(prevTenant);
+            }
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> ingestMqttAttachmentScoped(String tenantId,
+                                                          String productId,
+                                                          String deviceId,
+                                                          String eventIdentifier,
+                                                          String fileName,
+                                                          String contentType,
+                                                          String base64Data,
+                                                          String expectedSha256) {
+        if (StringUtils.isAnyBlank(tenantId, productId, deviceId, base64Data)) {
+            throw new ServiceException("MQTT 附件上报缺少租户、模型、设备或 base64 内容", 400);
+        }
+        String cleanBase64 = base64Data.trim();
+        int commaIdx = cleanBase64.indexOf(',');
+        if (cleanBase64.startsWith("data:") && commaIdx > 0) {
+            cleanBase64 = cleanBase64.substring(commaIdx + 1).trim();
+        }
+        byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(cleanBase64);
+        } catch (IllegalArgumentException ex) {
+            throw new ServiceException("MQTT 附件内容不是合法的 Base64 编码", 400);
+        }
+        if (bytes.length == 0) {
+            throw new ServiceException("MQTT 附件内容不能为空", 400);
+        }
+        if (bytes.length > 10 * 1024 * 1024) {
+            throw new ServiceException("MQTT 事件附件单文件不能超过 10MB", 400);
+        }
+        String sha256 = sha256Hex(bytes);
+        String cleanExpected = StringUtils.trimToNull(expectedSha256);
+        if (cleanExpected != null && !sha256.equalsIgnoreCase(cleanExpected)) {
+            throw new ServiceException("MQTT 附件 SHA-256 校验不匹配（期望: " + cleanExpected + "，实际: " + sha256 + "）", 400);
+        }
+        String safeName = sanitizeFileName(fileName);
+        String ext = extractExtension(safeName);
+        String effectiveContentType = StringUtils.left(
+                StringUtils.defaultIfBlank(contentType, ext.equals("png") ? "image/png" : (ext.equals("jpg") || ext.equals("jpeg") ? "image/jpeg" : "application/octet-stream")),
+                128);
+        String objectKey = "tenant/" + sanitizeSegment(tenantId) + "/iot/files/"
+                + sanitizeSegment(productId) + "/" + UUID.randomUUID().toString().replace("-", "")
+                + (ext.isEmpty() ? ".bin" : "." + ext);
+        String preferredConfigKey = resolvePreferredOssConfigKey(tenantId, productId);
+        IotProductMediaService.StoredBlob blob = preferredConfigKey == null
+                ? mediaService.storeBytes(objectKey, bytes, effectiveContentType)
+                : mediaService.storeBytesWithConfigKey(preferredConfigKey, objectKey, bytes, effectiveContentType);
+        IotDeviceFileRecord record = new IotDeviceFileRecord();
+        record.setId(UUID.randomUUID().toString());
+        record.setTenantId(tenantId);
+        record.setProductId(productId);
+        record.setDeviceId(deviceId);
+        record.setFileName(safeName);
+        record.setContentType(effectiveContentType);
+        record.setSizeBytes((long) bytes.length);
+        record.setSha256(sha256);
+        record.setValidateOnly(0);
+        record.setStorageBackend(blob.getBackend());
+        record.setObjectKey(blob.getStorageRef());
+        record.setStatus("STORED");
+        record.setCreateBy("mqtt-event:" + StringUtils.left(StringUtils.defaultIfBlank(eventIdentifier, "file.report"), 48));
+        record.setCreateTime(new Date());
+        record.setDelFlag("0");
+        fileRecordMapper.insert(record);
+        return toView(record);
+    }
+
+    private Map<String, Object> processFileBytes(String tenantId,
+                                                 String productId,
+                                                 String cleanDeviceId,
+                                                 MultipartFile file,
+                                                 boolean validateOnly,
+                                                 Integer maxSizeMb,
+                                                 String allowedExtensions,
+                                                 String expectedSha256,
+                                                 String actor) {
         if (file == null || file.isEmpty()) {
             throw new ServiceException("请选择要上传或校验的文件", 400);
         }
@@ -84,8 +306,33 @@ public class IotDeviceFileService {
         }
 
         String sha256 = sha256Hex(bytes);
+        String cleanExpected = StringUtils.trimToNull(expectedSha256);
+        Boolean checksumMatched = cleanExpected == null ? null : Boolean.valueOf(sha256.equalsIgnoreCase(cleanExpected));
         String contentType = StringUtils.defaultIfBlank(file.getContentType(), "application/octet-stream");
         Date now = new Date();
+
+        if (validateOnly) {
+            // Pure checksum verification: zero storage write and zero ledger pollution.
+            Map<String, Object> result = new LinkedHashMap<String, Object>();
+            result.put("productId", productId);
+            result.put("deviceId", cleanDeviceId);
+            result.put("fileName", safeName);
+            result.put("contentType", StringUtils.left(contentType, 128));
+            result.put("sizeBytes", (long) bytes.length);
+            result.put("sha256", sha256);
+            if (cleanExpected != null) {
+                result.put("expectedSha256", cleanExpected.toLowerCase(Locale.ROOT));
+                result.put("checksumMatched", checksumMatched);
+            }
+            result.put("validateOnly", true);
+            result.put("persisted", false);
+            result.put("status", Boolean.FALSE.equals(checksumMatched) ? "MISMATCH" : "VALIDATED");
+            result.put("checkedAt", now);
+            return result;
+        }
+        if (Boolean.FALSE.equals(checksumMatched)) {
+            throw new ServiceException("文件 SHA-256 校验不匹配，已拒绝入库", 400);
+        }
 
         IotDeviceFileRecord record = new IotDeviceFileRecord();
         record.setId(UUID.randomUUID().toString());
@@ -96,26 +343,27 @@ public class IotDeviceFileService {
         record.setContentType(StringUtils.left(contentType, 128));
         record.setSizeBytes((long) bytes.length);
         record.setSha256(sha256);
-        record.setValidateOnly(validateOnly ? 1 : 0);
-        record.setCreateBy(ProAuthContext.currentUsername());
+        record.setValidateOnly(0);
+        record.setCreateBy(actor);
         record.setCreateTime(now);
         record.setDelFlag("0");
 
-        if (validateOnly) {
-            record.setStorageBackend("VALIDATE_ONLY");
-            record.setObjectKey(null);
-            record.setStatus("VALIDATED");
-        } else {
-            String objectKey = "tenant/" + sanitizeSegment(tenantId) + "/iot/files/"
-                    + sanitizeSegment(productId) + "/" + UUID.randomUUID().toString().replace("-", "")
-                    + (ext.isEmpty() ? ".bin" : "." + ext);
-            IotProductMediaService.StoredBlob blob = mediaService.storeBytes(objectKey, bytes, record.getContentType());
-            record.setStorageBackend(blob.getBackend());
-            record.setObjectKey(blob.getStorageRef());
-            record.setStatus("STORED");
-        }
+        String objectKey = "tenant/" + sanitizeSegment(tenantId) + "/iot/files/"
+                + sanitizeSegment(productId) + "/" + UUID.randomUUID().toString().replace("-", "")
+                + (ext.isEmpty() ? ".bin" : "." + ext);
+        String preferredConfigKey = resolvePreferredOssConfigKey(tenantId, productId);
+        IotProductMediaService.StoredBlob blob = preferredConfigKey == null
+                ? mediaService.storeBytes(objectKey, bytes, record.getContentType())
+                : mediaService.storeBytesWithConfigKey(preferredConfigKey, objectKey, bytes, record.getContentType());
+        record.setStorageBackend(blob.getBackend());
+        record.setObjectKey(blob.getStorageRef());
+        record.setStatus("STORED");
         fileRecordMapper.insert(record);
-        return toView(record);
+        Map<String, Object> view = toView(record);
+        if (checksumMatched != null) {
+            view.put("checksumMatched", checksumMatched);
+        }
+        return view;
     }
 
     public List<Map<String, Object>> listFiles(String productId, String deviceId) {
@@ -140,6 +388,53 @@ public class IotDeviceFileService {
         return views;
     }
 
+    public Map<String, Object> listFilesPage(String productId, String deviceId, int pageNum, int pageSize) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        int safePage = Math.max(1, pageNum);
+        int safeSize = Math.max(1, Math.min(pageSize, 100));
+        int offset = (safePage - 1) * safeSize;
+
+        LambdaQueryWrapper<IotDeviceFileRecord> countQuery = new LambdaQueryWrapper<IotDeviceFileRecord>()
+                .eq(IotDeviceFileRecord::getTenantId, tenantId)
+                .eq(IotDeviceFileRecord::getProductId, productId)
+                .eq(IotDeviceFileRecord::getValidateOnly, 0)
+                .eq(IotDeviceFileRecord::getDelFlag, "0");
+        if (StringUtils.isNotBlank(deviceId)) {
+            countQuery.eq(IotDeviceFileRecord::getDeviceId, deviceId.trim());
+        }
+        Long totalCount = fileRecordMapper.selectCount(countQuery);
+        long total = totalCount == null ? 0L : totalCount;
+
+        List<Map<String, Object>> views;
+        if (total == 0L || offset >= total) {
+            views = Collections.emptyList();
+        } else {
+            LambdaQueryWrapper<IotDeviceFileRecord> pageQuery = new LambdaQueryWrapper<IotDeviceFileRecord>()
+                    .eq(IotDeviceFileRecord::getTenantId, tenantId)
+                    .eq(IotDeviceFileRecord::getProductId, productId)
+                    .eq(IotDeviceFileRecord::getValidateOnly, 0)
+                    .eq(IotDeviceFileRecord::getDelFlag, "0");
+            if (StringUtils.isNotBlank(deviceId)) {
+                pageQuery.eq(IotDeviceFileRecord::getDeviceId, deviceId.trim());
+            }
+            pageQuery.orderByDesc(IotDeviceFileRecord::getCreateTime).last("LIMIT " + offset + ", " + safeSize);
+            List<IotDeviceFileRecord> rows = fileRecordMapper.selectList(pageQuery);
+            views = new ArrayList<Map<String, Object>>(rows == null ? 0 : rows.size());
+            if (rows != null) {
+                for (IotDeviceFileRecord row : rows) {
+                    views.add(toView(row));
+                }
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("rows", views);
+        result.put("total", total);
+        result.put("pageNum", safePage);
+        result.put("pageSize", safeSize);
+        return result;
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public void deleteFile(String productId, String fileId) {
         String tenantId = ProAuthContext.requireTenantId();
@@ -152,9 +447,7 @@ public class IotDeviceFileService {
         if (existing == null) {
             throw new ServiceException("文件记录不存在", 404);
         }
-        if (StringUtils.isNotBlank(existing.getObjectKey())
-                && (existing.getObjectKey().startsWith(IotProductMediaService.REF_PREFIX_OSS)
-                || existing.getObjectKey().startsWith(IotProductMediaService.REF_PREFIX_LOCAL))) {
+        if (IotProductMediaService.isManagedStorageRef(existing.getObjectKey())) {
             mediaService.deleteStoredRefBestEffort(existing.getObjectKey());
         }
         fileRecordMapper.deleteById(existing.getId());
@@ -177,8 +470,7 @@ public class IotDeviceFileService {
         view.put("createBy", row.getCreateBy());
         view.put("createTime", row.getCreateTime());
         String key = row.getObjectKey();
-        if (StringUtils.isNotBlank(key) && (key.startsWith(IotProductMediaService.REF_PREFIX_OSS)
-                || key.startsWith(IotProductMediaService.REF_PREFIX_LOCAL))) {
+        if (IotProductMediaService.isManagedStorageRef(key)) {
             view.put("downloadUrl", mediaService.resolveDisplayUrl(key));
         } else {
             view.put("downloadUrl", null);

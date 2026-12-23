@@ -152,7 +152,8 @@ class IotRealEnginesAndFixesTest {
         MockMultipartFile csv = new MockMultipartFile("file", "data.csv", "text/csv", content);
         Map<String, Object> validated = fileService.uploadOrValidate("p1", csv, null, true, 10, "csv,json");
         assertEquals("VALIDATED", validated.get("status"));
-        assertEquals("VALIDATE_ONLY", validated.get("storageBackend"));
+        assertEquals(Boolean.FALSE, validated.get("persisted"));
+        verify(fileMapper, never()).insert(any());
         assertEquals(IotDeviceFileService.sha256Hex(content), validated.get("sha256"));
         assertNull(validated.get("downloadUrl"));
         assertThrows(ServiceException.class, () -> fileService.uploadOrValidate("p1", csv, null, true, 10, "png"));
@@ -183,7 +184,7 @@ class IotRealEnginesAndFixesTest {
                 Collections.<String, Object>singletonMap("temp", 22.5), Collections.<IotRuleAlarmLog>emptyList());
         assertEquals(0, archived);
         ArgumentCaptor<IotDeviceFileRecord> captor = ArgumentCaptor.forClass(IotDeviceFileRecord.class);
-        verify(fileMapper, atLeast(3)).insert(captor.capture());
+        verify(fileMapper, times(2)).insert(captor.capture());
         IotDeviceFileRecord last = captor.getAllValues().get(captor.getAllValues().size() - 1);
         assertEquals("FAILED", last.getStatus());
         assertTrue(last.getErrorMessage().contains("MinIO unreachable"));

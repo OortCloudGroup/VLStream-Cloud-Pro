@@ -43,8 +43,10 @@ import java.util.regex.Pattern;
 public class IotProductMediaService {
 
     public static final String REF_PREFIX_OSS = "iot-media:oss:";
+    public static final String REF_PREFIX_OSS_CONFIG = "iot-media:oss@";
     public static final String REF_PREFIX_LOCAL = "iot-media:local:";
     public static final String VIEW_PATH = "/vls/iot/products/media/view";
+    private static final Pattern SAFE_CONFIG_KEY = Pattern.compile("^[a-zA-Z0-9_-]{1,64}$");
 
     private static final long MAX_ICON_BYTES = 2L * 1024 * 1024;
     private static final long MAX_COVER_BYTES = 5L * 1024 * 1024;
@@ -107,16 +109,24 @@ public class IotProductMediaService {
     }
 
     public StoredBlob storeBytes(String objectKey, byte[] bytes, String contentType) {
+        return storeBytesWithConfigKey(null, objectKey, bytes, contentType);
+    }
+
+    public StoredBlob storeBytesWithConfigKey(String ossConfigKey, String objectKey, byte[] bytes, String contentType) {
         validateObjectKey(objectKey);
+        String cleanKey = StringUtils.trimToNull(ossConfigKey);
         try {
-            OssClient oss = resolveOssClient();
+            OssClient oss = cleanKey == null ? resolveOssClient() : resolveOssClient(cleanKey);
             if (oss != null) {
                 oss.upload(bytes, objectKey, contentType);
-                return new StoredBlob(REF_PREFIX_OSS + objectKey, "OSS", objectKey);
+                String ref = (cleanKey != null && !"default".equalsIgnoreCase(cleanKey))
+                        ? buildConfigOssRef(cleanKey, objectKey)
+                        : (REF_PREFIX_OSS + objectKey);
+                return new StoredBlob(ref, "OSS", objectKey);
             }
         } catch (RuntimeException ex) {
-            log.warn("OSS unavailable for IoT media upload, falling back to local storage: key={}, err={}",
-                    objectKey, ex.getMessage());
+            log.warn("OSS unavailable for IoT media upload (configKey={}), falling back to local storage: key={}, err={}",
+                    cleanKey, objectKey, ex.getMessage());
         }
         writeLocal(objectKey, bytes);
         return new StoredBlob(REF_PREFIX_LOCAL + objectKey, "LOCAL_FS", objectKey);
@@ -127,7 +137,14 @@ public class IotProductMediaService {
             return;
         }
         try {
-            if (storageRef.startsWith(REF_PREFIX_OSS)) {
+            if (storageRef.startsWith(REF_PREFIX_OSS_CONFIG)) {
+                OssRef parsed = parseConfigOssRef(storageRef);
+                validateObjectKey(parsed.objectKey);
+                OssClient oss = resolveOssClient(parsed.configKey);
+                if (oss != null) {
+                    oss.delete(parsed.objectKey);
+                }
+            } else if (storageRef.startsWith(REF_PREFIX_OSS)) {
                 String key = storageRef.substring(REF_PREFIX_OSS.length());
                 validateObjectKey(key);
                 OssClient oss = resolveOssClient();
@@ -149,7 +166,7 @@ public class IotProductMediaService {
             return rawRef;
         }
         String trimmed = rawRef.trim();
-        if (trimmed.startsWith(REF_PREFIX_OSS) || trimmed.startsWith(REF_PREFIX_LOCAL)) {
+        if (trimmed.startsWith(REF_PREFIX_OSS) || trimmed.startsWith(REF_PREFIX_OSS_CONFIG) || trimmed.startsWith(REF_PREFIX_LOCAL)) {
             return buildSignedUrl(trimmed);
         }
         return trimmed;
@@ -160,7 +177,7 @@ public class IotProductMediaService {
             return rawUrlOrRef;
         }
         String trimmed = rawUrlOrRef.trim();
-        if (trimmed.startsWith(REF_PREFIX_OSS) || trimmed.startsWith(REF_PREFIX_LOCAL)) {
+        if (trimmed.startsWith(REF_PREFIX_OSS) || trimmed.startsWith(REF_PREFIX_OSS_CONFIG) || trimmed.startsWith(REF_PREFIX_LOCAL)) {
             return trimmed;
         }
         int idx = trimmed.indexOf(VIEW_PATH + "?");
@@ -241,7 +258,20 @@ public class IotProductMediaService {
         }
         byte[] bytes;
         String key;
-        if (ref.startsWith(REF_PREFIX_OSS)) {
+        if (ref.startsWith(REF_PREFIX_OSS_CONFIG)) {
+            OssRef parsed = parseConfigOssRef(ref);
+            key = parsed.objectKey;
+            validateObjectKey(key);
+            OssClient oss = resolveOssClient(parsed.configKey);
+            if (oss == null) {
+                throw new ServiceException("对象存储服务未配置: " + parsed.configKey, 503);
+            }
+            try (InputStream is = oss.getObjectContent(key)) {
+                bytes = readAllBytes(is);
+            } catch (Exception ex) {
+                throw new ServiceException("读取对象存储文件失败", 404);
+            }
+        } else if (ref.startsWith(REF_PREFIX_OSS)) {
             key = ref.substring(REF_PREFIX_OSS.length());
             validateObjectKey(key);
             OssClient oss = resolveOssClient();
@@ -275,6 +305,70 @@ public class IotProductMediaService {
         return OssFactory.instance();
     }
 
+    protected OssClient resolveOssClient(String configKey) {
+        if (StringUtils.isBlank(configKey) || "default".equalsIgnoreCase(configKey.trim())) {
+            return resolveOssClient();
+        }
+        return OssFactory.instance(configKey.trim());
+    }
+
+    public static String buildConfigOssRef(String configKey, String objectKey) {
+        String key = StringUtils.trimToEmpty(configKey);
+        if (key.isEmpty() || "default".equalsIgnoreCase(key)) {
+            return REF_PREFIX_OSS + objectKey;
+        }
+        if (!SAFE_CONFIG_KEY.matcher(key).matches()) {
+            throw new ServiceException("非法对象存储配置标识", 400);
+        }
+        return REF_PREFIX_OSS_CONFIG + key + ":" + objectKey;
+    }
+
+    public static boolean isManagedStorageRef(String ref) {
+        return StringUtils.isNotBlank(ref)
+                && (ref.startsWith(REF_PREFIX_OSS) || ref.startsWith(REF_PREFIX_OSS_CONFIG) || ref.startsWith(REF_PREFIX_LOCAL));
+    }
+
+    private static OssRef parseConfigOssRef(String ref) {
+        String body = ref.substring(REF_PREFIX_OSS_CONFIG.length());
+        int colon = body.indexOf(':');
+        if (colon <= 0 || colon >= body.length() - 1) {
+            throw new ServiceException("非法对象存储引用", 400);
+        }
+        String cfgKey = body.substring(0, colon);
+        String objKey = body.substring(colon + 1);
+        if (!SAFE_CONFIG_KEY.matcher(cfgKey).matches()) {
+            throw new ServiceException("非法对象存储配置标识", 400);
+        }
+        return new OssRef(cfgKey, objKey);
+    }
+
+    public String signPayload(String data) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(signingKey.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] digest = mac.doFinal(data.getBytes(StandardCharsets.UTF_8));
+            char[] out = new char[digest.length * 2];
+            for (int i = 0; i < digest.length; i++) {
+                int v = digest[i] & 0xFF;
+                out[i * 2] = HEX[v >>> 4];
+                out[i * 2 + 1] = HEX[v & 0x0F];
+            }
+            return new String(out);
+        } catch (Exception ex) {
+            throw new IllegalStateException("HMAC signing failed", ex);
+        }
+    }
+
+    public boolean verifySignature(String data, String sig) {
+        if (StringUtils.isAnyBlank(data, sig)) {
+            return false;
+        }
+        String expected = signPayload(data);
+        return MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.US_ASCII),
+                sig.trim().toLowerCase(Locale.ROOT).getBytes(StandardCharsets.US_ASCII));
+    }
+
     private String buildSignedUrl(String ref) {
         long exp = Instant.now().getEpochSecond() + SIGNED_URL_TTL_SECONDS;
         String sig = sign(ref, exp);
@@ -287,19 +381,15 @@ public class IotProductMediaService {
     }
 
     private String sign(String ref, long exp) {
-        try {
-            Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(signingKey.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-            byte[] digest = mac.doFinal((ref + "\n" + exp).getBytes(StandardCharsets.UTF_8));
-            char[] out = new char[digest.length * 2];
-            for (int i = 0; i < digest.length; i++) {
-                int v = digest[i] & 0xFF;
-                out[i * 2] = HEX[v >>> 4];
-                out[i * 2 + 1] = HEX[v & 0x0F];
-            }
-            return new String(out);
-        } catch (Exception ex) {
-            throw new IllegalStateException("HMAC signing failed", ex);
+        return signPayload(ref + "\n" + exp);
+    }
+
+    private static final class OssRef {
+        final String configKey;
+        final String objectKey;
+        OssRef(String configKey, String objectKey) {
+            this.configKey = configKey;
+            this.objectKey = objectKey;
         }
     }
 
