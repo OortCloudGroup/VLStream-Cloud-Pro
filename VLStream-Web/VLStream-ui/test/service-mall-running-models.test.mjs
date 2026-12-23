@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { rankRunningModels, refreshRunningModels } from '../src/views/ServiceMall/runningModels.mjs'
+import { rankRunningModels, refreshRunningModels, refreshServiceCards } from '../src/views/ServiceMall/runningModels.mjs'
 
 const camera = (deviceId, modelsJson, status = 1) => ({ deviceId, deviceName: 'Camera ' + deviceId, modelsJson, status })
 const running = (modelId, modelName) => ({ modelId, modelName, status: 'running' })
@@ -120,4 +120,41 @@ test('leaving the page cancels pending work and ignores late replies', async () 
   assert.equal(calls, 4)
   assert.equal(updates.length, 1)
   assert.equal(updates[0].models[0].id, 'old')
+})
+
+test('full reports including empty inventories take precedence, only legacy cameras need queries', async () => {
+  const calls = []
+  let result
+  await refreshRunningModels([
+    { ...camera('new', JSON.stringify([running('car'), running('person'), { modelId: 'face', status: 'disabled' }])), modelReportRevision: '10' },
+    { ...camera('cleared', '[]'), modelReportRevision: '12', capabilitiesJson: ['aiInfer'] },
+    camera('legacy', [running('car')])
+  ], async id => {
+    calls.push(id)
+    return { data: [running('person')] }
+  }, value => { result = value }, new AbortController().signal)
+  assert.deepEqual(calls, ['legacy'])
+  assert.equal(result.onlineCount, 3)
+  assert.deepEqual(result.models.map(m => [m.id, m.runningCount, m.disabledCount]),
+    [['person', 2, 0], ['car', 1, 0], ['face', 0, 1]])
+})
+
+test('one grid prefers Smart inventories per camera and keeps legacy cameras and IDs distinct', async () => {
+  const old = camera('old', [running('flow')])
+  const smart = (id, models) => ({
+    ...camera(id, [running('weight')]), smartRulesCurrent: true,
+    smartRulesJson: JSON.stringify({ contentType: 'smartRules', models })
+  })
+  const card = { ...running('flow', 'Flow'), supported: true, runtimeState: 'partial_running',
+    enabledCount: 2, runningCount: 1, rules: [{}, {}] }
+  const calls = []
+  let result
+  await refreshServiceCards([smart('new', [card]), smart('empty', []), old, camera('off', [running('flow')], 0)],
+    async id => { calls.push(id); return { data: [running('flow', 'Flow')] } },
+    value => { result = value }, new AbortController().signal)
+  assert.deepEqual(calls, ['old'])
+  assert.equal(result.onlineCount, 3)
+  assert.equal(result.cameraCount, 2)
+  assert.deepEqual(result.models.map(m => m.key), ['rule:flow', 'weight:flow'])
+  assert.equal(result.models[0].devices[0].card.rules.length, 2)
 })

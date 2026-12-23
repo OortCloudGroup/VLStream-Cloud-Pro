@@ -1,3 +1,4 @@
+import { readSnapshot, summarizeRules } from './smartRules.mjs'
 import { vlsReportedValue } from '../../utils/vlsReportedValue.mjs'
 
 const text = value => typeof value === 'string' || Number.isSafeInteger(value) ? String(value).trim() : ''
@@ -16,10 +17,12 @@ function onlineCameras(devices) {
   for (const device of devices) {
     const deviceId = text(device.deviceId)
     if (device.status !== 1 || !deviceId || online.has(deviceId)) continue
-    const models = vlsReportedValue(device, null, 'deployed_models') ?? []
-    if (!supportsInference(device.capabilitiesJson) && !models.some(model => text(model?.modelId))) continue
+    const snapshot = vlsReportedValue(device, null, 'deployed_models')
+    const reported = !!device.modelReportRevision && Array.isArray(snapshot)
+    const models = snapshot ?? []
+    if (!reported && !supportsInference(device.capabilitiesJson) && !models.some(model => text(model?.modelId))) continue
     const { id, deviceName, lastHeartbeatTime } = device
-    online.set(deviceId, { camera: { id, online: true, deviceId, deviceName, lastHeartbeatTime }, models })
+    online.set(deviceId, { camera: { id, online: true, deviceId, deviceName, lastHeartbeatTime }, models, reported })
   }
   return [...online.values()]
 }
@@ -63,18 +66,48 @@ export function rankRunningModels(devices) {
   return rank(onlineCameras(devices))
 }
 
-// Heartbeats can omit built-in models. Match the device detail view's modelQuery
+// A confirmed Smart directory, including an empty one, replaces the legacy display for that camera.
+export async function refreshServiceCards(devices, query, publish, signal) {
+  const current = []
+  const legacy = []
+  for (const device of devices) {
+    if (device.status !== 1) continue
+    const snapshot = readSnapshot(device.smartRulesJson)
+    if (snapshot) current.push({ ...device, smartRulesJson: snapshot })
+    else legacy.push(device)
+  }
+  const rules = summarizeRules(current)
+  const cards = rules.models.map(model => ({
+    ...model, key: 'rule:' + model.id, smart: true,
+    disabledCount: model.devices.filter(d => d.current && d.card.runtimeState === 'disabled').length
+  }))
+  await refreshRunningModels(legacy, query, weights => {
+    const models = [...cards, ...weights.models.map(model => ({ ...model, key: 'weight:' + model.id }))]
+      .sort((a, b) => b.runningCount - a.runningCount || b.disabledCount - a.disabledCount
+        || a.name.localeCompare(b.name, 'zh-CN') || a.key.localeCompare(b.key))
+    publish({
+      models, unconfirmed: weights.unconfirmed,
+      onlineCount: rules.onlineCount + weights.onlineCount,
+      cameraCount: rules.cameraCount + weights.cameraCount,
+      runningModelCount: rules.runningModelCount + weights.runningModelCount,
+      disabledModelCount: models.filter(model => model.disabledCount === model.devices.length).length
+    })
+  }, signal)
+}
+
+// Only legacy cameras need modelQuery, since their heartbeats can omit built-in models. Match the device detail view's modelQuery
 // precedence, including its protection against an empty reply on older firmware.
 export async function refreshRunningModels(devices, query, publish, signal) {
   const inventories = onlineCameras(devices)
+  const pending = inventories.filter(item => !item.reported)
   let next = 0
   let unconfirmed = 0
   let lastUpdate = Date.now()
   if (signal.aborted) return
   publish(rank(inventories))
   async function worker() {
-    while (!signal.aborted && next < inventories.length) {
-      const item = inventories[next++]
+    while (!signal.aborted && next < pending.length) {
+      const item = pending[next++]
       try {
         const { data } = await query(item.camera.deviceId, { silentError: true, signal })
         if (Array.isArray(data) && (data.length || !item.models.length)) {
@@ -91,6 +124,6 @@ export async function refreshRunningModels(devices, query, publish, signal) {
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(4, inventories.length) }, worker))
+  await Promise.all(Array.from({ length: Math.min(4, pending.length) }, worker))
   if (!signal.aborted) publish({ ...rank(inventories), unconfirmed })
 }
