@@ -1,9 +1,9 @@
 <div align="center">
-  <img src="./VLStream-Web/VLStream-ui/src/assets/img/img.png" alt="VLStream Cloud" width="160">
+  <img src="./VLStream-Web/VLStream-ui/src/assets/img/img.png" alt="VLStream Cloud Pro" width="160">
 
-  <h1>VLStream Cloud</h1>
+  <h1>VLStream Cloud Pro</h1>
 
-  <p><strong>AI-Driven Open-Source Video IoT and Intelligent Stream Management Platform</strong></p>
+  <p><strong>Enterprise Video-AIoT Platform — Unified Thing Models, Multi-Protocol Gateways, Visual AI Lifecycle &amp; Commercial Service Mall</strong></p>
 
   <p>
     <a href="./README.zh-CN.md">简体中文</a> |
@@ -11,10 +11,9 @@
   </p>
 
   <p>
-    <a href="https://github.com/OortCloudGroup/VLStream-Cloud"><img src="https://img.shields.io/badge/GitHub-OortCloudGroup%2FVLStream--Cloud-181717?style=flat-square&amp;logo=github&amp;logoColor=white" alt="GitHub Repository"></a>
-    <a href="https://gitcode.com/qq_74020751/VLStream-Cloud"><img src="https://img.shields.io/badge/GitCode-qq_74020751%2FVLStream--Cloud--Lite-1e80ff?style=flat-square" alt="GitCode Repository"></a>
-    <a href="https://gitee.com/lcqssaa/VLStream-Cloud"><img src="https://img.shields.io/badge/Gitee-lcqssaa%2FVLStream--Cloud--Lite-c71d23?style=flat-square" alt="Gitee Repository"></a>
-    <a href="https://github.com/OortCloudGroup/VLStream-Cloud/stargazers"><img src="https://img.shields.io/github/stars/OortCloudGroup/VLStream-Cloud?style=flat-square" alt="GitHub Stars"></a>
+    <a href="https://github.com/OortCloudGroup/VLStream-Cloud-Pro"><img src="https://img.shields.io/badge/GitHub-OortCloudGroup%2FVLStream--Cloud--Pro-181717?style=flat-square&amp;logo=github&amp;logoColor=white" alt="GitHub Repository"></a>
+    <a href="https://github.com/OortCloudGroup/VLStream-Cloud"><img src="https://img.shields.io/badge/Upstream-VLStream--Cloud-0969DA?style=flat-square&amp;logo=github&amp;logoColor=white" alt="Upstream Standard Edition"></a>
+    <a href="https://github.com/OortCloudGroup/VLStream-Cloud-Pro/stargazers"><img src="https://img.shields.io/github/stars/OortCloudGroup/VLStream-Cloud-Pro?style=flat-square" alt="GitHub Stars"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square" alt="MIT License"></a>
     <img src="https://img.shields.io/badge/Java-8-orange.svg?style=flat-square" alt="Java 8">
     <img src="https://img.shields.io/badge/Spring%20Boot-2.7.11-6DB33F.svg?style=flat-square" alt="Spring Boot 2.7.11">
@@ -42,11 +41,9 @@
 
 ## 📖 Project Description
 
-VLStream Cloud is an open-source Video IoT platform for device and stream
-management, intelligent video analysis, algorithm lifecycle management,
-monitoring, and alerting. It combines a Vue-based management console with a
-Spring Boot multi-module backend and provides workflow, permission, scheduling,
-object storage, and operational support for enterprise video applications.
+**VLStream Cloud Pro** is an enterprise Video-AIoT platform built on Spring Boot, MyBatis-Plus, MySQL, and Vue 3. Extending the open-source [VLStream Cloud](https://github.com/OortCloudGroup/VLStream-Cloud) foundation (multi-protocol video device management, low-latency playback, dataset annotation, GPU training, Hi3519DV500 OM conversion and deployment, cloud AI orchestration, monitoring, and alerting), Pro unifies cameras and industrial/facility IoT devices under a single thing-model and commercial operations architecture.
+
+Built on top of the standard edition, Pro adds **unified AIoT thing models and gateway/sub-device topology**, **multi-protocol acquisition and sandboxed Lua codecs** (MQTT v3.0/v2.2, Modbus TCP/RTU, SNMP v1/v2c, TCP/UDP/CoAP, HTTP), **rule triggers, cross-device scene linkage, scheduled tasks, and outbound data routing** (Webhook, MQ, external databases, OSS with delivery logs), **native 3D BIM visualization**, an **HMAC-signed Northbound Open API**, and a **commercial Service Mall** (cloud storage, 4G SIM traffic plans, and smart AI services).
 
 Extended introduction: [VLStream Visual AI Platform](https://juejin.cn/post/7633353634894364713)
 
@@ -59,6 +56,8 @@ Extended introduction: [VLStream Visual AI Platform](https://juejin.cn/post/7633
 
 ## ✨ Key Features
 
+### Core Video & AI Platform (Inherited from VLStream Cloud)
+
 | Feature | Description |
 | --- | --- |
 | Video Device Management | Device registration, grouping, tagging, health monitoring, connection tests, PTZ control, and stream discovery |
@@ -69,6 +68,17 @@ Extended introduction: [VLStream Visual AI Platform](https://juejin.cn/post/7633
 | Enterprise Permissions | Sa-Token authentication, RBAC, data permissions, user management, and role management |
 | Platform Services | Scheduled jobs, object storage, SMS integration, monitoring, and XXL-Job support |
 | Visual Operations | Vue 3 management console with dashboards, GIS views, reusable CRUD components, and video layouts |
+
+### Pro Edition Expansions (AIoT, Protocols, 3D BIM & Service Mall)
+
+| Feature | Description |
+| --- | --- |
+| Unified Thing Models & Device Ledger | Product/TSL draft & immutable published versions, Trait capabilities, `DIRECT` / `GATEWAY` / `SUB_DEVICE` topology, device shadows (`reported`/`desired`/`delta`), pluggable telemetry storage (MySQL / TDengine / Dual), and 540+ pre-seeded facility/industrial templates (plus Development Plaza cloning) |
+| Multi-Protocol Gateways & Lua Sandbox Codecs | MQTT (`VLS-Protocol v3.0` + v2.2 compatibility), Modbus TCP/RTU (FC01–04 polling, audited FC05/06/15/16 write), SNMP v1/v2c polling, TCP/UDP/CoAP, and HTTP HEX/JSON ingest; uplink/downlink separation with a bounded JDK 8 Lua sandbox, visual Lua block editor, and protocol tag compiler |
+| Rules, Scene Linkage, Schedules & Data Routing | Typed TSL triggers (numeric, range, boolean/enum/text, duration, cooldown, M2M linkage), cross-device visual-event + telemetry scene linkage, recurring/immediate scheduled commands, signed device file uploads, and outbound routing to HMAC-signed Webhooks, MQ (RabbitMQ/Kafka/MQTT), external databases (MySQL/PostgreSQL/SQL Server/Oracle), and OSS with delivery logs and retry |
+| Native 3D BIM & Visual Operations | Native 3D BIM engine, 18-industry template gallery, AI-assisted recipe patching with undo/rollback, and real-time device topology alongside Video Square |
+| Northbound Open Platform | App credential management (`appKey`/`appSecret`), per-product subscription isolation, and HMAC-SHA256 signed `/open/v1/iot/**` APIs with timestamp window, nonce replay protection, scopes, IP allowlists, QPS limits, and auditing |
+| Commercial Service Mall & Entitlements | Cloud Storage (backed by platform recording capacity & retention), 4G SIM Traffic Plans, and Smart AI Services (`CLOUD_AI`/`EDGE_OM`/`EDGE_EVENT`) with unified orders, entitlements, and OortCloud billing integration |
 
 ---
 
@@ -236,11 +246,12 @@ for each environment; never commit the real secret to Git.
 
 ## 🏗️ Architecture and Project Structure
 
-VLStream Cloud's core business architecture is organized into three categories:
+VLStream Cloud Pro's core business architecture is organized into four areas:
 
-- **Hardware:** IPC, BOX, and NVR devices. The lifecycle covers production provisioning, installation and protocol access, platform operations, and device transfer.
+- **Hardware:** IPC, BOX, and NVR devices, plus industrial/facility IoT devices and gateways. The lifecycle covers production provisioning, installation and protocol access, platform operations, and device transfer.
 - **Platform servers:** VLS owns AI events, model delivery, and platform business; WVP is the sole video-device center for VLStream and other protocols, device state, and video control; ZLMediaKit provides the media server behind WVP; MQTT, MySQL, Redis, and MinIO provide messaging, persistence, cache, and object storage.
-- **Client:** VLStream-ui provides platform operations, while the WVP UI provides video preview, playback, PTZ, and channel management.
+- **Pro AIoT control plane:** `/vls/iot/**`, `/vls/mall/**`, and `/open/v1/iot/**` unify cameras and IoT devices under `iot_device` as the authoritative AIoT ledger (with optional TDengine time-series storage), while WVP remains the video-protocol and media plane.
+- **Client:** VLStream-ui provides platform operations (including Device Models, 3D BIM, Open Platform, and Service Mall), while the WVP UI provides video preview, playback, PTZ, and channel management.
 
 The complete lifecycle sequence diagram and dependency inventory are maintained in
 [Core Business and Technical Architecture](./docs/architecture/vlstream-core-business-technical-architecture.md).
@@ -326,13 +337,14 @@ deployment manifest before production release.
 
 | Name | Purpose | Version | Repository | License |
 | --- | --- | --- | --- | --- |
-| VLStream Server (VLS) | Device registration, user binding, events, model tasks, and platform APIs | Maven `0.8.3`; Spring Boot `2.7.11`; release image `1.1.2` | [GitHub Repository](https://github.com/OortCloudGroup/VLStream-Cloud) | [MIT](./LICENSE) |
+| VLStream Cloud Pro Server (VLS) | Device registration, unified AIoT thing models, protocol gateways, Service Mall, events, model tasks, and platform APIs | Maven `0.8.3`; Spring Boot `2.7.11`; release image `1.1.2` | [GitHub Repository](https://github.com/OortCloudGroup/VLStream-Cloud-Pro) | [MIT](./LICENSE) |
 | VLStream Cloud Lite (WVP Server) | Required unified video-device center for VLStream, GB28181/SIP, ONVIF, RTSP, preview, playback, PTZ, and video control | `3.8.9`; Spring Boot `2.7.18` | [GitHub Repository](https://github.com/OortCloudGroup/VLStream-Cloud-Lite) | [MIT](https://gitee.com/xiaochemgzi/RuoYi-Wvp/blob/master/LICENSE) |
 | ZLMediaKit | RTP ingest, media management, REST/Hook, and playback output | **Not pinned** in WVP/VLStream repositories | [GitHub Repository](https://github.com/ZLMediaKit/ZLMediaKit) | [MIT](https://docs.zlmediakit.com/zh/more/license.html) |
 | MQTT Broker / EMQX | Device messaging, heartbeat, events, commands, and model receipts | `5.4`; external service in release Compose | [GitHub Repository](https://github.com/emqx/emqx) | [Apache-2.0](https://github.com/emqx/emqx-docker/blob/main/LICENSE) |
 | MySQL | Business database | `8.4.10-oraclelinux9` | [GitHub Repository](https://github.com/mysql/mysql-server) | [GPLv2 or commercial license](https://dev.mysql.com/doc/refman/8.4/en/what-is-mysql.html) |
 | Redis | Cache, sessions, online state, and runtime state | `7.4.9-alpine` | [GitHub Repository](https://github.com/redis/redis) | [RSALv2 or SSPLv1](https://redis.io/legal/licenses/) |
 | MinIO / S3 | Event media, model files, and object storage | `RELEASE.2025-09-07T16-13-09Z` | [GitHub Repository](https://github.com/minio/minio) | [AGPLv3 or commercial license](https://min.io/compliance) |
+| TDengine **(optional)** | High-volume IoT time-series telemetry storage via REST (`mysql` / `tdengine` / `dual`; MySQL is default) | Optional external service | [GitHub Repository](https://github.com/taosdata/TDengine) | [AGPLv3 or commercial license](https://github.com/taosdata/TDengine/blob/main/LICENSE.md) |
 | Python **(required for platform recording)** | Background recording receiver process | `3.10+` | [GitHub Repository](https://github.com/python/cpython) | [PSF-2.0](https://github.com/python/cpython/blob/3.10/LICENSE) |
 | PyAV (`av`, **required for platform recording**) | Video decoding, H.264 encoding and MP4 segmentation | `17.1.0` | [GitHub Repository](https://github.com/PyAV-Org/PyAV) | [BSD-3-Clause](https://github.com/PyAV-Org/PyAV/blob/v17.1.0/LICENSE.txt); linked media libraries retain their respective licenses |
 | aiortc **(required for platform recording)** | Server-side CameraRTC / WebRTC media reception | `1.15.0` | [GitHub Repository](https://github.com/aiortc/aiortc) | [BSD-3-Clause](https://github.com/aiortc/aiortc/blob/1.15.0/LICENSE) |
@@ -392,11 +404,11 @@ The backend paths in the following table are relative to
 ### Top-level layout
 
 ```text
-VLStream-Cloud/
+VLStream-Cloud-Pro/
 ├── VLStream-Cloud-Backend-Server/
 │   └── vls-stream/                  # Java 8 / Spring Boot Maven reactor
 │       ├── ruoyi-admin/             # Executable application and REST APIs
-│       ├── ruoyi-vlstream/          # Devices, streams, AI, events, and models
+│       ├── ruoyi-vlstream/          # Devices, streams, AI, events, models, Pro AIoT & Service Mall
 │       ├── ruoyi-system/            # Users, roles, permissions, and system services
 │       ├── ruoyi-framework/         # Web, security, and framework configuration
 │       ├── ruoyi-flowable/          # Workflow and approval services
@@ -494,8 +506,8 @@ value only; the backend does not pull or start Docker containers.
 ### 1. Clone the Repository
 
 ```powershell
-git clone https://github.com/OortCloudGroup/VLStream-Cloud.git
-cd VLStream-Cloud
+git clone https://github.com/OortCloudGroup/VLStream-Cloud-Pro.git
+cd VLStream-Cloud-Pro
 ```
 
 ### 2. Initialize and Upgrade the Database
@@ -514,7 +526,9 @@ available under `script/sql/`. Application schema upgrades are managed by
 Flyway when the backend starts. Add every new database change as a new,
 immutable migration under
 `ruoyi-admin/src/main/resources/db/migration/`; do not edit a migration that
-has already run. See
+has already run. Pro schema additions use the independent `V2_0_0_xxx` Flyway
+version range (with `out-of-order` enabled) alongside inherited `V1_x`
+migrations from upstream `VLStream-Cloud`. See
 [`DATABASE_MIGRATIONS.md`](./VLStream-Cloud-Backend-Server/vls-stream/DATABASE_MIGRATIONS.md).
 
 ### 3. Configure and Start the Backend
@@ -683,6 +697,16 @@ Use `npm run build` to create a production frontend bundle. For deployment-speci
 | `DELETE` | `/vlsDeviceInfo/{id}` | Delete a device |
 | `GET` | `/vlsDeviceInfo/statistics` | Retrieve device statistics |
 
+### Pro AIoT, Open API & Service Mall
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET/POST` | `/vls/iot/products` | Thing-model products and TSL lifecycle |
+| `GET/POST` | `/vls/iot/devices` | Unified AIoT device ledger, shadows, and runtime profiles |
+| `GET/POST` | `/vls/iot/gateways` | Modbus/SNMP/TCP/UDP/CoAP polling and simulation gateways |
+| `POST` | `/vls/mall/orders` | Service Mall subscription orders and entitlements |
+| `GET/POST` | `/open/v1/iot/**` | HMAC-SHA256 signed Northbound Open API |
+
 Standard API responses use the shared `R<T>` structure:
 
 ```json
@@ -700,7 +724,7 @@ Use the generated OpenAPI documentation for the complete and current API list.
 ## 🐳 Deployment
 
 Download the deployment package from
-[GitHub Releases](https://github.com/OortCloudGroup/VLStream-Cloud/releases),
+[GitHub Releases](https://github.com/OortCloudGroup/VLStream-Cloud-Pro/releases),
 extract it, copy the environment template, and start the bundled services:
 
 ```powershell
@@ -735,16 +759,19 @@ docker compose down
 | Database Migrations | [`DATABASE_MIGRATIONS.md`](./VLStream-Cloud-Backend-Server/vls-stream/DATABASE_MIGRATIONS.md) |
 | VLS Protocol Specification (English) | [`VLS-Protocol-EN.docx`](./docs/VLS-Protocol-EN.docx) |
 | VLS Protocol Specification (Chinese) | [`VLS-Protocol.docx`](./docs/VLS-Protocol.docx) |
+| Pro Master Plan | [`VLSTREAM_PRO_MASTER_PLAN.md`](./docs/VLSTREAM_PRO_MASTER_PLAN.md) |
+| Pro Facility & Device Model Catalog | [`PRO_FACILITY_CATALOG.md`](./docs/PRO_FACILITY_CATALOG.md) |
+| Video Square Scenes & 3D BIM | [`VIDEO_SQUARE_SCENES.md`](./docs/VIDEO_SQUARE_SCENES.md) |
+| Cloud AI Guide | [`CLOUD_AI.md`](./docs/CLOUD_AI.md) |
+| Upstream Standard Edition | [OortCloudGroup/VLStream-Cloud](https://github.com/OortCloudGroup/VLStream-Cloud) |
 | API Documentation | Start the backend and open Knife4j or Swagger UI |
-| GitCode Repository | [https://gitcode.com/qq_74020751/VLStream-Cloud-Lite](https://gitcode.com/qq_74020751/VLStream-Cloud) |
-| Gitee Repository | [https://gitee.com/lcqssaa/VLStream-Cloud-Lite](https://gitee.com/lcqssaa/VLStream-Cloud) |
 
 ---
 
 ## 🤝 Help and Support
 
 - **Project Homepage**: [vls.oortcloudsmart.com](https://vls.oortcloudsmart.com)
-- **Issue Tracker**: [GitHub Issues](https://github.com/OortCloudGroup/VLStream-Cloud/issues)
+- **Issue Tracker**: [GitHub Issues](https://github.com/OortCloudGroup/VLStream-Cloud-Pro/issues)
 - **Technical Support**: [zhangxuelian@oortcloudsmart.com](mailto:zhangxuelian@oortcloudsmart.com)
 
 Contributions are welcome. You can report bugs, propose features, improve the
@@ -754,17 +781,17 @@ documentation, or submit pull requests.
 
 ## 📄 License
 
-VLStream Cloud is released under the [MIT License](./LICENSE).
+VLStream Cloud Pro is released under the [MIT License](./LICENSE).
 
 ---
 
 <div align="center">
-  <h3>Thank you for using VLStream Cloud</h3>
+  <h3>Thank you for using VLStream Cloud Pro</h3>
   <p>If this project helps you, consider giving it a ⭐ on GitHub.</p>
   <p>
     <a href="https://vls.oortcloudsmart.com">Project Homepage</a> •
-    <a href="https://github.com/OortCloudGroup/VLStream-Cloud/issues">Issue Tracker</a> •
-    <a href="https://github.com/OortCloudGroup/VLStream-Cloud">GitHub Repository</a>
+    <a href="https://github.com/OortCloudGroup/VLStream-Cloud-Pro/issues">Issue Tracker</a> •
+    <a href="https://github.com/OortCloudGroup/VLStream-Cloud-Pro">GitHub Repository</a>
   </p>
   <p>Built with ❤️ by OortCloud</p>
 </div>

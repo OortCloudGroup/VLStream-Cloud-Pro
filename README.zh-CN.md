@@ -1,9 +1,9 @@
 <div align="center">
-  <img src="./VLStream-Web/VLStream-ui/src/assets/img/img.png" alt="VLStream Cloud" width="160">
+  <img src="./VLStream-Web/VLStream-ui/src/assets/img/img.png" alt="VLStream Cloud Pro" width="160">
 
-  <h1>VLStream Cloud</h1>
+  <h1>VLStream Cloud Pro</h1>
 
-  <p><strong>AI 驱动的开源视频物联网与智能流媒体管理平台</strong></p>
+  <p><strong>企业级视物融合 AIoT 平台 —— 统一物模型、多协议网关、视觉 AI 全生命周期与商业化服务商城</strong></p>
 
   <p>
     <strong>简体中文</strong> |
@@ -11,10 +11,9 @@
   </p>
 
   <p>
-    <a href="https://github.com/OortCloudGroup/VLStream-Cloud"><img src="https://img.shields.io/badge/GitHub-OortCloudGroup%2FVLStream--Cloud-181717?style=flat-square&amp;logo=github&amp;logoColor=white" alt="GitHub 仓库"></a>
-    <a href="https://gitcode.com/qq_74020751/VLStream-Cloud"><img src="https://img.shields.io/badge/GitCode-qq_74020751%2FVLStream--Cloud--Lite-1e80ff?style=flat-square" alt="GitCode 仓库"></a>
-    <a href="https://gitee.com/lcqssaa/VLStream-Cloud"><img src="https://img.shields.io/badge/Gitee-lcqssaa%2FVLStream--Cloud--Lite-c71d23?style=flat-square" alt="Gitee 仓库"></a>
-    <a href="https://github.com/OortCloudGroup/VLStream-Cloud/stargazers"><img src="https://img.shields.io/github/stars/OortCloudGroup/VLStream-Cloud?style=flat-square" alt="GitHub Stars"></a>
+    <a href="https://github.com/OortCloudGroup/VLStream-Cloud-Pro"><img src="https://img.shields.io/badge/GitHub-OortCloudGroup%2FVLStream--Cloud--Pro-181717?style=flat-square&amp;logo=github&amp;logoColor=white" alt="GitHub 仓库"></a>
+    <a href="https://github.com/OortCloudGroup/VLStream-Cloud"><img src="https://img.shields.io/badge/Upstream-VLStream--Cloud-0969DA?style=flat-square&amp;logo=github&amp;logoColor=white" alt="上游标准版仓库"></a>
+    <a href="https://github.com/OortCloudGroup/VLStream-Cloud-Pro/stargazers"><img src="https://img.shields.io/github/stars/OortCloudGroup/VLStream-Cloud-Pro?style=flat-square" alt="GitHub Stars"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square" alt="MIT License"></a>
     <img src="https://img.shields.io/badge/Java-8-orange.svg?style=flat-square" alt="Java 8">
     <img src="https://img.shields.io/badge/Spring%20Boot-2.7.11-6DB33F.svg?style=flat-square" alt="Spring Boot 2.7.11">
@@ -43,7 +42,9 @@
 
 ## 📖 项目介绍
 
-VLStream Cloud 是面向设备与视频流管理、智能视频分析、算法全生命周期、监控和告警场景的开源视频物联网平台。项目由 Vue 管理控制台和 Spring Boot 多模块后端组成，并提供工作流、权限、任务调度、对象存储等企业级视频应用所需的平台能力。
+**VLStream Cloud Pro** 是基于 Spring Boot、MyBatis-Plus、MySQL 和 Vue 3 构建的企业级视物融合 AIoT 平台。项目在开源标准版 [VLStream Cloud](https://github.com/OortCloudGroup/VLStream-Cloud)（多协议视频设备管理、低延迟播放、数据标注、GPU 训练、Hi3519DV500 OM 模型转换与下发、云端 AI 编排、监控告警）之上，将摄像机与工业/动环物联网设备统一纳入同一套物模型与商业化运营架构。
+
+在标准版底座上，Pro 新增了 **统一 AIoT 物模型与网关/子设备拓扑**、**多协议采集与 Lua 沙箱编解码**（MQTT v3.0/v2.2、Modbus TCP/RTU、SNMP v1/v2c、TCP/UDP/CoAP、HTTP）、**规则触发器、跨设备场景联动、定时任务与出站数据路由**（Webhook、MQ、外部数据库、OSS 及投递日志重投）、**原生 3D BIM 可视化**、**HMAC 签名北向 Open API** 以及 **商业化服务商城**（云存储、4G 流量套餐、智能服务）。
 
 扩展介绍：[奥尔特云 VLStream 视觉 AI 平台采用 MIT 协议开源，贯通标注、训练、部署全流程，集成视频物联核心能力](https://juejin.cn/post/7633353634894364713)
 
@@ -53,6 +54,8 @@ VLStream Cloud 是面向设备与视频流管理、智能视频分析、算法�
 ---
 
 ## ✨ 核心特性
+
+### 视频与 AI 基础能力（继承自 VLStream Cloud）
 
 | 特性 | 说明 |
 | --- | --- |
@@ -64,6 +67,17 @@ VLStream Cloud 是面向设备与视频流管理、智能视频分析、算法�
 | 企业级权限 | Sa-Token 身份认证、RBAC、数据权限、用户和角色管理 |
 | 平台服务 | 定时任务、对象存储、短信、系统监控和 XXL-Job 支持 |
 | 可视化运营 | Vue 3 管理控制台、数据看板、GIS、通用 CRUD 组件和多画面视频布局 |
+
+### Pro 专业版扩展能力（AIoT 物模型、协议网关、3D BIM 与服务商城）
+
+| 特性 | 说明 |
+| --- | --- |
+| 统一物模型与设备总账 | 产品/TSL 草稿与不可变发布版、Trait 能力积木、`DIRECT` / `GATEWAY` / `SUB_DEVICE` 拓扑、设备影子（`reported`/`desired`/`delta`）、可插拔时序存储（MySQL / TDengine / 双写），以及 540+ 预置动环/工业模板与开发广场克隆 |
+| 多协议网关与 Lua 沙箱编解码 | 支持 MQTT（`VLS-Protocol v3.0` 及 v2.2 兼容）、Modbus TCP/RTU（FC01–04 采集、受审计的 FC05/06/15/16 写入）、SNMP v1/v2c 轮询、TCP/UDP/CoAP 与 HTTP HEX/JSON 上报；上下行分离，内置受限 JDK 8 Lua 沙箱、可视化 Lua 积木编辑器和协议标签编译器 |
+| 规则触发、场景联动、定时任务与数据路由 | 支持多类型 TSL 触发器（数值、区间、布尔/枚举/文本、持续时间、冷却、M2M 联动）、跨设备视觉事件与遥测场景联动、单次/周期定时指令、设备签名文件直传，以及 HMAC 签名 Webhook、MQ（RabbitMQ/Kafka/MQTT）、外部数据库（MySQL/PostgreSQL/SQL Server/Oracle）与 OSS 路由（含投递日志与重投） |
+| 原生 3D BIM 与可视化运营 | 原生 3D BIM 引擎、18 行业模板库、AI 辅助配方修改与撤销回退，以及视频广场实时全设备拓扑 |
+| 北向开放平台 | 支持应用凭据管理（`appKey`/`appSecret`）、按产品订阅隔离，以及带时间戳窗口、Nonce 防重放、Scope、IP 白名单、QPS 限流和审计的 HMAC-SHA256 签名 `/open/v1/iot/**` 接口 |
+| 商业化服务商城与权益 | 提供云存储（按平台真实录像容量与保留期核算）、4G 流量套餐与智能服务（`CLOUD_AI`/`EDGE_OM`/`EDGE_EVENT`），打通统一订单、设备权益许可与 OortCloud 计费结算 |
 
 ---
 
@@ -239,11 +253,12 @@ $bytes = New-Object byte[] 32
 
 ## 🏗️ 架构与项目结构
 
-VLStream Cloud 的核心业务架构分为三大类：
+VLStream Cloud Pro 的核心业务架构分为四个部分：
 
-- **硬件：** IPC、BOX、NVR，覆盖产线写入、初始化安装与协议接入、平台运营以及设备转让。
+- **硬件：** IPC、BOX、NVR 及工业/动环物联网设备与网关，覆盖产线写入、初始化安装与协议接入、平台运营以及设备转让。
 - **平台 Server：** VLS 负责 AI 事件、模型和平台业务；WVP 是唯一的视频设备中心，负责 VLStream 等协议接入、设备状态和视频控制；ZLMediaKit 是 WVP 依赖的流媒体服务器；MQTT、MySQL、Redis、MinIO 分别提供消息、持久化、缓存和对象存储能力。
-- **客户端：** VLStream-ui 承载平台运营功能，WVP UI 承载视频预览、回放、云台和通道管理。
+- **Pro AIoT 控制面：** `/vls/iot/**`、`/vls/mall/**` 与 `/open/v1/iot/**` 以 `iot_device` 作为统一 AIoT 设备总账（可选接入 TDengine 时序存储），WVP 继续作为视频协议与媒体面适配器。
+- **客户端：** VLStream-ui 承载平台运营功能（含设备模型、3D BIM、开放平台与服务商城），WVP UI 承载视频预览、回放、云台和通道管理。
 
 完整的生命周期时序图和依赖清单见
 [核心业务技术架构文档](./docs/architecture/vlstream-core-business-technical-architecture.md)。
@@ -326,13 +341,14 @@ sequenceDiagram
 
 | 名称 | 用途 | 版本号 | 仓库地址 | 授权协议 |
 | --- | --- | --- | --- | --- |
-| VLStream Server（VLS） | 设备注册、用户绑定、事件、模型任务和平台 API | Maven `0.8.3`；Spring Boot `2.7.11`；发布镜像 `1.1.2` | [GitHub 仓库](https://github.com/OortCloudGroup/VLStream-Cloud) | [MIT](./LICENSE) |
+| VLStream Cloud Pro Server（VLS） | 设备注册、统一 AIoT 物模型、协议网关、服务商城、事件、模型任务和平台 API | Maven `0.8.3`；Spring Boot `2.7.11`；发布镜像 `1.1.2` | [GitHub 仓库](https://github.com/OortCloudGroup/VLStream-Cloud-Pro) | [MIT](./LICENSE) |
 | VLStream Cloud Lite（WVP Server） | 必选的统一视频设备中心；负责 VLStream、GB28181/SIP、ONVIF、RTSP、预览、回放、云台和视频控制 | `3.8.9`；Spring Boot `2.7.18` | [GitHub 仓库](https://github.com/OortCloudGroup/VLStream-Cloud-Lite) | [MIT](https://gitee.com/xiaochemgzi/RuoYi-Wvp/blob/master/LICENSE) |
 | ZLMediaKit | RTP 收流、媒体管理、REST/Hook 和播放输出 | WVP/VLStream 仓库中**未固定** | [GitHub 仓库](https://github.com/ZLMediaKit/ZLMediaKit) | [MIT](https://docs.zlmediakit.com/zh/more/license.html) |
 | MQTT Broker / EMQX | 设备消息、心跳、事件、指令和模型回执 | `5.4`；发布 Compose 作为外部服务接入 | [GitHub 仓库](https://github.com/emqx/emqx) | [Apache-2.0](https://github.com/emqx/emqx-docker/blob/main/LICENSE) |
 | MySQL | 业务数据库 | `8.4.10-oraclelinux9` | [GitHub 仓库](https://github.com/mysql/mysql-server) | [GPLv2 或商业许可](https://dev.mysql.com/doc/refman/8.4/en/what-is-mysql.html) |
 | Redis | 缓存、会话、在线状态和运行态数据 | `7.4.9-alpine` | [GitHub 仓库](https://github.com/redis/redis) | [RSALv2 或 SSPLv1](https://redis.io/legal/licenses/) |
 | MinIO / S3 | 事件媒体、模型文件和对象存储 | `RELEASE.2025-09-07T16-13-09Z` | [GitHub 仓库](https://github.com/minio/minio) | [AGPLv3 或商业许可](https://min.io/compliance) |
+| TDengine **（可选）** | 通过 REST 接入的高并发物联网时序遥测存储（支持 `mysql` / `tdengine` / `dual`，默认 MySQL） | 可选外部服务 | [GitHub 仓库](https://github.com/taosdata/TDengine) | [AGPLv3 或商业许可](https://github.com/taosdata/TDengine/blob/main/LICENSE.md) |
 | Python **（平台录像必需）** | 执行后台录像接收进程 | `3.10+` | [GitHub 仓库](https://github.com/python/cpython) | [PSF-2.0](https://github.com/python/cpython/blob/3.10/LICENSE) |
 | PyAV（`av`，**平台录像必需**） | 视频解码、H.264 编码及 MP4 分段封装 | `17.1.0` | [GitHub 仓库](https://github.com/PyAV-Org/PyAV) | [BSD-3-Clause](https://github.com/PyAV-Org/PyAV/blob/v17.1.0/LICENSE.txt)；所链接媒体库遵循各自许可 |
 | aiortc **（平台录像必需）** | CameraRTC / WebRTC 服务端媒体接收 | `1.15.0` | [GitHub 仓库](https://github.com/aiortc/aiortc) | [BSD-3-Clause](https://github.com/aiortc/aiortc/blob/1.15.0/LICENSE) |
@@ -384,11 +400,11 @@ VLS 独立 CPU 转换容器，PT 回存后自动生成 Hi3519DV500 OM，回存 M
 ### 顶层目录
 
 ```text
-VLStream-Cloud/
+VLStream-Cloud-Pro/
 ├── VLStream-Cloud-Backend-Server/
 │   └── vls-stream/                  # Java 8 / Spring Boot Maven 多模块工程
 │       ├── ruoyi-admin/             # 可执行应用与 REST API
-│       ├── ruoyi-vlstream/          # 设备、流媒体、AI、事件和模型
+│       ├── ruoyi-vlstream/          # 设备、流媒体、AI、事件、模型、Pro AIoT 与服务商城
 │       ├── ruoyi-system/            # 用户、角色、权限和系统服务
 │       ├── ruoyi-framework/         # Web、安全与框架配置
 │       ├── ruoyi-flowable/          # 工作流与审批服务
@@ -481,8 +497,8 @@ VLSTREAM_WEBRTC_PUBLIC_URL=/bus/webrtc-streamer-server
 ### 1. 克隆项目
 
 ```powershell
-git clone https://github.com/OortCloudGroup/VLStream-Cloud.git
-cd VLStream-Cloud
+git clone https://github.com/OortCloudGroup/VLStream-Cloud-Pro.git
+cd VLStream-Cloud-Pro
 ```
 
 ### 2. 初始化与升级数据库
@@ -499,7 +515,8 @@ mysql -u root -p vlstream --execute="source script/sql/mysql/mysql_ry_v0.8.X.sql
 `script/sql/` 下还提供了 Oracle、PostgreSQL 和 SQL Server 的初始化脚本。
 后续表结构和基础数据变更由 Flyway 在后端启动时自动执行。每次数据库变更都应在
 `ruoyi-admin/src/main/resources/db/migration/` 中新增一个不可修改的迁移文件，已经运行过的
-迁移不能继续编辑。详细规则见
+迁移不能继续编辑。Pro 新增表结构使用独立的 `V2_0_0_xxx` Flyway 号段（已启用
+`out-of-order`），与继承自上游 `VLStream-Cloud` 的 `V1_x` 迁移并行演进。详细规则见
 [`DATABASE_MIGRATIONS.md`](./VLStream-Cloud-Backend-Server/vls-stream/DATABASE_MIGRATIONS.md)。
 
 ### 3. 配置并启动后端
@@ -757,6 +774,16 @@ VITE_APAAS_PROXY_TARGET=http://apaas-gateway.example.internal:21410
 | `DELETE` | `/vlsDeviceInfo/{id}` | 删除设备 |
 | `GET` | `/vlsDeviceInfo/statistics` | 获取设备统计信息 |
 
+### Pro AIoT、开放平台与服务商城
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET/POST` | `/vls/iot/products` | 物模型产品与 TSL 生命周期管理 |
+| `GET/POST` | `/vls/iot/devices` | 统一 AIoT 设备总账、影子与运行档案 |
+| `GET/POST` | `/vls/iot/gateways` | Modbus/SNMP/TCP/UDP/CoAP 采集与模拟网关 |
+| `POST` | `/vls/mall/orders` | 服务商城订阅订单与设备权益许可 |
+| `GET/POST` | `/open/v1/iot/**` | HMAC-SHA256 签名北向 Open API |
+
 标准 API 响应使用公共的 `R<T>` 结构：
 
 ```json
@@ -773,7 +800,7 @@ VITE_APAAS_PROXY_TARGET=http://apaas-gateway.example.internal:21410
 
 ## 🐳 部署
 
-从 [GitHub Releases](https://github.com/OortCloudGroup/VLStream-Cloud/releases)
+从 [GitHub Releases](https://github.com/OortCloudGroup/VLStream-Cloud-Pro/releases)
 下载并解压部署包，然后复制环境变量模板并启动：
 
 ```powershell
@@ -806,16 +833,19 @@ docker compose down
 | 数据库迁移 | [`DATABASE_MIGRATIONS.md`](./VLStream-Cloud-Backend-Server/vls-stream/DATABASE_MIGRATIONS.md) |
 | VLS 协议规范（中文） | [`VLS-Protocol.docx`](./docs/VLS-Protocol.docx) |
 | VLS 协议规范（英文） | [`VLS-Protocol-EN.docx`](./docs/VLS-Protocol-EN.docx) |
+| Pro 总规划 | [`VLSTREAM_PRO_MASTER_PLAN.md`](./docs/VLSTREAM_PRO_MASTER_PLAN.md) |
+| Pro 动环与设备模型清单 | [`PRO_FACILITY_CATALOG.md`](./docs/PRO_FACILITY_CATALOG.md) |
+| 视频广场场景与 3D BIM | [`VIDEO_SQUARE_SCENES.md`](./docs/VIDEO_SQUARE_SCENES.md) |
+| 云端 AI 指南 | [`CLOUD_AI.md`](./docs/CLOUD_AI.md) |
+| 上游标准版仓库 | [OortCloudGroup/VLStream-Cloud](https://github.com/OortCloudGroup/VLStream-Cloud) |
 | API 文档 | 启动后端后访问 Knife4j 或 Swagger UI |
-| GitCode 仓库 | [https://gitcode.com/qq_74020751/VLStream-Cloud-Lite](https://gitcode.com/qq_74020751/VLStream-Cloud) |
-| Gitee 仓库 | [https://gitee.com/lcqssaa/VLStream-Cloud-Lite](https://gitee.com/lcqssaa/VLStream-Cloud) |
 
 ---
 
 ## 🤝 帮助与支持
 
 - **项目主页**：[vls.oortcloudsmart.com](https://vls.oortcloudsmart.com)
-- **问题反馈**：[GitHub Issues](https://github.com/OortCloudGroup/VLStream-Cloud/issues)
+- **问题反馈**：[GitHub Issues](https://github.com/OortCloudGroup/VLStream-Cloud-Pro/issues)
 - **技术支持**：[zhangxuelian@oortcloudsmart.com](mailto:zhangxuelian@oortcloudsmart.com)
 
 欢迎参与项目贡献，包括报告问题、提出功能建议、改进文档或提交 Pull Request。
@@ -824,17 +854,17 @@ docker compose down
 
 ## 📄 开源许可
 
-VLStream Cloud 基于 [MIT License](./LICENSE) 发布。
+VLStream Cloud Pro 基于 [MIT License](./LICENSE) 发布。
 
 ---
 
 <div align="center">
-  <h3>感谢使用 VLStream Cloud</h3>
+  <h3>感谢使用 VLStream Cloud Pro</h3>
   <p>如果本项目对你有帮助，欢迎在 GitHub 上点亮 ⭐。</p>
   <p>
     <a href="https://vls.oortcloudsmart.com">项目主页</a> •
-    <a href="https://github.com/OortCloudGroup/VLStream-Cloud/issues">问题反馈</a> •
-    <a href="https://github.com/OortCloudGroup/VLStream-Cloud">GitHub 仓库</a>
+    <a href="https://github.com/OortCloudGroup/VLStream-Cloud-Pro/issues">问题反馈</a> •
+    <a href="https://github.com/OortCloudGroup/VLStream-Cloud-Pro">GitHub 仓库</a>
   </p>
   <p>Built with ❤️ by OortCloud</p>
 </div>
