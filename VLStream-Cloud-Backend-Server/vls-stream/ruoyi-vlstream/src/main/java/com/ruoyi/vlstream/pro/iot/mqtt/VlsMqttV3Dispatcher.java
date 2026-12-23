@@ -8,6 +8,7 @@ import com.ruoyi.vlstream.pro.iot.codec.IotPayloadCodecDecoder;
 import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
 import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceMapper;
 import com.ruoyi.vlstream.pro.iot.service.IotCommandService;
+import com.ruoyi.vlstream.pro.iot.service.IotDeviceFileService;
 import com.ruoyi.vlstream.pro.iot.service.IotDeviceService;
 import com.ruoyi.vlstream.pro.iot.service.IotProductService;
 import com.ruoyi.vlstream.pro.iot.service.IotRuleEngineService;
@@ -47,6 +48,13 @@ public class VlsMqttV3Dispatcher {
 
     @Autowired(required = false)
     private IotPayloadCodecDecoder payloadCodecDecoder;
+
+    @Autowired(required = false)
+    private IotDeviceFileService deviceFileService;
+
+    void setDeviceFileService(IotDeviceFileService deviceFileService) {
+        this.deviceFileService = deviceFileService;
+    }
 
     public JSONObject dispatch(String topic, String rawPayload) {
         if (!VlsMqttV3Protocol.isUpTopic(topic) || StringUtils.isBlank(rawPayload)) {
@@ -116,6 +124,11 @@ public class VlsMqttV3Dispatcher {
         String deviceId = device.getDeviceId();
         Date now = new Date();
         deviceService.updateOnlineStatus(tenantId, deviceId, "ONLINE", now);
+        try {
+            commandService.replayPendingCommands(tenantId, deviceId);
+        } catch (Exception ex) {
+            log.warn("Failed to replay pending commands for deviceId={}: {}", deviceId, ex.getMessage());
+        }
 
         if (VlsMqttV3Protocol.ACTION_PROPERTY_REPORT.equals(action)) {
             Map<String, Object> props = decodePropertyReport(tenantId, device.getProductId(), data);
@@ -174,13 +187,66 @@ public class VlsMqttV3Dispatcher {
             }
             String identifier = data.getStr("identifier").trim();
             JSONObject params = data.getJSONObject("params") != null ? data.getJSONObject("params") : new JSONObject();
+            String tslJson = productService.resolveEffectiveTslJson(device.getProductId(), tenantId);
+            tslValidator.validateEventPayload(tslJson, identifier, toMap(params));
+            java.util.List<String> storedFileIds = new java.util.ArrayList<String>();
+            if (deviceFileService != null) {
+                JSONArray attachments = data.getJSONArray("attachments");
+                if (attachments != null) {
+                    for (int i = 0; i < attachments.size(); i++) {
+                        JSONObject att = attachments.getJSONObject(i);
+                        if (att != null && StringUtils.isNotBlank(att.getStr("base64"))) {
+                            Map<String, Object> stored = deviceFileService.ingestMqttAttachmentScoped(
+                                    tenantId, device.getProductId(), deviceId, identifier,
+                                    att.getStr("fileName"), att.getStr("contentType"),
+                                    att.getStr("base64"), att.getStr("sha256"));
+                            if (stored.get("id") != null) storedFileIds.add(String.valueOf(stored.get("id")));
+                        }
+                    }
+                }
+                if (StringUtils.isNotBlank(data.getStr("imageBase64"))) {
+                    Map<String, Object> stored = deviceFileService.ingestMqttAttachmentScoped(
+                            tenantId, device.getProductId(), deviceId, identifier,
+                            StringUtils.defaultIfBlank(data.getStr("fileName"), identifier + ".png"),
+                            data.getStr("contentType"), data.getStr("imageBase64"), data.getStr("sha256"));
+                    if (stored.get("id") != null) storedFileIds.add(String.valueOf(stored.get("id")));
+                }
+            }
             telemetryStore.writeEvent(tenantId, deviceId, device.getProductId(), identifier, toMap(params), Instant.now());
             JSONObject eventMarker = new JSONObject();
             eventMarker.set("lastEvent", identifier);
             eventMarker.set("lastEventParams", params);
             shadowService.updateReported(tenantId, deviceId, toMap(eventMarker));
             ruleEngineService.evaluateEvent(tenantId, device.getProductId(), deviceId, identifier, toMap(params));
-            return ackReply(envelope, deviceId, action, new JSONObject().set("identifier", identifier));
+            JSONObject replyData = new JSONObject().set("identifier", identifier);
+            if (!storedFileIds.isEmpty()) {
+                replyData.set("storedFileIds", storedFileIds);
+            }
+            return ackReply(envelope, deviceId, action, replyData);
+        }
+
+        if ("file.report".equals(action)) {
+            if (deviceFileService == null) {
+                return errorReply(envelope, deviceId, 503, "文件回传服务未启用");
+            }
+            if (data == null || StringUtils.isBlank(data.getStr("base64"))) {
+                return errorReply(envelope, deviceId, 400, "file.report 缺少 base64 字段");
+            }
+            try {
+                Map<String, Object> stored = deviceFileService.ingestMqttAttachmentScoped(
+                        tenantId, device.getProductId(), deviceId,
+                        StringUtils.defaultIfBlank(data.getStr("eventIdentifier"), "file.report"),
+                        data.getStr("fileName"), data.getStr("contentType"),
+                        data.getStr("base64"), data.getStr("sha256"));
+                JSONObject replyData = new JSONObject();
+                replyData.set("fileId", stored.get("id"));
+                replyData.set("sha256", stored.get("sha256"));
+                replyData.set("sizeBytes", stored.get("sizeBytes"));
+                replyData.set("status", stored.get("status"));
+                return ackReply(envelope, deviceId, action, replyData);
+            } catch (Exception ex) {
+                return errorReply(envelope, deviceId, 400, ex.getMessage());
+            }
         }
 
         if (VlsMqttV3Protocol.ACTION_SERVICE_INVOKE.equals(action)) {

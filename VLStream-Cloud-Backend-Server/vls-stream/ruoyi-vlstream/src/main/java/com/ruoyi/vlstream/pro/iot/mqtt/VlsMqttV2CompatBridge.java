@@ -37,6 +37,9 @@ public class VlsMqttV2CompatBridge {
     @Autowired(required = false)
     private IotRuleEngineService ruleEngineService;
 
+    @Autowired(required = false)
+    private com.ruoyi.vlstream.pro.iot.service.IotCommandService commandService;
+
     private final IotDeviceMapper deviceMapper;
     private final IotDeviceService deviceService;
     private final IotShadowService shadowService;
@@ -64,6 +67,10 @@ public class VlsMqttV2CompatBridge {
 
             if (VlsMqttProtocol.isDeviceBiz(mainBiz) && VlsMqttProtocol.STATE.equals(subBiz)) {
                 deviceService.updateOnlineStatus(device.getTenantId(), deviceId, "ONLINE", new Date());
+                if (commandService != null) {
+                    try { commandService.replayPendingCommands(device.getTenantId(), deviceId); }
+                    catch (Exception ex) { log.debug("Pending command replay skipped on v2 state: {}", ex.getMessage()); }
+                }
                 Map<String, Object> props = new LinkedHashMap<String, Object>();
                 if (payload != null) {
                     if (payload.containsKey("cpuUsage")) props.put("cpu_usage", payload.get("cpuUsage"));
