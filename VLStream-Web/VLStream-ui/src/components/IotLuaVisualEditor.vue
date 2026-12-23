@@ -303,6 +303,56 @@
           </button>
         </div>
 
+        <!-- P1-40: Target Service selector in ENCODE mode -->
+        <div v-if="state.direction === 'ENCODE' && tslServices.length" class="lua-tsl-chips" style="flex-direction: column; align-items: stretch; gap: 6px">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+            <span class="lua-tsl-chips-label">{{ $tp('目标服务 / 指令') }}：</span>
+            <el-select
+              v-model="selectedEncodeServiceId"
+              size="small"
+              clearable
+              style="width: 240px"
+              :placeholder="$tp('选择服务自动带入参数与示例 JSON')"
+              @change="onSelectEncodeService"
+            >
+              <el-option :label="$tp('属性下发 (property.set)')" value="__PROPERTY_SET__" />
+              <el-option
+                v-for="svc in tslServices"
+                :key="svc.identifier"
+                :label="`${svc.name || svc.identifier} (${svc.identifier})`"
+                :value="svc.identifier"
+              />
+            </el-select>
+          </div>
+          <div v-if="selectedEncodeServiceParams.length" style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center">
+            <span class="lua-tsl-chips-label">{{ $tp('服务入参') }}：</span>
+            <button
+              v-for="param in selectedEncodeServiceParams"
+              :key="param.identifier"
+              type="button"
+              class="lua-tsl-chip"
+              @click="quickInsertServiceParam(param)"
+            >
+              + {{ param.name || param.identifier }}
+            </button>
+          </div>
+        </div>
+
+        <!-- P1-33: Collapsible structured mappingJson preservation -->
+        <div style="border-top: 1px dashed #e2e8f0; padding-top: 8px; margin-top: 4px">
+          <el-button link type="primary" size="small" @click="showMappingEditor = !showMappingEditor">
+            {{ showMappingEditor ? $tp('收起字段映射 JSON') : $tp('展开字段映射 JSON (可选，保存时保留)') }}
+          </el-button>
+          <el-input
+            v-if="showMappingEditor"
+            v-model="mappingJsonText"
+            type="textarea"
+            :rows="3"
+            placeholder="{}"
+            style="margin-top: 6px; font-family: monospace"
+          />
+        </div>
+
         <!-- TSL Property Quick-Insert Chips -->
         <div v-if="tslProperties.length" class="lua-tsl-chips">
           <span class="lua-tsl-chips-label">{{ $tp('快速引入物模型属性') }}：</span>
@@ -455,7 +505,7 @@ const props = defineProps({
   savingDisabled: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['saved'])
+const emit = defineEmits(['saved', 'dirty-change'])
 
 const DECODE_FORMATS = [
   { value: 'HEX', label: 'HEX 字节流' },
@@ -534,7 +584,62 @@ const state = reactive(createDefaultLuaBuilderState(props.tslProperties))
 const luaCode = ref(generateLuaFromBlocks(state))
 const manualCodeDirty = ref(false)
 const saving = ref(false)
+const showMappingEditor = ref(false)
+const mappingJsonText = ref('{}')
+const selectedEncodeServiceId = ref('')
+const lastSavedSnapshot = ref('')
 const editorMountRef = ref(null)
+
+function currentSnapshot() {
+  return JSON.stringify({
+    name: String(state.codecName || '').trim(),
+    direction: state.direction,
+    code: luaCode.value,
+    mapping: String(mappingJsonText.value || '{}').trim()
+  })
+}
+
+function markClean() {
+  lastSavedSnapshot.value = currentSnapshot()
+  emit('dirty-change', false)
+}
+
+function isDirty() {
+  return Boolean(lastSavedSnapshot.value) && currentSnapshot() !== lastSavedSnapshot.value
+}
+
+const selectedEncodeServiceParams = computed(() => {
+  if (!selectedEncodeServiceId.value || selectedEncodeServiceId.value === '__PROPERTY_SET__') return []
+  const svc = (props.tslServices || []).find(s => s?.identifier === selectedEncodeServiceId.value)
+  return Array.isArray(svc?.inputParams) ? svc.inputParams : []
+})
+
+function onSelectEncodeService(serviceId) {
+  if (!serviceId) return
+  if (serviceId === '__PROPERTY_SET__') {
+    const propsSample = {}
+    for (const p of (props.tslProperties || []).filter(item => item?.accessMode === 'rw').slice(0, 4)) {
+      propsSample[p.identifier] = String(p.dataType || '').toUpperCase() === 'BOOL' ? true : (String(p.dataType || '').toUpperCase() === 'STRING' ? 'sample' : 1)
+    }
+    dryRun.payloadFormat = 'JSON'
+    dryRun.payload = JSON.stringify({ action: 'property.set', ...propsSample }, null, 2)
+    return
+  }
+  const svc = (props.tslServices || []).find(s => s?.identifier === serviceId)
+  if (!svc) return
+  const params = {}
+  for (const p of (svc.inputParams || [])) {
+    const dt = String(p.dataType || '').toUpperCase()
+    params[p.identifier] = (dt === 'BOOL' || dt === 'BOOLEAN') ? true : (['STRING', 'DATE', 'BYTES'].includes(dt) ? 'sample' : 1)
+  }
+  dryRun.payloadFormat = 'JSON'
+  dryRun.payload = JSON.stringify({ action: 'service.invoke', serviceIdentifier: svc.identifier, params }, null, 2)
+}
+
+function quickInsertServiceParam(param) {
+  state.encodeBlocks.push(createEncodeBlock({ identifier: param.identifier, name: param.name || param.identifier, dataType: param.dataType || 'INT' }, state.encodeBlocks))
+  onBlockMutated()
+}
 let cmView = null
 let applyingExternalCode = false
 let externalSample = null
@@ -823,6 +928,17 @@ async function handleSaveCodec() {
     ElMessage.warning('Lua 脚本不能为空')
     return
   }
+  const rawMapping = String(mappingJsonText.value || '{}').trim() || '{}'
+  try {
+    const parsed = JSON.parse(rawMapping)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      ElMessage.warning('字段映射 JSON 必须是对象格式')
+      return
+    }
+  } catch {
+    ElMessage.warning('字段映射 JSON 格式不合法')
+    return
+  }
   saving.value = true
   try {
     await saveIotCodec(props.productId, {
@@ -831,10 +947,11 @@ async function handleSaveCodec() {
       codecType: 'SANDBOX_SCRIPT',
       direction: state.direction === 'ENCODE' ? 'DOWNLINK' : 'UPLINK',
       scriptContent: luaCode.value,
-      mappingJson: '{}',
+      mappingJson: rawMapping,
       enabled: 1
     })
     ElMessage.success(state.codecId ? 'Lua 解释器已更新并设为生效' : 'Lua 解释器已保存并设为生效')
+    markClean()
     emit('saved')
   } finally {
     saving.value = false
@@ -847,6 +964,7 @@ function loadCodec(codec) {
   state.codecName = codec.name || 'Lua 解析规则'
   const dir = String(codec.direction || '').toUpperCase()
   state.direction = (dir === 'DOWNLINK' || dir === 'ENCODE') ? 'ENCODE' : 'DECODE'
+  mappingJsonText.value = codec.mappingJson ? String(codec.mappingJson) : '{}'
   manualCodeDirty.value = true
   setEditorCode(codec.scriptContent || '')
   if (codec.samplePayload) {
@@ -859,17 +977,26 @@ function loadCodec(codec) {
   }
   fillSampleInput()
   dryRun.result = null
+  markClean()
 }
 
-defineExpose({ loadCodec })
+defineExpose({ loadCodec, isDirty, markClean })
+
+watch(() => [state.codecName, state.direction, luaCode.value, mappingJsonText.value], () => {
+  emit('dirty-change', isDirty())
+})
 
 watch(() => props.productId, () => {
   state.codecId = ''
+  mappingJsonText.value = '{}'
+  selectedEncodeServiceId.value = ''
   dryRun.result = null
+  markClean()
 })
 
 onMounted(() => {
   mountCodeMirror()
+  markClean()
 })
 
 onBeforeUnmount(() => {

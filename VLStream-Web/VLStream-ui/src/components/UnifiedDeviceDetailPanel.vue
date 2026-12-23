@@ -162,21 +162,32 @@
       <div v-show="activeTab === 'overview'" class="udd-tab-panel">
         <slot name="overview-top">
           <div class="udd-section">
-            <div class="pro-section-title">{{ $tp('基础信息') }}</div>
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px">
+              <div class="pro-section-title" style="margin-bottom: 0">{{ $tp('基础信息') }}</div>
+              <el-button
+                v-if="hasDetailViewFilter"
+                link
+                type="primary"
+                size="small"
+                @click="showAllDetailFields = !showAllDetailFields"
+              >
+                {{ showAllDetailFields ? $tp('按模型视图精简') : $tp('显示全部字段') }}
+              </el-button>
+            </div>
             <el-descriptions :column="2" border class="udd-descriptions">
-              <el-descriptions-item :label="$tp('设备名称')">{{ displayName }}</el-descriptions-item>
-              <el-descriptions-item :label="$tp('设备 ID')">
+              <el-descriptions-item v-if="isDetailBaseVisible('deviceName')" :label="$tp('设备名称')">{{ displayName }}</el-descriptions-item>
+              <el-descriptions-item v-if="isDetailBaseVisible('deviceId')" :label="$tp('设备 ID')">
                 <span class="udd-mono">{{ activeDeviceId || '-' }}</span>
               </el-descriptions-item>
-              <el-descriptions-item :label="$tp('所属设备模型')">
+              <el-descriptions-item v-if="isDetailBaseVisible('deviceModel')" :label="$tp('所属设备模型')">
                 <template v-if="boundProduct?.name">
                   {{ boundProduct.name }}
                   <span class="udd-muted-inline">({{ boundProduct.productKey }})</span>
                 </template>
                 <template v-else>{{ $tp('未关联设备模型') }}</template>
               </el-descriptions-item>
-              <el-descriptions-item :label="$tp('节点类型')">{{ rolePillLabel }}</el-descriptions-item>
-              <el-descriptions-item :label="$tp('接入协议')">{{ protocolDisplayLabel || '-' }}</el-descriptions-item>
+              <el-descriptions-item v-if="isDetailBaseVisible('online')" :label="$tp('节点类型')">{{ rolePillLabel }}</el-descriptions-item>
+              <el-descriptions-item v-if="isDetailBaseVisible('capabilities')" :label="$tp('接入协议')">{{ protocolDisplayLabel || '-' }}</el-descriptions-item>
               <el-descriptions-item :label="$tp('所属主设备')">
                 <el-button
                   v-if="parentDevice?.deviceId"
@@ -189,8 +200,16 @@
                 </el-button>
                 <span v-else>—</span>
               </el-descriptions-item>
-              <el-descriptions-item :label="$tp('安装位置')">{{ iotDevice?.address || '-' }}</el-descriptions-item>
-              <el-descriptions-item :label="$tp('最后更新时间')">{{ formatDeviceTime(iotDevice?.updateTime) }}</el-descriptions-item>
+              <el-descriptions-item v-if="isDetailBaseVisible('location')" :label="$tp('安装位置')">{{ iotDevice?.address || '-' }}</el-descriptions-item>
+              <el-descriptions-item v-if="isDetailBaseVisible('lastHeartbeatTime')" :label="$tp('最后更新时间')">{{ formatDeviceTime(iotDevice?.updateTime) }}</el-descriptions-item>
+            </el-descriptions>
+          </div>
+          <div v-if="overviewSelectedProperties.length" class="udd-section" style="margin-top: 12px">
+            <div class="pro-section-title">{{ $tp('模型精选属性') }}</div>
+            <el-descriptions :column="2" border class="udd-descriptions">
+              <el-descriptions-item v-for="row in overviewSelectedProperties" :key="row.identifier" :label="row.name">
+                <span :class="row.missing ? 'udd-val-missing' : 'udd-mono'">{{ row.valueText }}</span>
+              </el-descriptions-item>
             </el-descriptions>
           </div>
         </slot>
@@ -469,7 +488,13 @@
             <div class="pro-section-title">{{ $tp('远程指令下发') }}</div>
             <div v-if="!tslServices.length" class="udd-muted-empty">{{ $tp('当前设备模型未定义控制服务') }}</div>
             <div v-else class="udd-control-grid">
-              <div v-for="svc in tslServices" :key="svc.identifier" class="udd-control-card">
+              <div
+                v-for="svc in tslServices"
+                :key="svc.identifier"
+                :data-control-target="svc.identifier"
+                class="udd-control-card"
+                :class="{ 'is-target-highlight': highlightedTarget === svc.identifier }"
+              >
                 <div class="udd-control-top">
                   <div>
                     <div class="udd-control-title">{{ svc.name || svc.identifier }}</div>
@@ -512,7 +537,13 @@
             <div class="pro-section-title">{{ $tp('可写属性参数下发') }}</div>
             <div v-if="!writablePropertyRows.length" class="udd-muted-empty">{{ $tp('当前设备模型没有可读写属性') }}</div>
             <div v-else class="udd-control-grid">
-              <div v-for="prop in writablePropertyRows" :key="prop.identifier" class="udd-control-card">
+              <div
+                v-for="prop in writablePropertyRows"
+                :key="prop.identifier"
+                :data-control-target="prop.identifier"
+                class="udd-control-card"
+                :class="{ 'is-target-highlight': highlightedTarget === prop.identifier }"
+              >
                 <div class="udd-control-top">
                   <div>
                     <div class="udd-control-title">{{ prop.name }}</div>
@@ -698,6 +729,7 @@ const props = defineProps({
   canMountSubDevices: { type: Boolean, default: true },
   canDetach: { type: Boolean, default: false },
   initialTab: { type: String, default: 'overview' },
+  initialTarget: { type: String, default: '' },
   preferredModelIds: { type: Array, default: () => [] },
   wvpBindContext: { type: Object, default: null }
 })
@@ -725,6 +757,8 @@ const desiredDialog = reactive({ visible: false, prop: null, value: '' })
 
 const trendCardRef = ref(null)
 const selectedMetric = ref('')
+const highlightedTarget = ref('')
+const showAllDetailFields = ref(false)
 const telemetryPoints = ref([])
 const telemetryLoading = ref(false)
 const telemetryError = ref('')
@@ -812,6 +846,18 @@ const filteredPropertyRows = computed(() => filterPropertyRows(propertyRows.valu
 }))
 const numericProperties = computed(() => propertyRows.value.filter(row => row.isNumeric))
 
+const detailViewConfig = computed(() => tsl.value?.viewConfig?.detail || null)
+const hasDetailViewFilter = computed(() => Boolean(detailViewConfig.value && (Array.isArray(detailViewConfig.value.baseFields) || Array.isArray(detailViewConfig.value.properties))))
+function isDetailBaseVisible(key) {
+  if (showAllDetailFields.value || !detailViewConfig.value || !Array.isArray(detailViewConfig.value.baseFields)) return true
+  return detailViewConfig.value.baseFields.includes(key)
+}
+const overviewSelectedProperties = computed(() => {
+  if (!detailViewConfig.value || !Array.isArray(detailViewConfig.value.properties) || !detailViewConfig.value.properties.length) return []
+  const allowed = new Set(detailViewConfig.value.properties)
+  return propertyRows.value.filter(row => allowed.has(row.identifier))
+})
+
 const shadowRows = computed(() => buildShadowComparisonRows({
   properties: tslProperties.value,
   reported: shadow.value?.reported,
@@ -889,8 +935,22 @@ function syncDrafts() {
     }
     serviceParams[svc.identifier] = bucket
   }
-  if (!selectedMetric.value || !numericProperties.value.some(p => p.identifier === selectedMetric.value)) {
+  const targetId = String(props.initialTarget || '').trim()
+  if (targetId && numericProperties.value.some(p => p.identifier === targetId)) {
+    selectedMetric.value = targetId
+  } else if (!selectedMetric.value || !numericProperties.value.some(p => p.identifier === selectedMetric.value)) {
     selectedMetric.value = numericProperties.value[0]?.identifier || ''
+  }
+  if (targetId) {
+    highlightedTarget.value = targetId
+    if (activeTab.value === 'control') {
+      nextTick(() => {
+        const el = document.querySelector(`[data-control-target="${targetId.replace(/"/g, '')}"]`)
+        if (el && typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }
+      })
+    }
   }
 }
 
@@ -1749,6 +1809,11 @@ function onModelBound(updatedProfile) {
   border: 1px solid #e6edf7;
   font-size: 12.5px;
   color: #475569;
+}
+
+.udd-control-card.is-target-highlight {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
 }
 
 @media (max-width: 900px) {

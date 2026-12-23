@@ -327,8 +327,8 @@ test('DeviceModels.vue wires protocol resolution, sub-device index invalidation,
     source.indexOf('function closeDrawerAndChildModals')
   )
   assert.ok(saveTemplateBlock.includes('savingTemplateIds'))
-  assert.ok(saveTemplateBlock.includes('saveIotProductAsTemplate(productId)'))
-  assert.equal(saveTemplateBlock.includes('publishedVersion'), false)
+  assert.ok(saveTemplateBlock.includes('saveIotProductAsTemplate(productId, versionSource)'))
+  assert.ok(saveTemplateBlock.includes("versionSource === 'DRAFT'"))
 
   // Top-level DeviceModels page must exclude SUB_DEVICE from create/filter/library entries.
   assert.ok(source.includes('node-scope="MAIN"'))

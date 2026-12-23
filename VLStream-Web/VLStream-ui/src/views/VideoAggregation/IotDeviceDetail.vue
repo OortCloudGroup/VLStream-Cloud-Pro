@@ -16,6 +16,7 @@
       :can-detach="Boolean(device.parentGatewayDeviceId || parentDevice?.deviceId)"
       :can-mount-sub-devices="canMountSub"
       :initial-tab="initialTab"
+      :initial-target="initialTarget"
       :preferred-model-ids="preferredModelIds"
       @back="handleBack"
       @refresh="loadAll"
@@ -103,6 +104,7 @@ const route = useRoute()
 const router = useRouter()
 const deviceId = computed(() => String(route.params.deviceId || ''))
 const initialTab = computed(() => mapLegacyDetailSectionToTab(route.query.section))
+const initialTarget = computed(() => String(route.query.target || '').trim())
 
 const loading = ref(false)
 const detaching = ref(false)

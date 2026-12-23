@@ -9,6 +9,19 @@
   <div class="tenant_Page draHeaPB">
     <div class="tenant_content">
       <div class="tableTenBox">
+    <el-alert
+      v-if="sourceProductId"
+      type="info"
+      show-icon
+      :closable="false"
+      style="margin-bottom: 12px"
+    >
+      <template #title>
+        <span>{{ $tp('来自设备模型：') }}{{ sourceProductName || sourceProductId }} — {{ $tp('级联通道共享请在具体上级平台的「通道共享」中按该模型设备筛选。') }}</span>
+        <el-button link type="primary" size="small" style="margin-left: 10px" @click="returnToSourceModel">{{ $tp('返回模型编辑') }}</el-button>
+        <el-button link size="small" @click="clearSourceModelFilter">{{ $tp('清除提示') }}</el-button>
+      </template>
+    </el-alert>
     <div class="depNameBox_out flexRowAC">
       <div class="depNameBox flexRowAC">
         <div class="exportBtnBox flexRowAC">
@@ -338,8 +351,24 @@ import {
   updatePlatform
 } from "../../../api/wvp/platform.js";
 import router from "@/router";
+import { useRoute } from 'vue-router';
 import { checkPermi } from "@/utils/wvpPermission";
 import { clacPXToVW } from "@/utils/wvpCompat";
+
+const route = useRoute();
+const sourceProductId = computed(() => String(route.query?.productId || '').trim());
+const sourceProductName = computed(() => String(route.query?.productName || '').trim());
+function returnToSourceModel() {
+  if (sourceProductId.value) {
+    router.push(`/device-models/${encodeURIComponent(sourceProductId.value)}/edit`)
+  }
+}
+function clearSourceModelFilter() {
+  const nextQuery = { ...route.query }
+  delete nextQuery.productId
+  delete nextQuery.productName
+  router.replace({ path: route.path, query: nextQuery })
+}
 
 const showHelp = ref(false);
 const {proxy} = getCurrentInstance();

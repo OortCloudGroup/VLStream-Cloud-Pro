@@ -106,12 +106,20 @@
         </div>
 
         <el-form v-if="mountMode === 'create'" label-width="105px" size="default">
+          <el-alert
+            v-if="!orderedModels.some(m => m.isPreferred)"
+            type="warning"
+            show-icon
+            :closable="false"
+            style="margin-bottom: 12px"
+            :title="$tp('当前主设备模型尚未在「挂载子设备」蓝图中关联任何子设备模型，保存挂载将被服务端校验拦截，请先到设备模型编辑页添加子设备模型。')"
+          />
           <el-form-item :label="$tp('设备模型')" required>
             <el-select v-model="createForm.productId" filterable style="width: 100%" :placeholder="$tp('请选择子设备所属模型')">
               <el-option
                 v-for="m in orderedModels"
                 :key="m.id"
-                :label="`${m.isPreferred ? '★ ' : ''}${m.name} (${tp(formatNodeType(m.nodeType))})`"
+                :label="`${m.isPreferred ? '★ [' + tp('蓝图已关联') + '] ' : ''}${m.name} (${tp(formatNodeType(m.nodeType))})`"
                 :value="m.id"
               />
             </el-select>
@@ -233,6 +241,7 @@ const orderedModels = computed(() => {
   const prefSet = new Set((props.preferredProductIds || []).filter(Boolean))
   const list = allModels.value
     .filter(m => {
+      if (m.nodeType !== 'SUB_DEVICE') return false
       if (!props.excludeVideoCandidates || prefSet.has(m.id)) return true
       if (String(m.productKey || '').startsWith('VLS-AI-IPC')) return false
       const proto = String(m.protocolType || '').toUpperCase()

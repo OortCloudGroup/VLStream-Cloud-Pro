@@ -41,13 +41,11 @@
           <el-tooltip
             v-if="telemetryStore"
             placement="bottom"
-            :content="`${$tp('存储模式')}: ${telemetryStore.activeMode || 'mysql'} · ${$tp('数据库')}: ${telemetryStore.database || 'MySQL'}${telemetryStore.lastError ? ' · ' + telemetryStore.lastError : ''}`"
+            :content="`${$tp('存储模式')}: ${telemetryStore.activeMode || 'mysql'}${telemetryStore.fallbackActive ? '（已降级回退 MySQL）' : ''} · ${$tp('数据库')}: ${telemetryStore.database || 'MySQL'}${telemetryStore.lastError ? ' · ' + telemetryStore.lastError : ''}`"
           >
-            <span class="pro-status-pill" :class="telemetryStore.tdengineHealthy ? 'is-green' : 'is-blue'">
-              <span class="engine-dot" :class="{ 'is-live': telemetryStore.tdengineHealthy }" />
-              {{ telemetryStore.tdengineHealthy
-                ? `${$tp('TDengine 双写')} ${telemetryStore.tdengineVersion ? 'v' + telemetryStore.tdengineVersion : ''}`.trim()
-                : $tp('MySQL 轻量时序') }}
+            <span class="pro-status-pill" :class="telemetryBadgeTone">
+              <span class="engine-dot" :class="{ 'is-live': telemetryStore.tdengineHealthy && !telemetryStore.fallbackActive && String(telemetryStore.activeMode || '').toLowerCase() !== 'mysql' }" />
+              {{ telemetryBadgeText }}
             </span>
           </el-tooltip>
           <el-input
@@ -317,12 +315,15 @@
         <el-table-column prop="parentGatewayDeviceId" :label="$tp('所属主设备')" width="150" show-overflow-tooltip>
           <template #default="{ row }">{{ row.parentGatewayDeviceId || '-' }}</template>
         </el-table-column>
-        <el-table-column :label="$tp('操作')" :width="deviceDrawer.product?.nodeType !== 'SUB_DEVICE' ? 235 : 170" align="right">
+        <el-table-column :label="$tp('操作')" :width="deviceDrawer.product?.nodeType !== 'SUB_DEVICE' ? 305 : 240" align="right">
           <template #default="{ row }">
             <div class="pro-row-actions">
               <el-button v-if="deviceDrawer.product?.nodeType !== 'SUB_DEVICE'" link type="primary" @click="openSubManager(row)">{{ $tp('子设备') }}</el-button>
               <el-button link type="primary" size="small" @click="goDeviceDetail(row.deviceId)">
                 {{ $tp('详情面板') }}
+              </el-button>
+              <el-button link type="warning" size="small" @click="handleRotateDeviceCredentials(row)">
+                {{ $tp('重置凭据') }}
               </el-button>
               <el-button
                 link
@@ -350,12 +351,6 @@
         :show-close="!deviceDrawer.saving"
       >
         <el-form label-width="115px">
-          <el-form-item v-if="deviceDrawer.childMode" :label="$tp('子设备模型')" required>
-            <el-select v-model="deviceDrawer.childProductId" filterable>
-              <el-option v-for="item in deviceDrawer.childProducts" :key="item.id" :label="item.name" :value="item.id" />
-            </el-select>
-          </el-form-item>
-          <el-form-item v-if="deviceDrawer.childMode" :label="$tp('所属主设备')">{{ deviceDrawer.form.parentGatewayDeviceId }}</el-form-item>
           <el-form-item :label="$tp('设备名称')" required>
             <el-input v-model="deviceDrawer.form.deviceName" />
           </el-form-item>
@@ -549,6 +544,46 @@
         </el-button>
       </template>
     </el-dialog>
+    <!-- One-time Device Credentials Dialog -->
+    <el-dialog
+      v-model="credentialModal.visible"
+      :title="$tp('设备接入凭据（仅显示一次）')"
+      width="min(560px, 92vw)"
+      class="pro-dialog"
+      append-to-body
+      :close-on-click-modal="false"
+    >
+      <el-alert
+        type="warning"
+        show-icon
+        :closable="false"
+        style="margin-bottom: 14px"
+        :title="$tp('请立即复制保存设备密钥与绑定证明；关闭弹窗后出于安全原因无法再次查看明文（如遗失请在台账中重置凭据）。')"
+      />
+      <el-form label-width="135px">
+        <el-form-item :label="$tp('设备编号 (deviceId)')">
+          <div style="display: flex; gap: 8px; width: 100%; align-items: center">
+            <code style="flex: 1; word-break: break-all">{{ credentialModal.deviceId }}</code>
+            <el-button link type="primary" size="small" @click="copyCredential(credentialModal.deviceId)">{{ $tp('复制') }}</el-button>
+          </div>
+        </el-form-item>
+        <el-form-item :label="$tp('HTTP 密钥 (Secret)')">
+          <div style="display: flex; gap: 8px; width: 100%; align-items: center">
+            <code style="flex: 1; word-break: break-all">{{ credentialModal.deviceSecret || '-' }}</code>
+            <el-button link type="primary" size="small" @click="copyCredential(credentialModal.deviceSecret)">{{ $tp('复制') }}</el-button>
+          </div>
+        </el-form-item>
+        <el-form-item :label="$tp('绑定证明 (Proof)')">
+          <div style="display: flex; gap: 8px; width: 100%; align-items: center">
+            <code style="flex: 1; word-break: break-all">{{ credentialModal.bindingProof || '-' }}</code>
+            <el-button link type="primary" size="small" @click="copyCredential(credentialModal.bindingProof)">{{ $tp('复制') }}</el-button>
+          </div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button class="pro-btn-confirm" @click="credentialModal.visible = false">{{ $tp('我已保存，关闭') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -587,6 +622,7 @@ import {
   listIotTraits,
   listWvpCameraCandidates,
   registerIotDevice,
+  rotateIotDeviceCredentials,
   syncWvpCameras,
   saveIotProductAsTemplate
 } from '@/api/proIot'
@@ -605,7 +641,8 @@ import {
   PROTOCOL_OPTIONS,
   formatNodeType,
   formatOnlineStatus,
-  formatProtocol
+  formatProtocol,
+  getAllowedProtocolOptions
 } from '@/utils/proLabels'
 import CommonExpressions from '@/components/commonExpressions.vue'
 import SubDeviceManagerDrawer from '@/components/SubDeviceManagerDrawer.vue'
@@ -643,6 +680,65 @@ const pagedProducts = computed(() => {
   const start = (currentPage.value - 1) * pageSize.value
   return products.value.slice(start, start + pageSize.value)
 })
+
+const telemetryBadgeTone = computed(() => {
+  const mode = String(telemetryStore.value?.activeMode || 'mysql').toLowerCase()
+  if (telemetryStore.value?.fallbackActive) return 'is-amber'
+  if (mode === 'mysql') return 'is-blue'
+  return telemetryStore.value?.tdengineHealthy ? 'is-green' : 'is-amber'
+})
+
+const telemetryBadgeText = computed(() => {
+  const mode = String(telemetryStore.value?.activeMode || 'mysql').toLowerCase()
+  const ver = telemetryStore.value?.tdengineVersion ? ` v${telemetryStore.value.tdengineVersion}` : ''
+  if (telemetryStore.value?.fallbackActive) return `${tp('已降级回退 MySQL')} (${mode.toUpperCase()})`
+  if (mode === 'dual') return telemetryStore.value?.tdengineHealthy ? `${tp('TDengine 双写')}${ver}` : tp('双写异常（请检查 TDengine）')
+  if (mode === 'tdengine') return telemetryStore.value?.tdengineHealthy ? `${tp('TDengine 时序')}${ver}` : tp('TDengine 不可用')
+  return tp('MySQL 轻量时序')
+})
+
+const credentialModal = reactive({
+  visible: false,
+  deviceId: '',
+  deviceSecret: '',
+  bindingProof: ''
+})
+
+async function copyCredential(val) {
+  if (!val) return
+  try {
+    await navigator.clipboard.writeText(String(val))
+    ElMessage.success(tp('已复制'))
+  } catch {
+    ElMessage.warning(tp('复制失败，请手动选中复制'))
+  }
+}
+
+function showIssuedCredentials(dev) {
+  if (!dev?.issuedDeviceSecret && !dev?.issuedBindingProof) return
+  credentialModal.deviceId = dev.deviceId || ''
+  credentialModal.deviceSecret = dev.issuedDeviceSecret || ''
+  credentialModal.bindingProof = dev.issuedBindingProof || ''
+  credentialModal.visible = true
+}
+
+async function handleRotateDeviceCredentials(row) {
+  if (!row?.deviceId) return
+  try {
+    await ElMessageBox.confirm(
+      `${tp('确定重置设备')}「${row.deviceName || row.deviceId}」${tp('的接入凭据吗？重置后旧密钥与绑定证明立即失效。')}`,
+      tp('重置凭据确认'),
+      { type: 'warning', confirmButtonText: tp('确认重置'), cancelButtonText: tp('取消') }
+    )
+  } catch {
+    return
+  }
+  const res = await rotateIotDeviceCredentials(row.deviceId)
+  if (res?.data) {
+    showIssuedCredentials(res.data)
+    ElMessage.success(tp('设备凭据已重置'))
+  }
+}
 
 function rowIndex(idx) {
   return (currentPage.value - 1) * pageSize.value + idx + 1
@@ -691,8 +787,7 @@ const nodeGuidance = {
     GATEWAY: '网关主设备作为边缘聚合节点直连云端，可统筹管理大量子设备并与子设备共同参与 3 级主从级联。',
     SUB_DEVICE: '子设备不独立直连云端，需挂载到任意联网主设备（含直连摄像头）或网关主设备名下，由主设备代理通信。'
 }
-const createProtocols = computed(() => createDialog.form.nodeType === 'DIRECT' ? PROTOCOL_OPTIONS :
-  PROTOCOL_OPTIONS.filter(option => !['GB28181', 'RTSP'].includes(option.value)))
+const createProtocols = computed(() => getAllowedProtocolOptions(createDialog.form.nodeType))
 function changeNodeType() {
   createDialog.showAdvanced = true
   if (!createProtocols.value.some(option => option.value === createDialog.form.protocolType)) createDialog.form.protocolType = 'VLS_MQTT_V3'
@@ -948,7 +1043,6 @@ const deviceDrawer = reactive({
   loading: false,
   saving: false,
   registerVisible: false,
-  childMode: false, childProductId: null, childProducts: [],
   product: null,
   devices: [],
   form: {
@@ -1116,11 +1210,44 @@ function onCreatedFromTemplate(id) {
 async function handleSaveAsTemplate(product) {
   const productId = product?.id
   if (!productId) return
+  const hasPublished = Number(product.publishedVersion || 0) > 0
+  let versionSource = hasPublished ? 'PUBLISHED' : 'DRAFT'
+  if (hasPublished) {
+    try {
+      await ElMessageBox.confirm(
+        `${tp('当前模型已发布版本')} v${product.publishedVersion}。${tp('请选择另存来源：点击「另存已发布版」复制线上发布版，点击「另存最新草稿」复制当前草稿内容。')}`,
+        tp('选择另存模板版本'),
+        {
+          type: 'info',
+          distinguishCancelAndClose: true,
+          confirmButtonText: `${tp('另存已发布版')} (v${product.publishedVersion})`,
+          cancelButtonText: tp('另存最新草稿')
+        }
+      )
+      versionSource = 'PUBLISHED'
+    } catch (action) {
+      if (action === 'cancel') {
+        versionSource = 'DRAFT'
+      } else {
+        return
+      }
+    }
+  } else {
+    try {
+      await ElMessageBox.confirm(
+        tp('该模型尚无已发布版本，将按当前最新草稿另存为租户模板，是否继续？'),
+        tp('另存为物模型库模板'),
+        { type: 'info', confirmButtonText: tp('确认另存'), cancelButtonText: tp('取消') }
+      )
+    } catch {
+      return
+    }
+  }
   await runWithKeyLock(savingTemplateIds, productId, async () => {
     try {
-      await saveIotProductAsTemplate(productId)
+      await saveIotProductAsTemplate(productId, versionSource)
       if (!isUnmounted) {
-        ElMessage.success(tp('已另存为物模型库模板'))
+        ElMessage.success(`${tp('已按')}${versionSource === 'DRAFT' ? tp('最新草稿') : ` v${product.publishedVersion} ${tp('已发布版')}`}${tp('另存为物模型库模板')}`)
       }
     } catch {
       // Error toast is already displayed by the request interceptor.
@@ -1272,25 +1399,15 @@ function handleSubDevicesChanged() {
   void Promise.all([loadDrawerDevices(), loadProducts()])
 }
 
-async function openRegisterDevice(parentGatewayDeviceId = '') {
+async function openRegisterDevice() {
   const targetProduct = deviceDrawer.product
   const targetProductId = targetProduct?.id
   if (!targetProductId) return
   const reqToken = registerOptionsGuard.next()
-  deviceDrawer.childMode = Boolean(parentGatewayDeviceId)
-  deviceDrawer.childProductId = null
-  deviceDrawer.childProducts = []
   gatewayOptions.value = []
   deviceDrawer.saving = false
-  deviceDrawer.form = { deviceName: '', deviceId: '', parentGatewayDeviceId, address: '' }
+  deviceDrawer.form = { deviceName: '', deviceId: '', parentGatewayDeviceId: '', address: '' }
   try {
-    if (deviceDrawer.childMode) {
-      const { data } = await listIotProducts({ nodeType: 'SUB_DEVICE' })
-      if (!registerOptionsGuard.isLatest(reqToken) || isUnmounted || !deviceDrawer.visible || deviceDrawer.product?.id !== targetProductId) {
-        return
-      }
-      deviceDrawer.childProducts = (data || []).map(item => item?.product || item).filter(item => item?.nodeType === 'SUB_DEVICE')
-    }
     if (targetProduct.nodeType === 'SUB_DEVICE') {
       const res = await listIotDevices()
       if (!registerOptionsGuard.isLatest(reqToken) || isUnmounted || !deviceDrawer.visible || deviceDrawer.product?.id !== targetProductId) {
@@ -1316,13 +1433,12 @@ async function submitRegisterDevice() {
     ElMessage.warning(tp('请输入设备名称'))
     return
   }
-  if (deviceDrawer.childMode && !deviceDrawer.childProductId) return ElMessage.warning(tp('请选择子设备模型'))
   if (deviceDrawer.product.nodeType === 'SUB_DEVICE' && !deviceDrawer.form.parentGatewayDeviceId) return ElMessage.warning(tp('请选择所属主设备'))
 
   const targetProductId = deviceDrawer.product.id
   const payload = {
-    productId: deviceDrawer.childMode ? deviceDrawer.childProductId : targetProductId,
-    nodeType: deviceDrawer.childMode ? 'SUB_DEVICE' : deviceDrawer.product.nodeType,
+    productId: targetProductId,
+    nodeType: deviceDrawer.product.nodeType,
     deviceName: trimmedName,
     deviceId: deviceDrawer.form.deviceId.trim() || undefined,
     parentGatewayDeviceId: deviceDrawer.form.parentGatewayDeviceId || undefined,
@@ -1330,11 +1446,12 @@ async function submitRegisterDevice() {
   }
   deviceDrawer.saving = true
   try {
-    await registerIotDevice(payload)
+    const res = await registerIotDevice(payload)
     invalidateSubDeviceIndex()
     if (isUnmounted) return
     ElMessage.success(tp('设备注册成功'))
     deviceDrawer.registerVisible = false
+    showIssuedCredentials(res?.data)
     const tasks = [loadProducts()]
     if (deviceDrawer.visible && deviceDrawer.product?.id === targetProductId) {
       tasks.push(loadDrawerDevices())

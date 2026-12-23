@@ -598,7 +598,7 @@ async function refreshModelSnapshot() {
       const device = { ...result.data.device }
       // Missing/invalid model telemetry is not an explicit empty inventory report.
       if (parseSnapshot(device.modelsJson) === null) device.modelsJson = detailDevice.value?.modelsJson
-      if (device.modelsJson !== detailDevice.value?.modelsJson) {
+      if (device.modelsJson !== detailDevice.value?.modelsJson || device.modelReportRevision !== detailDevice.value?.modelReportRevision) {
         liveModels.value = null
         modelError.value = ''
       }
@@ -637,6 +637,7 @@ async function refreshModels() {
   const session = modelSession
   const deviceId = detailDevice.value.deviceId
   const snapshotVersion = detailDevice.value.modelsJson
+  const revision = detailDevice.value.modelReportRevision
   modelBusy.value = 'query'
   modelError.value = ''
   try {
@@ -644,7 +645,7 @@ async function refreshModels() {
     if (!modelSessionCurrent(session)) return
     if (!Array.isArray(result?.data)) throw new Error('设备未返回有效模型列表')
     // A query started against an older heartbeat must not replace a newer report.
-    if (snapshotVersion !== detailDevice.value?.modelsJson) return
+    if (snapshotVersion !== detailDevice.value?.modelsJson || revision !== detailDevice.value?.modelReportRevision) return
     if (!result.data.length && parseSnapshot(snapshotVersion)?.length) {
       liveModels.value = null
       modelError.value = ''
@@ -923,7 +924,7 @@ async function openDetail(device) {
     detailStreams.value = streamsResult?.data || []
     firmwareDetail.value = detailResult?.data || null
     refreshModelTasks()
-    refreshModels()
+    if (!detailDevice.value?.modelReportRevision) refreshModels()
     const resolvedDeviceId = String(detailResult?.data?.device?.deviceId || initialDeviceId).trim()
     const detailViewPromise = resolvedDeviceId && resolvedDeviceId !== initialDeviceId
       ? refreshDetailView({ force: true, session, deviceId: resolvedDeviceId })

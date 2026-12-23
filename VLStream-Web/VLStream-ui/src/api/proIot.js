@@ -103,9 +103,10 @@ export const cloneIotTemplate = (templateId, name) => request({
   data: { name }
 })
 
-export const saveIotProductAsTemplate = (id) => request({
+export const saveIotProductAsTemplate = (id, versionSource) => request({
   url: `/vls/iot/products/${p(id)}/save-as-template`,
-  method: 'post'
+  method: 'post',
+  params: versionSource ? { versionSource } : undefined
 })
 
 export const listIotTraits = () => request({
@@ -158,9 +159,10 @@ export const publishIotProductTsl = (id, data) => request({
   ...(data !== undefined ? { data } : {})
 })
 
-export const getIotIntegrationDoc = (id) => request({
+export const getIotIntegrationDoc = (id, protocolType) => request({
   url: `/vls/iot/products/${p(id)}/doc`,
-  method: 'get'
+  method: 'get',
+  params: protocolType ? { protocolType } : undefined
 })
 
 export const getIotVideoIntegration = (id) => request({
@@ -172,6 +174,17 @@ export const createIotRestream = (productId, data) => request({
   url: `/vls/iot/products/${p(productId)}/restreams`,
   method: 'post',
   data
+})
+
+export const updateIotRestream = (productId, taskId, data) => request({
+  url: `/vls/iot/products/${p(productId)}/restreams/${p(taskId)}`,
+  method: 'put',
+  data
+})
+
+export const rotateIotDeviceCredentials = (deviceId) => request({
+  url: `/vls/iot/devices/${p(deviceId)}/rotate-credentials`,
+  method: 'post'
 })
 
 export const deleteIotRestream = (productId, taskId) => request({
@@ -324,14 +337,32 @@ export const deleteIotSchedule = (productId, taskId) => request({
   method: 'delete'
 })
 
-export const runIotScheduleNow = (productId, taskId) => request({
+export const runIotScheduleNow = (productId, taskId, force = false) => request({
   url: `/vls/iot/products/${p(productId)}/schedules/${p(taskId)}/run-now`,
-  method: 'post'
+  method: 'post',
+  params: force ? { force: true } : undefined
 })
 
 export const listIotScheduleLogs = (productId) => request({
   url: `/vls/iot/products/${p(productId)}/schedule-logs`,
   method: 'get'
+})
+
+export const listIotScheduleLogsPage = (productId, params = {}) => request({
+  url: `/vls/iot/products/${p(productId)}/schedule-logs/page`,
+  method: 'get',
+  params
+})
+
+export const listIotRouteLogs = (productId, params = {}) => request({
+  url: `/vls/iot/products/${p(productId)}/route-logs`,
+  method: 'get',
+  params
+})
+
+export const retryIotRouteLog = (productId, logId) => request({
+  url: `/vls/iot/products/${p(productId)}/route-logs/${p(logId)}/retry`,
+  method: 'post'
 })
 
 export const listIotRoutes = (productId) => request({
@@ -499,6 +530,12 @@ export const updateOpenApp = (id, data) => request({
   data
 })
 
+export const toggleOpenAppSubscription = (id, productId, subscribed = true) => request({
+  url: `/vls/iot/open-apps/${p(id)}/subscriptions`,
+  method: 'post',
+  data: { productId, subscribed }
+})
+
 export const rotateOpenAppSecret = (id) => request({
   url: `/vls/iot/open-apps/${p(id)}/rotate-secret`,
   method: 'post'
@@ -597,6 +634,12 @@ export const listIotProductFiles = (productId, deviceId) => request({
   params: deviceId ? { deviceId } : undefined
 })
 
+export const listIotProductFilesPage = (productId, params = {}) => request({
+  url: `/vls/iot/products/${p(productId)}/files/page`,
+  method: 'get',
+  params
+})
+
 export const uploadIotProductFile = (productId, formData) => request({
   url: `/vls/iot/products/${p(productId)}/files/upload`,
   method: 'post',
@@ -608,6 +651,18 @@ export const uploadIotProductFile = (productId, formData) => request({
 export const deleteIotProductFile = (productId, fileId) => request({
   url: `/vls/iot/products/${p(productId)}/files/${p(fileId)}`,
   method: 'delete'
+})
+
+export const issueIotSignedUploadToken = (productId, data = {}) => request({
+  url: `/vls/iot/products/${p(productId)}/files/signed-upload-token`,
+  method: 'post',
+  data
+})
+
+export const simulateIotMqttAttachment = (productId, data) => request({
+  url: `/vls/iot/products/${p(productId)}/files/simulate-mqtt-attachment`,
+  method: 'post',
+  data
 })
 
 export const listNorthboundApps = (params = {}) => request({
