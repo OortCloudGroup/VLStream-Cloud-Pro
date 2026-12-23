@@ -78,10 +78,20 @@ public class IotRuleController {
         return R.data(scheduleDispatcherJob.listScheduleLogs(productId));
     }
 
+    @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)
+    @GetMapping("/schedule-logs/page")
+    public R<?> listScheduleLogsPage(@PathVariable String productId,
+                                     @RequestParam(defaultValue = "1") int pageNum,
+                                     @RequestParam(defaultValue = "20") int pageSize) {
+        return R.data(scheduleDispatcherJob.listScheduleLogsPage(productId, pageNum, pageSize));
+    }
+
     @SaCheckPermission("vls:iot:product:edit")
     @PostMapping("/schedules/{taskId}/run-now")
-    public R<?> runScheduleNow(@PathVariable String productId, @PathVariable String taskId) {
-        return R.data(scheduleDispatcherJob.runTaskNow(productId, taskId));
+    public R<?> runScheduleNow(@PathVariable String productId,
+                               @PathVariable String taskId,
+                               @RequestParam(defaultValue = "false") boolean force) {
+        return R.data(scheduleDispatcherJob.runTaskNow(productId, taskId, force));
     }
 
     @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)

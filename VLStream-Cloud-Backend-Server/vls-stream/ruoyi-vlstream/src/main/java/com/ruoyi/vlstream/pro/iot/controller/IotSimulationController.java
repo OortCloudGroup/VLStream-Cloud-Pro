@@ -68,6 +68,7 @@ public class IotSimulationController {
             receipt.put("triggeredAlarms", alarms);
         } else {
             receipt.put("persisted", false);
+            receipt.put("matchedTriggers", ruleEngineService.previewMatchingTriggers(tenantId, product.getId(), props));
         }
         return R.data(receipt);
     }

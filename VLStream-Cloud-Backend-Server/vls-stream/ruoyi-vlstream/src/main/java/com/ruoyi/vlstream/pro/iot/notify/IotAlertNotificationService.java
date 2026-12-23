@@ -88,6 +88,17 @@ public class IotAlertNotificationService {
         return result;
     }
 
+    public boolean sendInboxNotice(String tenantId, String title, String content) {
+        if (StringUtils.isAnyBlank(tenantId, content)) {
+            return false;
+        }
+        try {
+            return mapper.insertInbox(IdWorker.getId(), tenantId, StringUtils.left(StringUtils.defaultIfBlank(title, "IoT 告警通知"), 50), content) > 0;
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
     public List<Map<String, Object>> notifyChannels(String tenant, List<String> selectors, String title, String content, Map<String, Object> extra) {
         List<Map<String, Object>> results = new ArrayList<>();
         if (StringUtils.isBlank(tenant) || selectors == null || selectors.isEmpty()) return results;

@@ -89,6 +89,9 @@ public class IotRuleEngineService {
     private final java.util.concurrent.ConcurrentHashMap<String, Long> conditionMatchSince =
             new java.util.concurrent.ConcurrentHashMap<String, Long>();
 
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> lastTriggeredByDevice =
+            new java.util.concurrent.ConcurrentHashMap<String, Long>();
+
     void setOssFileRouteDispatcher(IotOssFileRouteDispatcher ossFileRouteDispatcher) {
         this.ossFileRouteDispatcher = ossFileRouteDispatcher;
     }
@@ -253,9 +256,15 @@ public class IotRuleEngineService {
         }
         entity.setName(input.getName().trim());
         entity.setIdentifier(input.getIdentifier().trim());
-        entity.setConditionOp(StringUtils.defaultIfBlank(input.getConditionOp(), "GT"));
+        entity.setConditionOp(StringUtils.defaultIfBlank(input.getConditionOp(), "GT").trim().toUpperCase(Locale.ROOT));
         entity.setThresholdX(input.getThresholdX());
         entity.setThresholdY(input.getThresholdY());
+        entity.setThresholdValue(StringUtils.trimToNull(input.getThresholdValue()));
+        validateTriggerConditionForType(props.get(entity.getIdentifier()), entity);
+        if (Integer.valueOf(1).equals(input.getLinkageEnabled())) {
+            validateM2mLinkageTarget(tenantId, input.getLinkageTargetDeviceId(),
+                    input.getLinkageServiceIdentifier(), input.getLinkageParamsJson());
+        }
         entity.setDurationMinutes(input.getDurationMinutes() == null ? 0 : Math.max(0, input.getDurationMinutes()));
         entity.setCooldownSeconds(input.getCooldownSeconds() == null ? 60 : Math.max(1, input.getCooldownSeconds()));
         entity.setAlarmTemplate(StringUtils.defaultIfBlank(input.getAlarmTemplate(), "设备 ${deviceId} 指标 ${identifier} 触发告警 (${value})"));
@@ -338,7 +347,7 @@ public class IotRuleEngineService {
                         continue;
                     }
                 }
-                if (isInCooldown(trigger, now)) {
+                if (isInCooldown(trigger, tenantId, deviceId, now)) {
                     continue;
                 }
                 conditionMatchSince.remove(durationKey);
@@ -356,7 +365,10 @@ public class IotRuleEngineService {
                 if (alertNotifications != null && StringUtils.isNotBlank(trigger.getNotifyChannelsJson())) {
                     try {
                         List<String> channels = JSONUtil.toList(trigger.getNotifyChannelsJson(), String.class);
-                        channels.removeIf("WEB_INBOX"::equalsIgnoreCase);
+                        boolean wantsInbox = channels.removeIf("WEB_INBOX"::equalsIgnoreCase);
+                        if (wantsInbox) {
+                            alertNotifications.sendInboxNotice(tenantId, "IoT 设备告警: " + trigger.getName(), logEntry.getAlarmMessage());
+                        }
                         if (!channels.isEmpty()) {
                             Map<String, Object> extra = new java.util.LinkedHashMap<>();
                             extra.put("deviceId", deviceId); extra.put("sourceType", "PROPERTY"); extra.put("payload", values);
@@ -372,6 +384,7 @@ public class IotRuleEngineService {
                 alarmLogMapper.insert(logEntry);
                 fired.add(logEntry);
 
+                lastTriggeredByDevice.put(durationKey, now.getTime());
                 trigger.setLastTriggeredAt(now);
                 triggerMapper.updateById(trigger);
 
@@ -383,13 +396,23 @@ public class IotRuleEngineService {
                         Map<String, Object> params = StringUtils.isBlank(trigger.getLinkageParamsJson())
                                 ? Collections.<String, Object>emptyMap()
                                 : JSONUtil.parseObj(trigger.getLinkageParamsJson());
-                        commandService.invokeServiceScoped(tenantId,
+                        com.ruoyi.vlstream.pro.iot.entity.IotDeviceCommandLog linkCmd = commandService.invokeServiceScoped(
+                                tenantId,
                                 trigger.getLinkageTargetDeviceId(),
                                 trigger.getLinkageServiceIdentifier(),
                                 params,
                                 "linkage-" + logEntry.getId() + "-d" + (depth + 1));
+                        String linkStatus = linkCmd == null ? "DISPATCHED" : StringUtils.defaultIfBlank(linkCmd.getStatus(), "DISPATCHED");
+                        logEntry.setAlarmMessage(StringUtils.left(logEntry.getAlarmMessage() + " [M2M联动:" + linkStatus + "]", 512));
+                        if ("FAILED".equalsIgnoreCase(linkStatus) || "TIMEOUT".equalsIgnoreCase(linkStatus)) {
+                            logEntry.setSendStatus("PARTIAL_FAILED");
+                        }
+                        alarmLogMapper.updateById(logEntry);
                     } catch (Exception ex) {
                         log.warn("Rule linkage command failed: triggerId={}, reason={}", trigger.getId(), ex.getMessage());
+                        logEntry.setAlarmMessage(StringUtils.left(logEntry.getAlarmMessage() + " [M2M联动失败:" + StringUtils.left(ex.getMessage(), 100) + "]", 512));
+                        logEntry.setSendStatus("PARTIAL_FAILED");
+                        alarmLogMapper.updateById(logEntry);
                     }
                 }
             }
@@ -432,6 +455,40 @@ public class IotRuleEngineService {
         if (ossFileRouteDispatcher != null) {
             ossFileRouteDispatcher.dispatchEventAsync(tenantId, productId, productKey, deviceId, eventId, params);
         }
+    }
+
+    /** Pure read-only trigger match preview for safe dry-run Feed simulation (no DB writes or notifications). */
+    public List<Map<String, Object>> previewMatchingTriggers(String tenantId, String productId, Map<String, Object> values) {
+        if (StringUtils.isAnyBlank(tenantId, productId) || values == null || values.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<IotRuleTrigger> triggers = triggerMapper.selectList(new LambdaQueryWrapper<IotRuleTrigger>()
+                .eq(IotRuleTrigger::getTenantId, tenantId)
+                .eq(IotRuleTrigger::getProductId, productId)
+                .eq(IotRuleTrigger::getEnabled, 1)
+                .eq(IotRuleTrigger::getDelFlag, "0"));
+        if (triggers == null || triggers.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Map<String, Object>> matched = new ArrayList<Map<String, Object>>();
+        for (IotRuleTrigger trigger : triggers) {
+            if (!values.containsKey(trigger.getIdentifier())) {
+                continue;
+            }
+            Object rawVal = values.get(trigger.getIdentifier());
+            if (matchesCondition(trigger, rawVal)) {
+                Map<String, Object> item = new LinkedHashMap<String, Object>();
+                item.put("triggerId", trigger.getId());
+                item.put("name", trigger.getName());
+                item.put("identifier", trigger.getIdentifier());
+                item.put("conditionOp", trigger.getConditionOp());
+                item.put("actualValue", rawVal);
+                item.put("previewMessage", formatAlarmMessage(trigger, "SIMULATION", rawVal));
+                item.put("linkageEnabled", Integer.valueOf(1).equals(trigger.getLinkageEnabled()));
+                matched.add(item);
+            }
+        }
+        return matched;
     }
 
     // --- Schedules ---
@@ -477,18 +534,62 @@ public class IotRuleEngineService {
         }
         task.setName(input.getName().trim());
         task.setExecMode(StringUtils.defaultIfBlank(input.getExecMode(), "RECURRING"));
-        task.setCycleType(StringUtils.defaultIfBlank(input.getCycleType(), "DAILY"));
-        task.setIntervalDays(input.getIntervalDays() == null ? 1 : Math.max(1, input.getIntervalDays()));
+        String cycleType = StringUtils.defaultIfBlank(input.getCycleType(), "DAILY");
+        task.setCycleType(cycleType);
+        task.setIntervalDays("EVERY_N_DAYS".equalsIgnoreCase(cycleType)
+                ? (input.getIntervalDays() == null ? 1 : Math.max(1, input.getIntervalDays()))
+                : 1);
         task.setTriggerTime(StringUtils.defaultIfBlank(input.getTriggerTime(), "00:00:00"));
         task.setStartTime(input.getStartTime());
         task.setEndTime(input.getEndTime());
         task.setTimezone("Asia/Shanghai");
-        task.setTargetDeviceScope(StringUtils.defaultIfBlank(input.getTargetDeviceScope(), "ALL_PRODUCT_DEVICES"));
-        task.setTargetDeviceIdsJson(StringUtils.defaultIfBlank(input.getTargetDeviceIdsJson(), "[]"));
+        if (StringUtils.isNotBlank(input.getTargetDeviceScope())) {
+            task.setTargetDeviceScope(input.getTargetDeviceScope().trim());
+        } else if (isNew || StringUtils.isBlank(task.getTargetDeviceScope())) {
+            task.setTargetDeviceScope("ALL_PRODUCT_DEVICES");
+        }
+        if (input.getTargetDeviceIdsJson() != null) {
+            String trimmedIds = input.getTargetDeviceIdsJson().trim();
+            if (!trimmedIds.isEmpty()) {
+                try {
+                    JSONUtil.parseArray(trimmedIds);
+                } catch (Exception ex) {
+                    throw new ServiceException("目标设备列表 JSON 格式不合法", 400);
+                }
+                task.setTargetDeviceIdsJson(trimmedIds);
+            } else if (isNew) {
+                task.setTargetDeviceIdsJson("[]");
+            }
+        } else if (isNew || StringUtils.isBlank(task.getTargetDeviceIdsJson())) {
+            task.setTargetDeviceIdsJson("[]");
+        }
         task.setServiceIdentifier(input.getServiceIdentifier().trim());
-        task.setCommandPayloadJson(StringUtils.defaultIfBlank(input.getCommandPayloadJson(), "{}"));
+        String cmdPayload = StringUtils.defaultIfBlank(input.getCommandPayloadJson(), "{}").trim();
+        try {
+            if (!JSONUtil.isTypeJSONObject(cmdPayload)) {
+                throw new ServiceException("下发参数必须为合法的 JSON 对象", 400);
+            }
+            JSONUtil.parseObj(cmdPayload);
+        } catch (ServiceException se) {
+            throw se;
+        } catch (Exception ex) {
+            throw new ServiceException("下发参数 JSON 格式不合法", 400);
+        }
+        task.setCommandPayloadJson(cmdPayload);
         task.setDescription(input.getDescription());
-        task.setEnabled(input.getEnabled() == null ? 1 : input.getEnabled());
+        Integer prevEnabled = task.getEnabled();
+        String prevTriggerTime = task.getTriggerTime();
+        Date prevStartTime = task.getStartTime();
+        int nextEnabled = input.getEnabled() == null ? 1 : input.getEnabled();
+        task.setEnabled(nextEnabled);
+        if (!isNew && ("ONCE".equalsIgnoreCase(task.getExecMode()) || "IMMEDIATE".equalsIgnoreCase(task.getExecMode()))) {
+            boolean reEnabled = !Integer.valueOf(1).equals(prevEnabled) && nextEnabled == 1;
+            boolean scheduleChanged = !StringUtils.equals(prevTriggerTime, task.getTriggerTime())
+                    || !java.util.Objects.equals(prevStartTime, task.getStartTime());
+            if (reEnabled || scheduleChanged) {
+                task.setLastRunAt(null);
+            }
+        }
         task.setUpdateTime(now);
 
         if (isNew) {
@@ -612,7 +713,14 @@ public class IotRuleEngineService {
         if (IotExternalDbDispatcher.ROUTE_TYPE.equals(routeType)) {
             return resolveExternalDbDispatcher(cipher).testConnection(cfg);
         }
-        throw new ServiceException("仅 MQ 与外部数据库路由支持连通性测试", 400);
+        if ("API_WEBHOOK".equals(routeType)) {
+            IotWebhookDispatcher dispatcher = webhookDispatcher != null
+                    ? webhookDispatcher
+                    : new IotWebhookDispatcher(routeRuleMapper, securityGuard);
+            dispatcher.setSecretCipher(cipher);
+            return dispatcher.testConnection(cfg);
+        }
+        throw new ServiceException("仅 Webhook、MQ 与外部数据库路由支持连通性测试", 400);
     }
 
     private void validateRouteConfig(String routeType, String tenantId, JSONObject cfg) {
@@ -749,6 +857,8 @@ public class IotRuleEngineService {
         }
         securityGuard.validateCodecDefinition(input.getCodecType(), input.getName(), input.getScriptContent());
         securityGuard.validateCodecDefinition(input.getCodecType(), input.getName(), input.getMappingJson());
+        validateCodecCompilation(input.getCodecType(), input.getScriptContent(), input.getMappingJson(),
+                input.getEnabled() == null || Integer.valueOf(1).equals(input.getEnabled()));
 
         Date now = new Date();
         IotProtocolCodec codec = StringUtils.isNotBlank(input.getId())
@@ -819,31 +929,149 @@ public class IotRuleEngineService {
         }
     }
 
-    private static boolean isInCooldown(IotRuleTrigger trigger, Date now) {
-        if (trigger.getLastTriggeredAt() == null) {
-            return false;
-        }
+    private boolean isInCooldown(IotRuleTrigger trigger, String tenantId, String deviceId, Date now) {
         int cooldown = trigger.getCooldownSeconds() == null ? 60 : trigger.getCooldownSeconds();
-        return now.getTime() - trigger.getLastTriggeredAt().getTime() < cooldown * 1000L;
+        String key = tenantId + ":" + trigger.getId() + ":" + deviceId;
+        Long lastDeviceTs = lastTriggeredByDevice.get(key);
+        if (lastDeviceTs != null) {
+            return now.getTime() - lastDeviceTs < cooldown * 1000L;
+        }
+        return false;
+    }
+
+    private static void validateCodecCompilation(String rawType, String scriptContent, String mappingJson, boolean enabled) {
+        String codecType = StringUtils.upperCase(StringUtils.defaultIfBlank(rawType, "JSONPATH").trim(), Locale.ROOT);
+        try {
+            if ("TAG_RULE".equals(codecType) || "PROTO_TAG".equals(codecType)) {
+                if (StringUtils.isBlank(scriptContent)) {
+                    throw new ServiceException("协议标签规则不能为空", 400);
+                }
+                com.ruoyi.vlstream.pro.iot.codec.IotCodecLuaCompiler.CompiledCodec compiled =
+                        com.ruoyi.vlstream.pro.iot.codec.IotCodecLuaCompiler.compileTagRule(scriptContent, mappingJson);
+                com.ruoyi.vlstream.pro.iot.codec.IotLuaSandboxEngine.validateSyntax(compiled.getLuaScript());
+            } else if ("JSONPATH".equals(codecType)) {
+                if (StringUtils.isNotBlank(mappingJson) && !JSONUtil.isTypeJSONObject(mappingJson.trim())) {
+                    throw new ServiceException("JSONPath 映射必须为合法的 JSON 对象", 400);
+                }
+                com.ruoyi.vlstream.pro.iot.codec.IotCodecLuaCompiler.CompiledCodec compiled =
+                        com.ruoyi.vlstream.pro.iot.codec.IotCodecLuaCompiler.compileJsonPath(scriptContent, mappingJson);
+                com.ruoyi.vlstream.pro.iot.codec.IotLuaSandboxEngine.validateSyntax(compiled.getLuaScript());
+            } else if (enabled && StringUtils.isBlank(scriptContent)) {
+                throw new ServiceException("启用编解码器前请先填写脚本内容", 400);
+            } else if (StringUtils.isNotBlank(scriptContent) && com.ruoyi.vlstream.pro.iot.codec.IotSandboxCodecRunner.isLuaScript(codecType, scriptContent)) {
+                com.ruoyi.vlstream.pro.iot.codec.IotLuaSandboxEngine.validateSyntax(scriptContent);
+            }
+        } catch (ServiceException se) {
+            throw se;
+        } catch (Exception ex) {
+            throw new ServiceException("编解码脚本编译/语法校验未通过: " + StringUtils.left(ex.getMessage(), 220), 400);
+        }
+    }
+
+    private void validateM2mLinkageTarget(String tenantId, String targetDeviceId, String serviceId, String paramsJson) {
+        if (StringUtils.isAnyBlank(targetDeviceId, serviceId)) {
+            throw new ServiceException("开启 M2M 联动时必须选择目标设备与目标服务", 400);
+        }
+        String targetProductId = null;
+        if (deviceService != null) {
+            com.ruoyi.vlstream.pro.iot.entity.IotDevice targetDev = deviceService.requireOwnedDevice(targetDeviceId.trim(), tenantId);
+            targetProductId = targetDev.getProductId();
+        } else if (deviceMapper != null) {
+            com.ruoyi.vlstream.pro.iot.entity.IotDevice targetDev = deviceMapper.selectOne(
+                    new LambdaQueryWrapper<com.ruoyi.vlstream.pro.iot.entity.IotDevice>()
+                            .eq(com.ruoyi.vlstream.pro.iot.entity.IotDevice::getTenantId, tenantId)
+                            .eq(com.ruoyi.vlstream.pro.iot.entity.IotDevice::getDeviceId, targetDeviceId.trim())
+                            .eq(com.ruoyi.vlstream.pro.iot.entity.IotDevice::getDelFlag, "0"));
+            if (targetDev == null) {
+                throw new ServiceException("M2M 联动目标设备不存在或无权访问", 400);
+            }
+            targetProductId = targetDev.getProductId();
+        }
+        if (StringUtils.isNotBlank(targetProductId)) {
+            String targetTsl = productService.resolveEffectiveTslJson(targetProductId, tenantId);
+            if (!tslValidator.indexServices(targetTsl).containsKey(serviceId.trim())) {
+                throw new ServiceException("M2M 目标设备模型未定义服务: " + serviceId, 400);
+            }
+            if (StringUtils.isNotBlank(paramsJson)) {
+                if (!JSONUtil.isTypeJSONObject(paramsJson.trim())) {
+                    throw new ServiceException("M2M 联动参数必须为合法 JSON 对象", 400);
+                }
+                tslValidator.validateServiceParams(targetTsl, serviceId.trim(), JSONUtil.parseObj(paramsJson.trim()));
+            }
+        }
+    }
+
+    private static void validateTriggerConditionForType(JSONObject propDef, IotRuleTrigger trigger) {
+        if (propDef == null || trigger == null) return;
+        String dt = StringUtils.upperCase(StringUtils.trimToEmpty(propDef.getStr("dataType")), Locale.ROOT);
+        String op = StringUtils.upperCase(StringUtils.defaultIfBlank(trigger.getConditionOp(), "GT"), Locale.ROOT);
+        boolean isNumeric = "INT".equals(dt) || "INT32".equals(dt) || "INT64".equals(dt) || "LONG".equals(dt)
+                || "FLOAT".equals(dt) || "FLOAT32".equals(dt) || "DOUBLE".equals(dt) || "FLOAT64".equals(dt) || "NUMERIC".equals(dt);
+        if (isNumeric) {
+            if (!Arrays.asList("GT", "GTE", "LT", "LTE", "EQ", "NEQ", "OUT_OF_RANGE").contains(op)) {
+                throw new ServiceException("数值属性不支持操作符: " + op, 400);
+            }
+            return;
+        }
+        if ("BOOL".equals(dt) || "BOOLEAN".equals(dt) || "ENUM".equals(dt)) {
+            if (!"EQ".equals(op) && !"NEQ".equals(op)) {
+                throw new ServiceException(dt + " 属性仅支持等于(EQ)或不等于(NEQ)条件", 400);
+            }
+            if (StringUtils.isBlank(trigger.getThresholdValue()) && trigger.getThresholdX() == null) {
+                throw new ServiceException("请填写目标匹配值", 400);
+            }
+            return;
+        }
+        if (!Arrays.asList("EQ", "NEQ", "CONTAINS", "NOT_CONTAINS").contains(op)) {
+            throw new ServiceException(dt + " 属性仅支持等于/不等于/包含/不包含条件", 400);
+        }
+        if (StringUtils.isBlank(trigger.getThresholdValue()) && trigger.getThresholdX() == null) {
+            throw new ServiceException("请填写目标匹配文本", 400);
+        }
     }
 
     private static boolean matchesCondition(IotRuleTrigger trigger, Object rawValue) {
         if (rawValue == null) {
             return false;
         }
-        String op = StringUtils.upperCase(trigger.getConditionOp());
-        if ("EQ".equals(op)) {
-            if (trigger.getThresholdX() != null && rawValue instanceof Number) {
-                return Double.compare(((Number) rawValue).doubleValue(), trigger.getThresholdX()) == 0;
+        String op = StringUtils.upperCase(trigger.getConditionOp(), Locale.ROOT);
+        String rawStr = String.valueOf(rawValue);
+        String targetStr = StringUtils.trimToNull(trigger.getThresholdValue());
+        if ("CONTAINS".equals(op)) {
+            return targetStr != null && rawStr.contains(targetStr);
+        }
+        if ("NOT_CONTAINS".equals(op)) {
+            return targetStr != null && !rawStr.contains(targetStr);
+        }
+        if ("EQ".equals(op) || "NEQ".equals(op)) {
+            boolean equal;
+            if (targetStr != null) {
+                if (rawValue instanceof Boolean || "true".equalsIgnoreCase(targetStr) || "false".equalsIgnoreCase(targetStr)) {
+                    boolean actualBool = rawValue instanceof Boolean ? (Boolean) rawValue : ("true".equalsIgnoreCase(rawStr) || "1".equals(rawStr));
+                    boolean expectedBool = "true".equalsIgnoreCase(targetStr) || "1".equals(targetStr);
+                    equal = actualBool == expectedBool;
+                } else if (rawValue instanceof Number) {
+                    try {
+                        equal = Double.compare(((Number) rawValue).doubleValue(), Double.parseDouble(targetStr)) == 0;
+                    } catch (NumberFormatException ex) {
+                        equal = rawStr.equals(targetStr);
+                    }
+                } else {
+                    equal = rawStr.equals(targetStr);
+                }
+            } else if (trigger.getThresholdX() != null && rawValue instanceof Number) {
+                equal = Double.compare(((Number) rawValue).doubleValue(), trigger.getThresholdX()) == 0;
+            } else {
+                equal = rawStr.equals(String.valueOf(trigger.getThresholdX()));
             }
-            return String.valueOf(rawValue).equals(String.valueOf(trigger.getThresholdX()));
+            return "EQ".equals(op) ? equal : !equal;
         }
         double val;
         if (rawValue instanceof Number) {
             val = ((Number) rawValue).doubleValue();
         } else {
             try {
-                val = Double.parseDouble(String.valueOf(rawValue));
+                val = Double.parseDouble(rawStr);
             } catch (NumberFormatException ex) {
                 return false;
             }

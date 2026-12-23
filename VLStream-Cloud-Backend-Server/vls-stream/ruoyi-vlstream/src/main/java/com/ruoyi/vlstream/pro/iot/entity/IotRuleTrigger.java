@@ -21,6 +21,7 @@ public class IotRuleTrigger {
     private String conditionOp;
     private Double thresholdX;
     private Double thresholdY;
+    private String thresholdValue;
     private Integer durationMinutes;
     private Integer cooldownSeconds;
     private String alarmTemplate;

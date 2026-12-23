@@ -86,6 +86,10 @@ public class IotScheduleDispatcherJob {
     }
 
     public List<IotScheduleLog> runTaskNow(String productId, String taskId) {
+        return runTaskNow(productId, taskId, false);
+    }
+
+    public List<IotScheduleLog> runTaskNow(String productId, String taskId, boolean force) {
         String tenantId = ProAuthContext.requireTenantId();
         productService.requireOwnedProduct(productId, tenantId);
         IotScheduleTask task = scheduleTaskMapper.selectOne(new LambdaQueryWrapper<IotScheduleTask>()
@@ -95,6 +99,16 @@ public class IotScheduleDispatcherJob {
                 .eq(IotScheduleTask::getDelFlag, "0"));
         if (task == null) {
             throw new ServiceException("定时控制任务不存在", 404);
+        }
+        if (!force) {
+            if (!Integer.valueOf(1).equals(task.getEnabled())) {
+                throw new ServiceException("该定时任务当前处于停用状态，请先启用或确认强制执行", 409);
+            }
+            Instant nowInstant = Instant.now();
+            if ((task.getStartTime() != null && nowInstant.isBefore(task.getStartTime().toInstant()))
+                    || (task.getEndTime() != null && nowInstant.isAfter(task.getEndTime().toInstant()))) {
+                throw new ServiceException("当前时间不在任务有效期内，如需强制执行请二次确认", 409);
+            }
         }
         return executeTaskScoped(task, new Date(), System.currentTimeMillis());
     }
@@ -119,12 +133,50 @@ public class IotScheduleDispatcherJob {
                 .last("LIMIT 100"));
     }
 
+    public Map<String, Object> listScheduleLogsPage(String productId, int pageNum, int pageSize) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        int safePage = Math.max(1, pageNum);
+        int safeSize = Math.max(1, Math.min(pageSize, 100));
+        int offset = (safePage - 1) * safeSize;
+        List<IotScheduleTask> tasks = scheduleTaskMapper.selectList(new LambdaQueryWrapper<IotScheduleTask>()
+                .eq(IotScheduleTask::getTenantId, tenantId)
+                .eq(IotScheduleTask::getProductId, productId));
+        Map<String, Object> result = new java.util.LinkedHashMap<String, Object>();
+        result.put("pageNum", safePage);
+        result.put("pageSize", safeSize);
+        if (tasks == null || tasks.isEmpty()) {
+            result.put("rows", Collections.emptyList());
+            result.put("total", 0L);
+            return result;
+        }
+        List<String> taskIds = new ArrayList<String>(tasks.size());
+        for (IotScheduleTask task : tasks) {
+            taskIds.add(task.getId());
+        }
+        Long totalCount = scheduleLogMapper.selectCount(new LambdaQueryWrapper<IotScheduleLog>()
+                .eq(IotScheduleLog::getTenantId, tenantId)
+                .in(IotScheduleLog::getTaskId, taskIds));
+        long total = totalCount == null ? 0L : totalCount;
+        List<IotScheduleLog> rows = (total == 0L || offset >= total)
+                ? Collections.<IotScheduleLog>emptyList()
+                : scheduleLogMapper.selectList(new LambdaQueryWrapper<IotScheduleLog>()
+                        .eq(IotScheduleLog::getTenantId, tenantId)
+                        .in(IotScheduleLog::getTaskId, taskIds)
+                        .orderByDesc(IotScheduleLog::getExecutedAt)
+                        .last("LIMIT " + offset + ", " + safeSize));
+        result.put("rows", rows == null ? Collections.emptyList() : rows);
+        result.put("total", total);
+        return result;
+    }
+
     private List<IotScheduleLog> executeTaskScoped(IotScheduleTask task, Date nowDate, long runKey) {
         String tenantId = task.getTenantId();
         List<IotDevice> targets = resolveTargetDevices(task, tenantId);
         Map<String, Object> params = parseCommandParams(task.getCommandPayloadJson());
 
         List<IotScheduleLog> logs = new ArrayList<IotScheduleLog>();
+        boolean anyNonFailed = false;
         for (IotDevice device : targets) {
             IotScheduleLog entry = new IotScheduleLog();
             entry.setId(UUID.randomUUID().toString());
@@ -140,7 +192,14 @@ public class IotScheduleDispatcherJob {
                         params,
                         buildScheduleMessageId(task.getId(), runKey, device.getDeviceId()));
                 entry.setCommandMessageId(cmd.getMessageId());
-                entry.setStatus("DISPATCHED");
+                String realStatus = StringUtils.defaultIfBlank(cmd.getStatus(), "PENDING");
+                entry.setStatus(realStatus);
+                if (!"FAILED".equalsIgnoreCase(realStatus)) {
+                    anyNonFailed = true;
+                }
+                if ("PENDING".equalsIgnoreCase(realStatus) && StringUtils.isNotBlank(cmd.getErrorMessage())) {
+                    entry.setErrorMessage(StringUtils.left(cmd.getErrorMessage(), 500));
+                }
             } catch (Exception ex) {
                 entry.setStatus("FAILED");
                 entry.setErrorMessage(StringUtils.left(ex.getMessage(), 500));
@@ -150,7 +209,8 @@ public class IotScheduleDispatcherJob {
         }
 
         task.setLastRunAt(nowDate);
-        if ("ONCE".equalsIgnoreCase(task.getExecMode()) || "IMMEDIATE".equalsIgnoreCase(task.getExecMode())) {
+        if (("ONCE".equalsIgnoreCase(task.getExecMode()) || "IMMEDIATE".equalsIgnoreCase(task.getExecMode()))
+                && !targets.isEmpty() && anyNonFailed) {
             task.setEnabled(0);
         }
         task.setUpdateTime(nowDate);
