@@ -19,6 +19,7 @@ public class IotOpenApiApp {
     @JsonIgnore @ToString.Exclude private String appSecretEncrypted;
     private String scopesJson;
     private String ipAllowlistJson;
+    private String subscribedProductIdsJson;
     private Integer rateLimitQps;
     private Integer enabled;
     private String description;

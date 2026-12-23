@@ -23,8 +23,16 @@ public class IotOpenApiService {
     private final IotRouteSecretCipher cipher;
     private final OpenApiLiveTest liveTest;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ruoyi.vlstream.pro.iot.service.IotProductService productService;
+
+    void setProductService(com.ruoyi.vlstream.pro.iot.service.IotProductService productService) {
+        this.productService = productService;
+    }
+
     public static class UpdateAppRequest {
-        public String appName, scopesJson, ipAllowlistJson, description;
+        public String appName, scopesJson, ipAllowlistJson, description, subscribedProductIdsJson;
+        public List<String> subscribedProductIds;
         public Integer rateLimitQps, enabled;
     }
     public static class CreateAppRequest extends UpdateAppRequest { }
@@ -50,7 +58,7 @@ public class IotOpenApiService {
         IotOpenApiApp app = new IotOpenApiApp();
         app.setId(UUID.randomUUID().toString()); app.setTenantId(ProAuthContext.requireTenantId());
         app.setAppKey("ak_" + OpenApiSignature.randomHex(8));
-        app.setScopesJson("[]"); app.setIpAllowlistJson("[]"); app.setRateLimitQps(20); app.setEnabled(1);
+        app.setScopesJson("[]"); app.setIpAllowlistJson("[]"); app.setSubscribedProductIdsJson("[]"); app.setRateLimitQps(20); app.setEnabled(1);
         apply(app, request);
         String secret = "sk_" + OpenApiSignature.randomHex(16);
         app.setAppSecretEncrypted(cipher.encryptSecret(secret));
@@ -65,9 +73,43 @@ public class IotOpenApiService {
         IotOpenApiApp app = owned(id);
         apply(app, request);
         save(change(app).set("app_name", app.getAppName()).set("scopes_json", app.getScopesJson())
-            .set("ip_allowlist_json", app.getIpAllowlistJson()).set("rate_limit_qps", app.getRateLimitQps())
+            .set("ip_allowlist_json", app.getIpAllowlistJson()).set("subscribed_product_ids_json", app.getSubscribedProductIdsJson())
+            .set("rate_limit_qps", app.getRateLimitQps())
             .set("enabled", app.getEnabled()).set("description", app.getDescription()));
         return view(owned(id));
+    }
+
+    @Transactional
+    public Map<String, Object> toggleProductSubscription(String id, String productId, boolean subscribed) {
+        if (productId == null || productId.trim().isEmpty()) throw invalid("productId");
+        String cleanPid = productId.trim();
+        IotOpenApiApp app = owned(id);
+        if (productService != null) {
+            productService.requireOwnedProduct(cleanPid, app.getTenantId());
+        }
+        Set<String> set = new LinkedHashSet<>(parseSubscribedIds(app.getSubscribedProductIdsJson()));
+        if (subscribed) set.add(cleanPid);
+        else set.remove(cleanPid);
+        String nextJson = JSONUtil.toJsonStr(new ArrayList<>(set));
+        save(change(app).set("subscribed_product_ids_json", nextJson));
+        return view(owned(id));
+    }
+
+    static List<String> parseSubscribedIds(String rawJson) {
+        if (rawJson == null || rawJson.trim().isEmpty()) return Collections.emptyList();
+        try {
+            if (!JSONUtil.isTypeJSONArray(rawJson.trim())) return Collections.emptyList();
+            JSONArray arr = JSONUtil.parseArray(rawJson.trim());
+            List<String> ids = new ArrayList<>();
+            for (Object item : arr) {
+                if (item != null && !String.valueOf(item).trim().isEmpty()) {
+                    ids.add(String.valueOf(item).trim());
+                }
+            }
+            return ids;
+        } catch (RuntimeException ex) {
+            return Collections.emptyList();
+        }
     }
 
     @Transactional
@@ -120,6 +162,15 @@ public class IotOpenApiService {
         }
         if (request.scopesJson != null) app.setScopesJson(array(request.scopesJson, "scopesJson"));
         if (request.ipAllowlistJson != null) app.setIpAllowlistJson(array(request.ipAllowlistJson, "ipAllowlistJson"));
+        if (request.subscribedProductIds != null) {
+            List<String> cleaned = new ArrayList<>();
+            for (String pid : request.subscribedProductIds) {
+                if (pid != null && !pid.trim().isEmpty()) cleaned.add(pid.trim());
+            }
+            app.setSubscribedProductIdsJson(JSONUtil.toJsonStr(new LinkedHashSet<>(cleaned)));
+        } else if (request.subscribedProductIdsJson != null) {
+            app.setSubscribedProductIdsJson(array(request.subscribedProductIdsJson, "subscribedProductIdsJson"));
+        }
     }
 
     private static String array(String text, String field) {
@@ -138,7 +189,10 @@ public class IotOpenApiService {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("id", app.getId()); data.put("appKey", app.getAppKey()); data.put("appName", app.getAppName());
         data.put("appSecretMasked", "vls_sec_****" + secret.substring(Math.max(0, secret.length() - 4)));
+        List<String> subscribed = parseSubscribedIds(app.getSubscribedProductIdsJson());
         data.put("scopesJson", app.getScopesJson()); data.put("ipAllowlistJson", app.getIpAllowlistJson());
+        data.put("subscribedProductIdsJson", app.getSubscribedProductIdsJson() == null ? "[]" : app.getSubscribedProductIdsJson());
+        data.put("subscribedProductIds", subscribed);
         data.put("rateLimitQps", app.getRateLimitQps()); data.put("enabled", app.getEnabled());
         data.put("description", app.getDescription()); data.put("lastUsedAt", app.getLastUsedAt());
         data.put("callCount", app.getCallCount()); data.put("revision", app.getRevision());

@@ -44,17 +44,38 @@ public class IotOpenApiV1Controller {
     private IotRuleEngineService ruleEngineService;
 
     @GetMapping("/products")
-    public Object products() {
-        return products.selectList(new QueryWrapper<IotProduct>().eq("tenant_id", ProAuthContext.requireTenantId()).orderByAsc("id"));
+    public Object products(javax.servlet.http.HttpServletRequest request) {
+        QueryWrapper<IotProduct> filter = new QueryWrapper<IotProduct>().eq("tenant_id", ProAuthContext.requireTenantId());
+        List<String> subscribed = subscribedProductIds(request);
+        if (!subscribed.isEmpty()) {
+            filter.in("id", subscribed);
+        }
+        return products.selectList(filter.orderByAsc("id"));
     }
 
     @GetMapping("/devices")
-    public Object devices(@RequestParam Map<String, String> query) {
+    public Object devices(@RequestParam Map<String, String> query, javax.servlet.http.HttpServletRequest request) {
         QueryWrapper<IotDevice> filter = new QueryWrapper<IotDevice>().eq("tenant_id", ProAuthContext.requireTenantId());
+        List<String> subscribed = subscribedProductIds(request);
+        if (!subscribed.isEmpty()) {
+            filter.in("product_id", subscribed);
+        }
         filter.eq(query.containsKey("productId"), "product_id", query.get("productId"))
             .eq(query.containsKey("nodeType"), "node_type", query.get("nodeType"))
             .eq(query.containsKey("status"), "online_status", query.get("status")).orderByAsc("id");
         return devices.selectList(filter).stream().map(IotOpenApiV1Controller::deviceView).collect(Collectors.toList());
+    }
+
+    private static List<String> subscribedProductIds(javax.servlet.http.HttpServletRequest request) {
+        IotOpenApiApp app = IotOpenApiAuthInterceptor.currentApp(request);
+        return app == null ? Collections.emptyList() : IotOpenApiService.parseSubscribedIds(app.getSubscribedProductIdsJson());
+    }
+
+    private static void requireProductSubscribed(javax.servlet.http.HttpServletRequest request, String productId) {
+        List<String> subscribed = subscribedProductIds(request);
+        if (!subscribed.isEmpty() && !subscribed.contains(productId)) {
+            throw new ServiceException("当前北向应用未订阅该设备模型", 403);
+        }
     }
 
     private static Map<String, Object> deviceView(IotDevice device) {
@@ -70,18 +91,20 @@ public class IotOpenApiV1Controller {
     }
 
     @GetMapping("/devices/{deviceId}/shadow")
-    public Object shadow(@PathVariable("deviceId") String deviceId) {
+    public Object shadow(@PathVariable("deviceId") String deviceId, javax.servlet.http.HttpServletRequest request) {
         String tenant = ProAuthContext.requireTenantId();
         IotDevice device = deviceService.requireOwnedDevice(deviceId, tenant);
+        requireProductSubscribed(request, device.getProductId());
         Map<String, Object> view = new LinkedHashMap<>(shadows.getShadow(tenant, deviceId));
         view.put("device", deviceView(device));
         return view;
     }
 
     @GetMapping("/devices/{deviceId}/telemetry")
-    public Object telemetry(@PathVariable("deviceId") String deviceId, @RequestParam Map<String, String> query) {
+    public Object telemetry(@PathVariable("deviceId") String deviceId, @RequestParam Map<String, String> query, javax.servlet.http.HttpServletRequest request) {
         String tenant = ProAuthContext.requireTenantId();
-        deviceService.requireOwnedDevice(deviceId, tenant);
+        IotDevice device = deviceService.requireOwnedDevice(deviceId, tenant);
+        requireProductSubscribed(request, device.getProductId());
         int limit;
         Instant from, to;
         try {
@@ -103,12 +126,14 @@ public class IotOpenApiV1Controller {
 
     @PostMapping(value = "/devices/{deviceId}/telemetry", consumes = "application/json")
     public Object ingestTelemetry(@PathVariable("deviceId") String deviceId,
-                                  @RequestBody Map<String, Object> body) {
+                                  @RequestBody Map<String, Object> body,
+                                  javax.servlet.http.HttpServletRequest request) {
         if (body == null || body.isEmpty()) {
             throw new ServiceException("Telemetry payload required", 400);
         }
         String tenant = ProAuthContext.requireTenantId();
         IotDevice device = deviceService.requireOwnedDevice(deviceId, tenant);
+        requireProductSubscribed(request, device.getProductId());
         if (productService == null || tslValidator == null) {
             throw new ServiceException("Telemetry ingestion unavailable", 503);
         }
@@ -157,8 +182,11 @@ public class IotOpenApiV1Controller {
     }
 
     @PostMapping(value = "/devices/{deviceId}/commands", consumes = "application/json")
-    public Object command(@PathVariable("deviceId") String deviceId, @RequestBody CommandRequest body) {
-        return commands.invokeServiceScoped(ProAuthContext.requireTenantId(), deviceId, body.serviceIdentifier, body.params, body.clientMessageId);
+    public Object command(@PathVariable("deviceId") String deviceId, @RequestBody CommandRequest body, javax.servlet.http.HttpServletRequest request) {
+        String tenant = ProAuthContext.requireTenantId();
+        IotDevice device = deviceService.requireOwnedDevice(deviceId, tenant);
+        requireProductSubscribed(request, device.getProductId());
+        return commands.invokeServiceScoped(tenant, deviceId, body.serviceIdentifier, body.params, body.clientMessageId);
     }
 
     @ExceptionHandler(ServiceException.class)

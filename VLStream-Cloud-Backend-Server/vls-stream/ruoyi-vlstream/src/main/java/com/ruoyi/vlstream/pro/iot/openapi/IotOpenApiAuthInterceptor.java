@@ -13,7 +13,14 @@ import java.util.Collections;
 @RequiredArgsConstructor
 public class IotOpenApiAuthInterceptor implements HandlerInterceptor {
     private static final String CALL = IotOpenApiAuthInterceptor.class.getName();
+    static final String APP_ATTR = IotOpenApiAuthInterceptor.class.getName() + ".APP";
     private final OpenApiGuard guard;
+
+    public static IotOpenApiApp currentApp(HttpServletRequest request) {
+        if (request == null) return null;
+        Object val = request.getAttribute(APP_ATTR);
+        return val instanceof IotOpenApiApp ? (IotOpenApiApp) val : null;
+    }
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws IOException {
@@ -25,6 +32,7 @@ public class IotOpenApiAuthInterceptor implements HandlerInterceptor {
                 (byte[]) request.getAttribute(IotOpenApiBodyCachingFilter.BODY);
             guard.authorize(call, request.getHeader(OpenApiSignature.TIME), request.getHeader(OpenApiSignature.SIGN), body);
             request.setAttribute(CALL, call);
+            request.setAttribute(APP_ATTR, call.app);
             return true;
         } catch (OpenApiGuard.Denied ex) {
             guard.finish(call, ex.status, ex.getMessage());

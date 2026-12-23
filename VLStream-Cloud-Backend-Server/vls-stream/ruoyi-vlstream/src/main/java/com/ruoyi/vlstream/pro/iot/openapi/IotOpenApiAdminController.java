@@ -30,6 +30,20 @@ public class IotOpenApiAdminController {
     }
 
     @SaCheckPermission(value = {"vls:iot:openapi:edit", "vls:iot:product:edit"}, mode = SaMode.OR)
+    @PostMapping("/{id}/subscriptions")
+    public R<?> toggleSubscription(@PathVariable("id") String id, @RequestBody SubscriptionRequest body) {
+        if (body == null || body.productId == null) {
+            return R.fail("productId 不能为空");
+        }
+        return R.data(service.toggleProductSubscription(id, body.productId, body.subscribed == null || body.subscribed));
+    }
+
+    public static class SubscriptionRequest {
+        public String productId;
+        public Boolean subscribed;
+    }
+
+    @SaCheckPermission(value = {"vls:iot:openapi:edit", "vls:iot:product:edit"}, mode = SaMode.OR)
     @PostMapping("/{id}/rotate-secret") public ResponseEntity<?> rotate(@PathVariable("id") String id) {
         return privateResponse(service.rotateSecret(id));
     }

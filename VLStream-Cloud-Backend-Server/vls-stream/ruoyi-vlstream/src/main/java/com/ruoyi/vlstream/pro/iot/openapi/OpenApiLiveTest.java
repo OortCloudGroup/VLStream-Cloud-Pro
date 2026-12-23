@@ -47,24 +47,25 @@ public class OpenApiLiveTest {
         Object payload;
         try {
             guard.authorize(call, timestamp, signature, body);
+            adminRequest.setAttribute(IotOpenApiAuthInterceptor.APP_ATTR, call.app);
             Matcher match = route.path.matcher(path);
             String device = match.matches() && match.groupCount() > 0 ? decode(match.group(1)) : null;
             Map<String, String> query = new LinkedHashMap<>();
             uri.getQueryParams().toSingleValueMap().forEach((key, value) -> query.put(decode(key), value == null ? "" : decode(value)));
             switch (route) {
-                case PRODUCTS: payload = endpoints.products(); break;
-                case DEVICES: payload = endpoints.devices(query); break;
-                case SHADOW: payload = endpoints.shadow(device); break;
-                case TELEMETRY: payload = endpoints.telemetry(device, query); break;
+                case PRODUCTS: payload = endpoints.products(adminRequest); break;
+                case DEVICES: payload = endpoints.devices(query, adminRequest); break;
+                case SHADOW: payload = endpoints.shadow(device, adminRequest); break;
+                case TELEMETRY: payload = endpoints.telemetry(device, query, adminRequest); break;
                 case TELEMETRY_INGEST:
                     @SuppressWarnings("unchecked")
                     Map<String, Object> bodyMap = json.readValue(body, Map.class);
-                    payload = endpoints.ingestTelemetry(device, bodyMap);
+                    payload = endpoints.ingestTelemetry(device, bodyMap, adminRequest);
                     break;
                 case COMMAND:
                     IotOpenApiV1Controller.CommandRequest command = json.readValue(body, IotOpenApiV1Controller.CommandRequest.class);
                     if (command == null) throw new ServiceException("Missing command body", 400);
-                    payload = endpoints.command(device, command);
+                    payload = endpoints.command(device, command, adminRequest);
                     break;
                 default: throw new IllegalStateException("Unknown route");
             }
@@ -80,6 +81,7 @@ public class OpenApiLiveTest {
         } catch (RuntimeException ex) {
             payload = Collections.singletonMap("error", error);
         } finally {
+            adminRequest.removeAttribute(IotOpenApiAuthInterceptor.APP_ATTR);
             guard.finish(call, status, error);
         }
         Map<String, Object> result = new LinkedHashMap<>();

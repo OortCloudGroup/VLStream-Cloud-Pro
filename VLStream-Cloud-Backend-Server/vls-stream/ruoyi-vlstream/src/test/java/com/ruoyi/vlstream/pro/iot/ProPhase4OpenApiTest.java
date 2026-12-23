@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.helper.TenantContextHolder;
 import com.ruoyi.vlstream.pro.common.ProAuthContext;
+import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
 import com.ruoyi.vlstream.pro.iot.entity.IotDeviceCommandLog;
 import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotProductMapper;
@@ -64,6 +65,8 @@ class ProPhase4OpenApiTest {
             int start = schema.indexOf("CREATE TABLE IF NOT EXISTS " + table + " (");
             db.execute(schema.substring(start, schema.indexOf(") ENGINE=", start) + 1));
         }
+        // V2_0_0_018 adds the product subscription column; this schema is built from V2_0_0_007 alone.
+        db.execute("ALTER TABLE iot_open_api_app ADD COLUMN subscribed_product_ids_json TEXT NULL");
         MybatisConfiguration cfg = new MybatisConfiguration(new Environment("test", new JdbcTransactionFactory(), source));
         cfg.setMapUnderscoreToCamelCase(true);
         cfg.setLocalCacheScope(LocalCacheScope.STATEMENT);
@@ -83,8 +86,12 @@ class ProPhase4OpenApiTest {
             return Collections.emptyList();
         });
         commands = mock(IotCommandService.class);
+        // Endpoints resolve the owned device before checking the app's product subscriptions.
+        IotDeviceService deviceService = mock(IotDeviceService.class);
+        IotDevice owned = new IotDevice(); owned.setDeviceId("dev-1"); owned.setTenantId(TENANT); owned.setProductId("prod-1");
+        when(deviceService.requireOwnedDevice("dev-1", TENANT)).thenReturn(owned);
         IotOpenApiV1Controller endpoints = new IotOpenApiV1Controller(mock(IotProductMapper.class), devices,
-            mock(IotDeviceService.class), mock(IotShadowService.class), mock(IotTelemetryStore.class), commands);
+            deviceService, mock(IotShadowService.class), mock(IotTelemetryStore.class), commands);
         admin = new IotOpenApiService(apps, logs, cipher, new OpenApiLiveTest(guard, cipher, endpoints, new ObjectMapper(), new MockHttpServletRequest()));
         mvc = MockMvcBuilders.standaloneSetup(endpoints).addFilters(new IotOpenApiBodyCachingFilter())
             .addInterceptors(new IotOpenApiAuthInterceptor(guard)).build();
