@@ -44,6 +44,13 @@ public class IotOssFileRouteDispatcher {
     private final IotRouteRuleMapper routeRuleMapper;
     private final IotDeviceFileRecordMapper fileRecordMapper;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private IotRouteDeliveryLogService deliveryLogService;
+
+    void setDeliveryLogService(IotRouteDeliveryLogService deliveryLogService) {
+        this.deliveryLogService = deliveryLogService;
+    }
+
     private final ExecutorService executor = Executors.newFixedThreadPool(2, runnable -> {
         Thread thread = new Thread(runnable, "vls-iot-oss-archive");
         thread.setDaemon(true);
@@ -160,7 +167,10 @@ public class IotOssFileRouteDispatcher {
                 }
                 oss.upload(jsonBytes, objectKey, "application/json");
                 record.setStorageBackend("OSS_ARCHIVE");
-                record.setObjectKey(IotProductMediaService.REF_PREFIX_OSS + objectKey);
+                String ref = (ossConfigKey != null && !"default".equalsIgnoreCase(ossConfigKey))
+                        ? IotProductMediaService.buildConfigOssRef(ossConfigKey, objectKey)
+                        : (IotProductMediaService.REF_PREFIX_OSS + objectKey);
+                record.setObjectKey(ref);
                 record.setStatus("ARCHIVED");
                 archived++;
             } catch (Exception ex) {
@@ -171,18 +181,25 @@ public class IotOssFileRouteDispatcher {
                 record.setErrorMessage(StringUtils.left(StringUtils.defaultIfBlank(ex.getMessage(), ex.getClass().getSimpleName()), 512));
             }
             fileRecordMapper.insert(record);
+            if (deliveryLogService != null) {
+                deliveryLogService.record(tenantId, productId, rule.getId(), ROUTE_TYPE,
+                        deviceId, sourceKind, objectKey, JSONUtil.toJsonStr(snapshot),
+                        "ARCHIVED".equals(record.getStatus()), null, record.getErrorMessage());
+            }
         }
         return archived;
     }
 
     private static String resolvePrefix(String tenantId, JSONObject cfg) {
         String raw = StringUtils.defaultIfBlank(cfg.getStr("resolvedPrefix"), cfg.getStr("pathSuffix"));
-        String base = "tenant/" + sanitizeSegment(tenantId) + "/iot/files";
+        String safeTenant = sanitizeSegment(tenantId);
+        String iotRoot = "tenant/" + safeTenant + "/iot/";
+        String base = iotRoot + "files";
         if (StringUtils.isBlank(raw)) {
             return base + "/archive";
         }
         String cleaned = raw.trim().replace('\\', '/').replaceAll("\\.\\.", "").replaceAll("^/+|/+$", "");
-        if (cleaned.startsWith("tenant/" + sanitizeSegment(tenantId) + "/iot/files/")) {
+        if (cleaned.startsWith(iotRoot)) {
             return cleaned;
         }
         cleaned = cleaned.replaceAll("[^a-zA-Z0-9_/-]", "_");

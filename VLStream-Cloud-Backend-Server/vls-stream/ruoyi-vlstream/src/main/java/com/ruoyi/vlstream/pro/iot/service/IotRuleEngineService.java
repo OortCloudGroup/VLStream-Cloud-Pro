@@ -99,6 +99,20 @@ public class IotRuleEngineService {
     @Autowired(required = false)
     private IotProductMapper productMapper;
 
+    @Autowired(required = false)
+    private IotDeviceService deviceService;
+
+    @Autowired(required = false)
+    private IotRouteDeliveryLogService deliveryLogService;
+
+    void setDeviceService(IotDeviceService deviceService) {
+        this.deviceService = deviceService;
+    }
+
+    void setDeliveryLogService(IotRouteDeliveryLogService deliveryLogService) {
+        this.deliveryLogService = deliveryLogService;
+    }
+
     void setWebhookDispatcher(IotWebhookDispatcher webhookDispatcher) {
         this.webhookDispatcher = webhookDispatcher;
     }
@@ -407,10 +421,10 @@ public class IotRuleEngineService {
         String productKey = (mqDispatcher != null || externalDbDispatcher != null || ossFileRouteDispatcher != null)
                 ? productService.resolveProductKeyBestEffort(productId, tenantId) : "";
         if (webhookDispatcher != null) {
-            webhookDispatcher.dispatchTelemetryAsync(tenantId, productId, deviceId, eventEnvelope, Collections.emptyList());
+            webhookDispatcher.dispatchEventAsync(tenantId, productId, deviceId, eventId, params);
         }
         if (mqDispatcher != null) {
-            mqDispatcher.dispatchTelemetryAsync(tenantId, productId, productKey, deviceId, eventEnvelope, Collections.emptyList());
+            mqDispatcher.dispatchEventAsync(tenantId, productId, productKey, deviceId, eventId, params);
         }
         if (externalDbDispatcher != null) {
             externalDbDispatcher.dispatchTelemetryAsync(tenantId, productId, productKey, deviceId, eventEnvelope, Collections.emptyList());
@@ -665,6 +679,53 @@ public class IotRuleEngineService {
         if (existing != null) {
             routeRuleMapper.deleteById(existing.getId());
         }
+    }
+
+    public Map<String, Object> listRouteLogs(String productId, String routeType, String status, int pageNum, int pageSize) {
+        if (deliveryLogService == null) {
+            Map<String, Object> empty = new LinkedHashMap<String, Object>();
+            empty.put("rows", Collections.emptyList());
+            empty.put("total", 0L);
+            empty.put("pageNum", Math.max(1, pageNum));
+            empty.put("pageSize", Math.max(1, pageSize));
+            return empty;
+        }
+        return deliveryLogService.listPage(productId, routeType, status, pageNum, pageSize);
+    }
+
+    public Map<String, Object> retryRouteLog(String productId, String logId) {
+        String tenantId = ProAuthContext.requireTenantId();
+        if (deliveryLogService == null) {
+            throw new ServiceException("投递日志服务不可用", 503);
+        }
+        com.ruoyi.vlstream.pro.iot.entity.IotRouteDeliveryLog entry = deliveryLogService.requireOwnedLog(productId, logId, tenantId);
+        IotRouteRule rule = routeRuleMapper.selectOne(new LambdaQueryWrapper<IotRouteRule>()
+                .eq(IotRouteRule::getId, entry.getRouteId())
+                .eq(IotRouteRule::getTenantId, tenantId)
+                .eq(IotRouteRule::getProductId, productId)
+                .eq(IotRouteRule::getDelFlag, "0"));
+        if (rule == null) {
+            throw new ServiceException("原转发规则已删除，无法重试", 404);
+        }
+        String productKey = productService.resolveProductKeyBestEffort(productId, tenantId);
+        IotRouteSecretCipher cipher = resolveCipher();
+        boolean ok;
+        if ("API_WEBHOOK".equalsIgnoreCase(rule.getRouteType())) {
+            ok = (webhookDispatcher != null ? webhookDispatcher : new IotWebhookDispatcher(routeRuleMapper, securityGuard))
+                    .retryDelivery(rule, entry.getDeviceId(), entry.getEventType(), entry.getPayloadJson());
+        } else if (IotMqDispatcher.ROUTE_TYPE.equalsIgnoreCase(rule.getRouteType())) {
+            ok = resolveMqDispatcher(cipher).retryDelivery(rule, productKey, entry.getDeviceId(), entry.getEventType(), entry.getPayloadJson());
+        } else if (IotExternalDbDispatcher.ROUTE_TYPE.equalsIgnoreCase(rule.getRouteType())) {
+            ok = resolveExternalDbDispatcher(cipher).retryDelivery(rule, productKey, entry.getDeviceId(), entry.getEventType(), entry.getPayloadJson());
+        } else {
+            throw new ServiceException("该路由类型暂不支持手动重试: " + rule.getRouteType(), 400);
+        }
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("retried", true);
+        result.put("success", ok);
+        result.put("routeId", rule.getId());
+        result.put("routeType", rule.getRouteType());
+        return result;
     }
 
     // --- Protocol Codecs ---

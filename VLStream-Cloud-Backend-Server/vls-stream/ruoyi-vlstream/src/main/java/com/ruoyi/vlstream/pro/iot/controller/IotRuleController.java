@@ -110,6 +110,22 @@ public class IotRuleController {
     }
 
     @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)
+    @GetMapping("/route-logs")
+    public R<?> listRouteLogs(@PathVariable String productId,
+                              @RequestParam(required = false) String routeType,
+                              @RequestParam(required = false) String status,
+                              @RequestParam(defaultValue = "1") int pageNum,
+                              @RequestParam(defaultValue = "20") int pageSize) {
+        return R.data(ruleEngineService.listRouteLogs(productId, routeType, status, pageNum, pageSize));
+    }
+
+    @SaCheckPermission("vls:iot:product:edit")
+    @PostMapping("/route-logs/{logId}/retry")
+    public R<?> retryRouteLog(@PathVariable String productId, @PathVariable String logId) {
+        return R.data(ruleEngineService.retryRouteLog(productId, logId));
+    }
+
+    @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)
     @GetMapping("/codecs")
     public R<?> listCodecs(@PathVariable String productId) {
         return R.data(ruleEngineService.listCodecs(productId));

@@ -63,6 +63,13 @@ public class IotExternalDbDispatcher {
     private final IotRouteSecretCipher secretCipher;
     private ConnectionOpener connectionOpener = DriverManager::getConnection;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private IotRouteDeliveryLogService deliveryLogService;
+
+    void setDeliveryLogService(IotRouteDeliveryLogService deliveryLogService) {
+        this.deliveryLogService = deliveryLogService;
+    }
+
     private final ExecutorService executor = Executors.newFixedThreadPool(2, runnable -> {
         Thread thread = new Thread(runnable, "vls-iot-extdb");
         thread.setDaemon(true);
@@ -139,14 +146,27 @@ public class IotExternalDbDispatcher {
             try (Connection conn = connectionOpener.open(jdbcUrl, username, plainPassword)) {
                 boolean valid = conn.isValid(3);
                 boolean tableExists = checkTableExists(conn, tableName);
+                List<String> missingColumns = valid && tableExists
+                        ? findMissingColumns(conn, tableName, cfg)
+                        : Collections.<String>emptyList();
+                boolean columnsReady = tableExists && missingColumns.isEmpty();
                 long latencyMs = Math.max(1L, System.currentTimeMillis() - startMs);
                 Map<String, Object> res = new LinkedHashMap<String, Object>();
                 res.put("connected", valid);
                 res.put("latencyMs", latencyMs);
                 res.put("tableExists", tableExists);
-                res.put("message", tableExists
-                        ? "连接成功，目标表已就绪"
-                        : "连接成功，但暂未检测到目标表 " + tableName + "（请使用推荐建表 SQL 在目标库提前建表）");
+                res.put("columnsReady", columnsReady);
+                res.put("missingColumns", missingColumns);
+                res.put("sslSemantics", describeSslSemantics(dbType, cfg));
+                if (!valid) {
+                    res.put("message", "连接校验未通过（Connection.isValid 返回 false），请检查网络与数据库状态");
+                } else if (!tableExists) {
+                    res.put("message", "连接成功，但暂未检测到目标表 " + tableName + "（请使用推荐建表 SQL 在目标库提前建表）");
+                } else if (!missingColumns.isEmpty()) {
+                    res.put("message", "连接成功，但目标表缺少以下写入列: " + missingColumns);
+                } else {
+                    res.put("message", "连接成功，目标表及写入列均已就绪");
+                }
                 return res;
             }
         } catch (ServiceException se) {
@@ -205,16 +225,51 @@ public class IotExternalDbDispatcher {
             if (StringUtils.isBlank(rule.getConfigJson())) {
                 continue;
             }
+            String targetSummary = "";
+            boolean ok = false;
+            String err = null;
             try {
                 JSONObject cfg = JSONUtil.parseObj(rule.getConfigJson());
                 validateConfig(cfg);
+                targetSummary = StringUtils.trimToEmpty(cfg.getStr("host")) + "/" + StringUtils.trimToEmpty(cfg.getStr("database")) + "." + StringUtils.trimToEmpty(cfg.getStr("tableName"));
                 writeSingleRoute(cfg, tenantId, productKey, deviceId, values, payloadJson, alarmsJson, nowTs);
                 written++;
+                ok = true;
             } catch (Exception ex) {
-                log.warn("External DB write failed: ruleId={}, err={}", rule.getId(), safeErrorSummary(ex));
+                err = safeErrorSummary(ex);
+                log.warn("External DB write failed: ruleId={}, err={}", rule.getId(), err);
+            }
+            if (deliveryLogService != null) {
+                String eventType = alarms != null && !alarms.isEmpty() ? "ALARM" : (values.containsKey("eventId") ? "EVENT" : "TELEMETRY");
+                deliveryLogService.record(tenantId, productId, rule.getId(), ROUTE_TYPE,
+                        deviceId, eventType, targetSummary, payloadJson, ok, null, err);
             }
         }
         return written;
+    }
+
+    public boolean retryDelivery(IotRouteRule rule, String productKey, String deviceId, String eventType, String payloadJson) {
+        if (rule == null || StringUtils.isBlank(rule.getConfigJson())) {
+            throw new ServiceException("外部数据库规则不存在或已删除", 404);
+        }
+        String targetSummary = "";
+        boolean ok = false;
+        String err = null;
+        try {
+            JSONObject cfg = JSONUtil.parseObj(rule.getConfigJson());
+            validateConfig(cfg);
+            targetSummary = StringUtils.trimToEmpty(cfg.getStr("host")) + "/" + StringUtils.trimToEmpty(cfg.getStr("database")) + "." + StringUtils.trimToEmpty(cfg.getStr("tableName"));
+            Map<String, Object> values = StringUtils.isBlank(payloadJson) ? Collections.<String, Object>emptyMap() : JSONUtil.parseObj(payloadJson);
+            writeSingleRoute(cfg, rule.getTenantId(), productKey, deviceId, values, StringUtils.defaultIfBlank(payloadJson, "{}"), "[]", Timestamp.from(Instant.now()));
+            ok = true;
+        } catch (Exception ex) {
+            err = safeErrorSummary(ex);
+        }
+        if (deliveryLogService != null) {
+            deliveryLogService.record(rule.getTenantId(), rule.getProductId(), rule.getId(), ROUTE_TYPE,
+                    deviceId, StringUtils.defaultIfBlank(eventType, "RETRY"), targetSummary, payloadJson, ok, null, err);
+        }
+        return ok;
     }
 
     private void writeSingleRoute(JSONObject cfg, String tenantId, String productKey, String deviceId,
@@ -288,7 +343,7 @@ public class IotExternalDbDispatcher {
         return val;
     }
 
-    static String buildSafeJdbcUrl(JSONObject cfg, String dbType) {
+    public static String buildSafeJdbcUrl(JSONObject cfg, String dbType) {
         String host = cfg.getStr("host").trim();
         int port = resolvePort(cfg, dbType);
         String db = cfg.getStr("database").trim();
@@ -299,10 +354,15 @@ public class IotExternalDbDispatcher {
                     + "?connectTimeout=3&socketTimeout=5" + (useSsl ? "&ssl=true" : "");
         }
         if ("SQLSERVER".equals(dbType)) {
+            boolean trustCert = cfg.getBool("trustServerCertificate", !useSsl);
             return "jdbc:sqlserver://" + host + ":" + port + ";databaseName=" + db
-                    + ";loginTimeout=3;encrypt=" + useSsl + ";trustServerCertificate=true";
+                    + ";loginTimeout=3;encrypt=" + useSsl + ";trustServerCertificate=" + trustCert;
         }
         if ("ORACLE".equals(dbType)) {
+            if (useSsl) {
+                return "jdbc:oracle:thin:@(DESCRIPTION=(ADDRESS=(PROTOCOL=TCPS)(HOST=" + host + ")(PORT=" + port
+                        + "))(CONNECT_DATA=(SERVICE_NAME=" + db + ")))";
+            }
             return "jdbc:oracle:thin:@//" + host + ":" + port + "/" + db;
         }
         return "jdbc:mysql://" + host + ":" + port + "/" + urlEncodeSegment(db)
@@ -330,6 +390,73 @@ public class IotExternalDbDispatcher {
             }
         }
         return false;
+    }
+
+    private static List<String> findMissingColumns(Connection conn, String tableName, JSONObject cfg) {
+        List<String> expected = new ArrayList<String>();
+        String writeMode = normalizeWriteMode(cfg.getStr("writeMode"));
+        if ("FIELD_MAPPING".equals(writeMode)) {
+            JSONArray mappings = cfg.getJSONArray("fieldMappings");
+            if (mappings != null) {
+                for (Object item : mappings) {
+                    JSONObject row = JSONUtil.parseObj(item);
+                    String col = StringUtils.trimToEmpty(row.getStr("targetColumn"));
+                    if (StringUtils.isNotBlank(col)) expected.add(col);
+                }
+            }
+        } else {
+            expected.addAll(Arrays.asList("device_id", "product_key", "tenant_id", "payload_json", "alarms_json", "reported_at"));
+        }
+        if (expected.isEmpty()) {
+            return Collections.emptyList();
+        }
+        String schema = null;
+        String bareTable = tableName;
+        int dot = tableName.indexOf('.');
+        if (dot > 0) {
+            schema = tableName.substring(0, dot);
+            bareTable = tableName.substring(dot + 1);
+        }
+        Set<String> existing = new HashSet<String>();
+        try {
+            DatabaseMetaData meta = conn.getMetaData();
+            String[] candidates = new String[] {bareTable, bareTable.toUpperCase(Locale.ROOT), bareTable.toLowerCase(Locale.ROOT)};
+            for (String candidate : candidates) {
+                try (ResultSet rs = meta.getColumns(null, schema, candidate, null)) {
+                    while (rs.next()) {
+                        String colName = rs.getString("COLUMN_NAME");
+                        if (StringUtils.isNotBlank(colName)) {
+                            existing.add(colName.toLowerCase(Locale.ROOT));
+                        }
+                    }
+                }
+                if (!existing.isEmpty()) break;
+            }
+        } catch (SQLException ignored) {
+            return Collections.emptyList();
+        }
+        if (existing.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> missing = new ArrayList<String>();
+        for (String col : expected) {
+            if (!existing.contains(col.toLowerCase(Locale.ROOT))) {
+                missing.add(col);
+            }
+        }
+        return missing;
+    }
+
+    private static String describeSslSemantics(String dbType, JSONObject cfg) {
+        boolean useSsl = Boolean.TRUE.equals(cfg.getBool("useSsl"));
+        if (!useSsl) return "明文连接（未启用 SSL/TLS）";
+        if ("ORACLE".equals(dbType)) return "使用 TCPS 协议建立 TLS 连接（需目标库监听 TCPS 端口及信任库）";
+        if ("SQLSERVER".equals(dbType)) {
+            boolean trustCert = cfg.getBool("trustServerCertificate", false);
+            return trustCert ? "启用 TLS 加密（已允许信任服务端证书）" : "启用 TLS 加密并校验证书链";
+        }
+        if ("POSTGRESQL".equals(dbType)) return "启用 PostgreSQL ssl=true";
+        return "启用 MySQL useSSL=true";
     }
 
     private static String normalizeDbType(String raw) {

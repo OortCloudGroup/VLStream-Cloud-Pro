@@ -78,6 +78,13 @@ public class IotMqDispatcher {
     private final IotRouteSecretCipher secretCipher;
     private MqSender mqSender = IotMqDispatcher::defaultSend;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private IotRouteDeliveryLogService deliveryLogService;
+
+    void setDeliveryLogService(IotRouteDeliveryLogService deliveryLogService) {
+        this.deliveryLogService = deliveryLogService;
+    }
+
     private final ExecutorService executor = Executors.newFixedThreadPool(2, runnable -> {
         Thread thread = new Thread(runnable, "vls-iot-mq");
         thread.setDaemon(true);
@@ -162,13 +169,13 @@ public class IotMqDispatcher {
                         channel.exchangeDeclarePassive(exchange);
                     }
                 }
-                return connectionResult(startMs, "RabbitMQ 连接成功");
+                return connectionResult(startMs, "RabbitMQ Broker 连接与鉴权通过（仅代表可连通发包，不代表下游消费者订阅已就绪）");
             }
             if ("KAFKA".equals(mqType)) {
                 Properties props = buildKafkaProps(cfg, plainSaslPassword, true);
                 try (AdminClient admin = AdminClient.create(props)) {
                     String clusterId = admin.describeCluster().clusterId().get(4, TimeUnit.SECONDS);
-                    return connectionResult(startMs, "Kafka 集群连通 (" + StringUtils.defaultIfBlank(clusterId, "OK") + ")");
+                    return connectionResult(startMs, "Kafka Broker 连通 (" + StringUtils.defaultIfBlank(clusterId, "OK") + ")，仅代表可连通发包，不代表下游消费者订阅已就绪");
                 }
             }
             MqttClient client = buildMqttClient(cfg);
@@ -181,7 +188,7 @@ public class IotMqDispatcher {
                 } catch (Exception ignored) {
                 }
             }
-            return connectionResult(startMs, "MQTT Broker 连接成功");
+            return connectionResult(startMs, "MQTT Broker 连接与鉴权通过（仅代表可连通发包，不代表下游消费者订阅已就绪）");
         } catch (ServiceException se) {
             throw se;
         } catch (Exception ex) {
@@ -214,11 +221,70 @@ public class IotMqDispatcher {
         });
     }
 
+    public void dispatchEventAsync(String tenantId, String productId, String productKey, String deviceId,
+                                   String eventId, Map<String, Object> params) {
+        if (StringUtils.isAnyBlank(tenantId, productId, deviceId, eventId)) {
+            return;
+        }
+        final Map<String, Object> paramsCopy = params == null ? Collections.<String, Object>emptyMap() : new LinkedHashMap<String, Object>(params);
+        executor.submit(() -> {
+            String prevTenant = TenantContextHolder.getTenantId();
+            TenantContextHolder.setTenantId(tenantId);
+            try {
+                dispatchEventSync(tenantId, productId, productKey, deviceId, eventId, paramsCopy);
+            } catch (Exception ex) {
+                log.warn("Async IoT MQ event dispatch error: productId={}, deviceId={}, err={}",
+                        productId, deviceId, ex.getMessage());
+            } finally {
+                if (StringUtils.isBlank(prevTenant)) {
+                    TenantContextHolder.clear();
+                } else {
+                    TenantContextHolder.setTenantId(prevTenant);
+                }
+            }
+        });
+    }
+
+    public int dispatchEventSync(String tenantId, String productId, String productKey, String deviceId,
+                                 String eventId, Map<String, Object> params) {
+        if (StringUtils.isAnyBlank(tenantId, productId, deviceId, eventId)) {
+            return 0;
+        }
+        Map<String, Object> payload = new LinkedHashMap<String, Object>();
+        payload.put("event", "iot.event");
+        payload.put("messageType", "EVENT");
+        payload.put("eventId", eventId);
+        payload.put("tenantId", tenantId);
+        payload.put("productId", productId);
+        payload.put("productKey", StringUtils.defaultString(productKey));
+        payload.put("deviceId", deviceId);
+        payload.put("timestamp", Instant.now().toString());
+        payload.put("data", params == null ? Collections.emptyMap() : params);
+        payload.put("alarms", Collections.emptyList());
+        return deliverPayload(tenantId, productId, productKey, deviceId, "EVENT", JSONUtil.toJsonStr(payload));
+    }
+
     public int dispatchTelemetrySync(String tenantId, String productId, String productKey, String deviceId,
                                      Map<String, Object> values, List<IotRuleAlarmLog> alarms) {
         if (StringUtils.isAnyBlank(tenantId, productId, deviceId) || values == null || values.isEmpty()) {
             return 0;
         }
+        boolean hasAlarms = alarms != null && !alarms.isEmpty();
+        Map<String, Object> payload = new LinkedHashMap<String, Object>();
+        payload.put("event", hasAlarms ? "iot.alarm_and_telemetry" : "iot.telemetry");
+        payload.put("messageType", hasAlarms ? "ALARM" : "TELEMETRY");
+        payload.put("tenantId", tenantId);
+        payload.put("productId", productId);
+        payload.put("productKey", StringUtils.defaultString(productKey));
+        payload.put("deviceId", deviceId);
+        payload.put("timestamp", Instant.now().toString());
+        payload.put("data", values);
+        payload.put("alarms", alarms == null ? Collections.emptyList() : alarms);
+        return deliverPayload(tenantId, productId, productKey, deviceId, hasAlarms ? "ALARM" : "TELEMETRY", JSONUtil.toJsonStr(payload));
+    }
+
+    private int deliverPayload(String tenantId, String productId, String productKey, String deviceId,
+                               String eventType, String jsonPayload) {
         List<IotRouteRule> rules = routeRuleMapper.selectList(new LambdaQueryWrapper<IotRouteRule>()
                 .eq(IotRouteRule::getTenantId, tenantId)
                 .eq(IotRouteRule::getProductId, productId)
@@ -229,26 +295,18 @@ public class IotMqDispatcher {
             return 0;
         }
 
-        Map<String, Object> payload = new LinkedHashMap<String, Object>();
-        payload.put("event", alarms != null && !alarms.isEmpty() ? "iot.alarm_and_telemetry" : "iot.telemetry");
-        payload.put("tenantId", tenantId);
-        payload.put("productId", productId);
-        payload.put("productKey", StringUtils.defaultString(productKey));
-        payload.put("deviceId", deviceId);
-        payload.put("timestamp", Instant.now().toString());
-        payload.put("data", values);
-        payload.put("alarms", alarms == null ? Collections.emptyList() : alarms);
-        String jsonPayload = JSONUtil.toJsonStr(payload);
-
         int sent = 0;
         for (IotRouteRule rule : rules) {
             if (StringUtils.isBlank(rule.getConfigJson())) {
                 continue;
             }
+            String destination = "";
+            boolean ok = false;
+            String err = null;
             try {
                 JSONObject cfg = JSONUtil.parseObj(rule.getConfigJson());
                 validateConfig(cfg);
-                String destination = resolveDestination(cfg, productKey, deviceId);
+                destination = resolveDestination(cfg, productKey, deviceId);
                 String plainPassword = secretCipher.decryptSecret(cfg.getStr("password"));
                 String plainSaslPassword = firstNonBlank(
                         secretCipher.decryptSecret(cfg.getStr("saslPassword")),
@@ -256,11 +314,42 @@ public class IotMqDispatcher {
                 );
                 mqSender.send(cfg, plainPassword, plainSaslPassword, destination, jsonPayload);
                 sent++;
+                ok = true;
             } catch (Exception ex) {
-                log.warn("MQ dispatch failed: ruleId={}, err={}", rule.getId(), safeErrorSummary(ex));
+                err = safeErrorSummary(ex);
+                log.warn("MQ dispatch failed: ruleId={}, err={}", rule.getId(), err);
+            }
+            if (deliveryLogService != null) {
+                deliveryLogService.record(tenantId, productId, rule.getId(), ROUTE_TYPE,
+                        deviceId, eventType, destination, jsonPayload, ok, null, err);
             }
         }
         return sent;
+    }
+
+    public boolean retryDelivery(IotRouteRule rule, String productKey, String deviceId, String eventType, String jsonPayload) {
+        if (rule == null || StringUtils.isBlank(rule.getConfigJson())) {
+            throw new ServiceException("MQ 规则配置不存在或已删除", 404);
+        }
+        String destination = "";
+        boolean ok = false;
+        String err = null;
+        try {
+            JSONObject cfg = JSONUtil.parseObj(rule.getConfigJson());
+            validateConfig(cfg);
+            destination = resolveDestination(cfg, productKey, deviceId);
+            String plainPassword = secretCipher.decryptSecret(cfg.getStr("password"));
+            String plainSaslPassword = firstNonBlank(secretCipher.decryptSecret(cfg.getStr("saslPassword")), plainPassword);
+            mqSender.send(cfg, plainPassword, plainSaslPassword, destination, StringUtils.defaultIfBlank(jsonPayload, "{}"));
+            ok = true;
+        } catch (Exception ex) {
+            err = safeErrorSummary(ex);
+        }
+        if (deliveryLogService != null) {
+            deliveryLogService.record(rule.getTenantId(), rule.getProductId(), rule.getId(), ROUTE_TYPE,
+                    deviceId, StringUtils.defaultIfBlank(eventType, "RETRY"), destination, jsonPayload, ok, null, err);
+        }
+        return ok;
     }
 
     static String resolveDestination(JSONObject cfg, String productKey, String deviceId) {
