@@ -1,5 +1,6 @@
 /* MasterGo: 页面 1, 257:28182 / 309:28524 / 257:34727. */
-.video-square { display: flex; flex-direction: column; height: 100%; min-height: 0; background: #fff; position: relative; overflow: hidden; }
+.video-square { display: flex; flex-direction: column; height: 100%; min-height: 0; background: #fff; border-radius: var(--common-border-radius, 12px) var(--common-border-radius, 12px) 0 0; position: relative; overflow: hidden; }
+.video-square:fullscreen { border-radius: 0; }
 .video-square .main-content { display: flex; flex: 1; flex-direction: row; min-height: 0; min-width: 0; overflow: hidden; padding: 0; margin: 0; box-sizing: border-box; }
 .video-square .main-content { position:relative; }
 .square-bottom-workspace { position:absolute; inset:0; padding-top:var(--toolbar-inset, 82px); box-sizing:border-box; z-index:5; pointer-events:none; }

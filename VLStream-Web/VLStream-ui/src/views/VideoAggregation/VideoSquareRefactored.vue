@@ -2620,6 +2620,7 @@ body::-webkit-scrollbar {
   display: flex;
   flex-direction: column;
   background: #f5f7fa;
+  border-radius: var(--common-border-radius, 12px) var(--common-border-radius, 12px) 0 0;
   overflow: hidden;
 }
 

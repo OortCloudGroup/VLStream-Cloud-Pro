@@ -473,6 +473,7 @@ onBeforeUnmount(() => {
 .workspace {
   padding: 20px 24px 28px;
   background-color: #ffffff;
+  border-radius: var(--common-border-radius, 12px) var(--common-border-radius, 12px) 0 0;
   min-height: 100%;
   box-sizing: border-box;
 }

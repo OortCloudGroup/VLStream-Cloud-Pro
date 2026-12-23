@@ -425,7 +425,7 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.data-page { padding: 24px; min-height: 100%; background: #fff; color: #303133; overflow: auto; }
+.data-page { padding: 24px; min-height: 100%; background: #fff; border-radius: var(--common-border-radius, 12px) var(--common-border-radius, 12px) 0 0; color: #303133; overflow: auto; }
 .tool-samples > :deep(.el-tabs__header) { display: none; }
 .tool-page .tool-heading { border-bottom: 1px solid #ebeef5; padding-bottom: 16px; }
 .tool-heading h2 { margin-top: 0; }

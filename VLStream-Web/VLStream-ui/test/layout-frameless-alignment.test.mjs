@@ -11,14 +11,14 @@ const readStyles = relPath => {
   return descriptor.styles.map(style => style.content).join('\n')
 }
 
-test('app shell removes outer rounded card frame and flush-aligns layout content', () => {
+test('app shell stays flush without outer border/margin while rounding layout content top corners', () => {
   const layoutStyles = readStyles('../src/layout/index.vue')
   const layoutMain = layoutStyles.match(/\.layout-main\s*\{[^}]*\}/)?.[0] || ''
   assert.match(layoutMain, /align-items:\s*stretch/)
   assert.match(layoutMain, /gap:\s*0\b/)
 
   const layoutContent = layoutStyles.match(/\.layout-content\s*\{[^}]*\}/)?.[0] || ''
-  assert.match(layoutContent, /border-radius:\s*0\b/)
+  assert.match(layoutContent, /border-radius:\s*var\(--common-border-radius,\s*12px\)\s+var\(--common-border-radius,\s*12px\)\s+0\s+0\b/)
   assert.match(layoutContent, /border:\s*none\b/)
   assert.match(layoutContent, /box-shadow:\s*none\b/)
   assert.match(layoutContent, /margin:\s*0\b/)
@@ -31,6 +31,7 @@ test('app shell removes outer rounded card frame and flush-aligns layout content
   const globalCss = readText('../src/style.css')
   const globalLayoutContent = globalCss.match(/\.layout-content\s*\{[^}]*\}/)?.[0] || ''
   assert.match(globalLayoutContent, /padding:\s*0\b/)
+  assert.match(globalLayoutContent, /border-radius:\s*var\(--common-border-radius,\s*12px\)\s+var\(--common-border-radius,\s*12px\)\s+0\s+0\b/)
 })
 
 test('Workspace and wide pages expand full-width and align columns flush', () => {
@@ -88,4 +89,36 @@ test('BIM 3D container chain enforces non-collapsing sizing and active resize re
   const waterSource = readText('../src/utils/bim3d/waterSystem.js')
   assert.match(waterSource, /mirrorSampler\?\.value\?\.renderTarget/)
   assert.match(waterSource, /target\?\.dispose\?\.\(\)/)
+})
+
+test('all full-bleed menu pages share consistent rounded top corners', () => {
+  const topRadiusRe = /border-radius:\s*var\(--common-border-radius,\s*12px\)\s+var\(--common-border-radius,\s*12px\)\s+0\s+0\b/
+
+  const workspaceBlock = readStyles('../src/views/Workspace.vue').match(/\.workspace\s*\{[^}]*\}/)?.[0] || ''
+  assert.match(workspaceBlock, topRadiusRe, 'Workspace .workspace must round top corners')
+
+  const videoSquareStyles = readStyles('../src/views/VideoAggregation/VideoSquareRefactored.vue')
+  const videoSquareBlock = videoSquareStyles.match(/\.video-square\s*\{[^}]*\}/)?.[0] || ''
+  assert.match(videoSquareBlock, topRadiusRe, 'VideoSquareRefactored .video-square must round top corners')
+
+  const designCss = readText('../src/views/VideoAggregation/video-square-design.css')
+  const designRootBlock = designCss.match(/^\.video-square\s*\{[^}]*\}/m)?.[0] || ''
+  assert.match(designRootBlock, topRadiusRe, 'video-square-design.css .video-square must round top corners')
+  assert.match(designCss, /\.video-square:fullscreen\s*\{\s*border-radius:\s*0;\s*\}/, 'VideoSquare fullscreen must restore square corners')
+
+  const serviceMallScss = readText('../src/views/ServiceMall/service-mall.scss')
+  const serviceMallBlock = serviceMallScss.match(/\.pro-page\.service-mall-page\s*\{[^}]*\}/)?.[0] || ''
+  assert.match(serviceMallBlock, topRadiusRe, 'service-mall.scss .pro-page.service-mall-page must round top corners')
+  assert.equal(/border-radius:\s*0\b/.test(serviceMallBlock), false, '.pro-page.service-mall-page must not reset border-radius to 0')
+
+  const dataPageBlock = readStyles('../src/views/AlgorithmTraining/DataManagement.vue').match(/\.data-page\s*\{[^}]*\}/)?.[0] || ''
+  assert.match(dataPageBlock, topRadiusRe, 'DataManagement .data-page must round top corners')
+
+  const marketBlock = readStyles('../src/views/AIComputingScheduling/ComputeMarket.vue').match(/\.compute-market\s*\{[^}]*\}/)?.[0] || ''
+  assert.match(marketBlock, topRadiusRe, 'ComputeMarket .compute-market must round top corners')
+  assert.match(marketBlock, /overflow:\s*hidden\b/, 'ComputeMarket .compute-market must clip overflowing children')
+
+  const wvpCompat = readText('../src/assets/wvp/compat.scss')
+  const wvpBlock = wvpCompat.match(/\.wvp-protocol-page,\s*\.app-container\s*\{[^}]*\}/)?.[0] || ''
+  assert.match(wvpBlock, topRadiusRe, 'wvp compat .wvp-protocol-page, .app-container must round top corners')
 })

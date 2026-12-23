@@ -4,6 +4,7 @@
   min-height: 100%;
   padding: 20px;
   background: #fff;
+  border-radius: var(--common-border-radius, 12px) var(--common-border-radius, 12px) 0 0;
 }
 
 .pagination-container {

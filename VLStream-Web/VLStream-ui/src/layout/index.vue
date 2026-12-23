@@ -1522,7 +1522,7 @@ const getMenuIcon = (iconName) => {
 
 .layout-content {
   background: var(--vls-page-bg, #f1f2f6);
-  border-radius: 0;
+  border-radius: var(--common-border-radius, 12px) var(--common-border-radius, 12px) 0 0;
   border: none;
   box-shadow: none;
   overflow: auto;

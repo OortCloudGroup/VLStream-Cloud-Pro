@@ -258,7 +258,7 @@ onUnmounted(() => {
 <style scoped>
 
 .market-scroll { flex: 1; min-height: 0; overflow: auto; padding: 16px 6px; }
-.compute-market { display: flex; flex-direction: column; height: 100%; padding: 0 24px; width: 100%; min-width: 0; box-sizing: border-box; color: #1f2533; background: #fff; }
+.compute-market { display: flex; flex-direction: column; height: 100%; padding: 0 24px; width: 100%; min-width: 0; box-sizing: border-box; color: #1f2533; background: #fff; border-radius: var(--common-border-radius, 12px) var(--common-border-radius, 12px) 0 0; overflow: hidden; }
 .market-header { flex: none; width: 100%; box-sizing: border-box; display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 20px 6px 0; }
 .market-heading { min-width: 0; }
 .market-title { margin: 0; color: #172b4d; font-size: 20px; font-weight: 600; line-height: 28px; letter-spacing: -0.2px; }

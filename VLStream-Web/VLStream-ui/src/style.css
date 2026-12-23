@@ -239,6 +239,7 @@ html.dark .vls-pearl-sheen {
   overflow: auto;
   overscroll-behavior: contain;
   background: var(--vls-page-bg, #f1f2f6);
+  border-radius: var(--common-border-radius, 12px) var(--common-border-radius, 12px) 0 0;
   box-sizing: border-box;
   display: block;
   min-width: 0;
