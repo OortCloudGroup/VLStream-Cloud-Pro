@@ -124,6 +124,7 @@ public class IotTemplateProtocolService {
                 case "TCP_JSON":
                     copy.setFrameDelimiter(endpoint.getFrameDelimiter());
                     break;
+                case "UDP":
                 case "COAP":
                     break;
                 default:

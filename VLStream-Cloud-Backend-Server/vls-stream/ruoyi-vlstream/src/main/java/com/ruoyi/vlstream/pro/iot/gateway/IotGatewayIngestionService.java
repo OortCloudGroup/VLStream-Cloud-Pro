@@ -72,6 +72,7 @@ public class IotGatewayIngestionService {
                 IotProtocolCodec codec = codecs.selectOne(Wrappers.<IotProtocolCodec>lambdaQuery()
                     .eq(IotProtocolCodec::getTenantId, tenant).eq(IotProtocolCodec::getProductId, product)
                     .eq(IotProtocolCodec::getEnabled, 1).eq(pinned, IotProtocolCodec::getId, endpoint.getCodecId())
+                    .notIn(!pinned, IotProtocolCodec::getDirection, java.util.Arrays.asList("DOWN", "DOWNLINK", "ENCODE"))
                     .orderByDesc(IotProtocolCodec::getUpdateTime, IotProtocolCodec::getId).last("LIMIT 1"));
                 if (codec != null) {
                     CodecExecutionResult result = runner.execute(

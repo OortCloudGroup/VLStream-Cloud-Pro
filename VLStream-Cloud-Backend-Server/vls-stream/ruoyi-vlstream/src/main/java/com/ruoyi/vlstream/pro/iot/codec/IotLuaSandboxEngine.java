@@ -64,6 +64,13 @@ public final class IotLuaSandboxEngine {
         }
     }
 
+    public static void validateSyntax(String source) {
+        if (source == null || source.trim().isEmpty()) {
+            throw new IllegalArgumentException("Lua 脚本不能为空");
+        }
+        parseSource(source);
+    }
+
     public static Map<String, Object> decode(String source, String hex, String text, byte[] bytes) {
         List<Stmt> chunk = parseSource(source);
         Env globals = createGlobals();

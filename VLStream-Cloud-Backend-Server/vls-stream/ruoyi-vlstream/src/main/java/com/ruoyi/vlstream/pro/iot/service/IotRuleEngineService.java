@@ -5,6 +5,7 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.pro.common.ProAuthContext;
+import com.ruoyi.vlstream.pro.iot.codec.IotPayloadCodecDecoder;
 import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
 import com.ruoyi.vlstream.pro.iot.entity.IotProduct;
 import com.ruoyi.vlstream.pro.iot.entity.IotProtocolCodec;
@@ -723,7 +724,7 @@ public class IotRuleEngineService {
         } else {
             codecMapper.updateById(codec);
         }
-        // Keep a single clearly active codec per product when enabled.
+        // Keep a single active codec per overlapping direction (UPLINK and DOWNLINK can coexist independently).
         if (Integer.valueOf(1).equals(codec.getEnabled())) {
             List<IotProtocolCodec> siblings = codecMapper.selectList(new LambdaQueryWrapper<IotProtocolCodec>()
                     .eq(IotProtocolCodec::getTenantId, tenantId)
@@ -733,9 +734,11 @@ public class IotRuleEngineService {
                     .ne(IotProtocolCodec::getId, codec.getId()));
             if (siblings != null) {
                 for (IotProtocolCodec sibling : siblings) {
-                    sibling.setEnabled(0);
-                    sibling.setUpdateTime(now);
-                    codecMapper.updateById(sibling);
+                    if (IotPayloadCodecDecoder.directionsOverlap(codec.getDirection(), sibling.getDirection())) {
+                        sibling.setEnabled(0);
+                        sibling.setUpdateTime(now);
+                        codecMapper.updateById(sibling);
+                    }
                 }
             }
         }

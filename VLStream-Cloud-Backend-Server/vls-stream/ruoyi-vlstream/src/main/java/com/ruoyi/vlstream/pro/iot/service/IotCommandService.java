@@ -5,6 +5,7 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.pro.common.ProAuthContext;
+import com.ruoyi.vlstream.pro.iot.codec.IotPayloadCodecDecoder;
 import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
 import com.ruoyi.vlstream.pro.iot.entity.IotDeviceCommandLog;
 import com.ruoyi.vlstream.pro.iot.entity.IotGatewayEndpoint;
@@ -19,6 +20,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +34,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Dispatches idempotent property.set and service.invoke commands using protocol-aware routing:
@@ -45,7 +51,7 @@ import java.util.UUID;
 public class IotCommandService {
 
     private static final Set<String> MODBUS_PROTOCOLS = new HashSet<String>(
-            Arrays.asList("MODBUS_TCP", "MODBUS_RTU"));
+            Arrays.asList("MODBUS", "MODBUS_TCP", "MODBUS_RTU"));
     private static final Set<String> MQTT_PROTOCOLS = new HashSet<String>(
             Arrays.asList("VLS_MQTT_V3", "VLS_MQTT_V2", "MQTT", ""));
 
@@ -66,6 +72,23 @@ public class IotCommandService {
     @Lazy
     @Autowired(required = false)
     private IotGatewayEndpointMapper gatewayEndpointMapper;
+
+    @Autowired(required = false)
+    private IotPayloadCodecDecoder payloadCodecDecoder;
+
+    @Value("${vlstream.iot.command.sync-timeout-ms:4000}")
+    private long syncTimeoutMs = 4000L;
+
+    private final ConcurrentHashMap<String, CompletableFuture<IotDeviceCommandLog>> pendingSyncReplies =
+            new ConcurrentHashMap<String, CompletableFuture<IotDeviceCommandLog>>();
+
+    void setSyncTimeoutMs(long syncTimeoutMs) {
+        this.syncTimeoutMs = Math.max(50L, syncTimeoutMs);
+    }
+
+    void setPayloadCodecDecoder(IotPayloadCodecDecoder payloadCodecDecoder) {
+        this.payloadCodecDecoder = payloadCodecDecoder;
+    }
 
     void setProtocolGatewayService(IotProtocolGatewayService protocolGatewayService) {
         this.protocolGatewayService = protocolGatewayService;
@@ -121,13 +144,26 @@ public class IotCommandService {
         cmd.setMessageId(msgId);
         cmd.setCommandType("PROPERTY_SET");
         cmd.setIdentifier(StringUtils.join(props.keySet(), ","));
-        cmd.setRequestPayloadJson(JSONUtil.toJsonStr(props));
+        JSONObject effectivePayload = new JSONObject(props);
+        if (payloadCodecDecoder != null) {
+            java.util.Map<String, Object> encodeInput = new java.util.LinkedHashMap<String, Object>();
+            encodeInput.put("action", "property.set");
+            encodeInput.put("deviceId", deviceId);
+            encodeInput.put("messageId", msgId);
+            encodeInput.putAll(props);
+            java.util.Optional<java.util.Map<String, Object>> encoded =
+                    payloadCodecDecoder.encodeWithActiveCodec(tenantId, device.getProductId(), encodeInput);
+            if (encoded.isPresent()) {
+                effectivePayload.putAll(encoded.get());
+            }
+        }
+        cmd.setRequestPayloadJson(effectivePayload.toString());
         cmd.setCreatedAt(new Date());
 
         if (!"ONLINE".equalsIgnoreCase(device.getOnlineStatus())) {
             cmd.setStatus("PENDING");
             cmd.setErrorMessage("设备当前离线，期望值已暂存待上线同步");
-        } else if (dispatchV3Envelope(device, "property.set", msgId, new JSONObject(props))) {
+        } else if (dispatchV3Envelope(device, "property.set", msgId, effectivePayload)) {
             cmd.setStatus("DISPATCHED");
         } else {
             cmd.setStatus("PENDING");
@@ -176,14 +212,12 @@ public class IotCommandService {
         return last;
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public IotDeviceCommandLog invokeService(String deviceId, String serviceIdentifier,
                                              Map<String, Object> params, String clientMessageId) {
         String tenantId = ProAuthContext.requireTenantId();
         return invokeServiceScoped(tenantId, deviceId, serviceIdentifier, params, clientMessageId);
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public IotDeviceCommandLog invokeServiceScoped(String tenantId, String deviceId, String serviceIdentifier,
                                                    Map<String, Object> params, String clientMessageId) {
         if (StringUtils.isBlank(serviceIdentifier)) {
@@ -201,7 +235,8 @@ public class IotCommandService {
         String tslJson = productService.resolveEffectiveTslJson(device.getProductId(), tenantId);
         Map<String, JSONObject> services = tslValidator.indexServices(tslJson);
         String cleanServiceId = serviceIdentifier.trim();
-        if (!services.containsKey(cleanServiceId)) {
+        JSONObject serviceDef = services.get(cleanServiceId);
+        if (serviceDef == null) {
             throw new ServiceException("产品物模型中未定义服务: " + serviceIdentifier, 400);
         }
         tslValidator.validateServiceParams(tslJson, cleanServiceId, params);
@@ -215,6 +250,23 @@ public class IotCommandService {
         JSONObject payload = new JSONObject();
         payload.set("serviceIdentifier", cleanServiceId);
         payload.set("params", params == null ? new JSONObject() : new JSONObject(params));
+        if (payloadCodecDecoder != null) {
+            java.util.Map<String, Object> encodeInput = new java.util.LinkedHashMap<String, Object>();
+            encodeInput.put("action", "service.invoke");
+            encodeInput.put("deviceId", deviceId);
+            encodeInput.put("messageId", msgId);
+            encodeInput.put("serviceIdentifier", cleanServiceId);
+            encodeInput.put("params", params == null ? new JSONObject() : new JSONObject(params));
+            java.util.Optional<java.util.Map<String, Object>> encoded =
+                    payloadCodecDecoder.encodeWithActiveCodec(tenantId, device.getProductId(), encodeInput);
+            if (encoded.isPresent()) {
+                payload.putAll(encoded.get());
+            }
+        }
+
+        boolean isSyncCall = "sync".equalsIgnoreCase(StringUtils.defaultIfBlank(serviceDef.getStr("callType"), "async"));
+        String waitKey = tenantId + ":" + deviceId + ":" + msgId;
+        CompletableFuture<IotDeviceCommandLog> syncFuture = null;
 
         IotDeviceCommandLog cmd = new IotDeviceCommandLog();
         cmd.setId(UUID.randomUUID().toString());
@@ -229,14 +281,85 @@ public class IotCommandService {
         if (!"ONLINE".equalsIgnoreCase(device.getOnlineStatus())) {
             cmd.setStatus("PENDING");
             cmd.setErrorMessage("设备当前离线，服务指令已暂存待上线同步");
-        } else if (dispatchV3Envelope(device, "service.invoke", msgId, payload)) {
-            cmd.setStatus("DISPATCHED");
-        } else {
-            cmd.setStatus("PENDING");
-            cmd.setErrorMessage("MQTT 总线暂不可用，服务指令已暂存待重试");
+            commandLogMapper.insert(cmd);
+            return cmd;
         }
+        if (isSyncCall) {
+            syncFuture = new CompletableFuture<IotDeviceCommandLog>();
+            pendingSyncReplies.put(waitKey, syncFuture);
+        }
+        boolean dispatched = dispatchV3Envelope(device, "service.invoke", msgId, payload);
+        if (dispatched) {
+            cmd.setStatus("DISPATCHED");
+            commandLogMapper.insert(cmd);
+            if (isSyncCall && syncFuture != null) {
+                try {
+                    return syncFuture.get(syncTimeoutMs, TimeUnit.MILLISECONDS);
+                } catch (TimeoutException te) {
+                    cmd.setErrorMessage("等待设备同步回执超时，指令已下发");
+                    commandLogMapper.updateById(cmd);
+                    return cmd;
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return cmd;
+                } catch (Exception ignored) {
+                    return cmd;
+                } finally {
+                    pendingSyncReplies.remove(waitKey);
+                }
+            }
+            return cmd;
+        }
+        if (syncFuture != null) {
+            pendingSyncReplies.remove(waitKey);
+        }
+        cmd.setStatus("PENDING");
+        cmd.setErrorMessage("MQTT 总线暂不可用，服务指令已暂存待重试");
         commandLogMapper.insert(cmd);
         return cmd;
+    }
+
+    public int replayPendingCommands(String tenantId, String deviceId) {
+        if (StringUtils.isAnyBlank(tenantId, deviceId) || mqttBusService == null) {
+            return 0;
+        }
+        List<IotDeviceCommandLog> pending = commandLogMapper.selectList(new LambdaQueryWrapper<IotDeviceCommandLog>()
+                .eq(IotDeviceCommandLog::getTenantId, tenantId)
+                .eq(IotDeviceCommandLog::getDeviceId, deviceId)
+                .eq(IotDeviceCommandLog::getStatus, "PENDING")
+                .in(IotDeviceCommandLog::getCommandType, Arrays.asList("PROPERTY_SET", "SERVICE_INVOKE"))
+                .orderByAsc(IotDeviceCommandLog::getCreatedAt)
+                .last("LIMIT 20"));
+        if (pending == null || pending.isEmpty()) {
+            return 0;
+        }
+        IotDevice device;
+        try {
+            device = deviceService.requireOwnedDevice(deviceId, tenantId);
+        } catch (Exception ignored) {
+            return 0;
+        }
+        long expireCutoff = System.currentTimeMillis() - 24L * 3600L * 1000L;
+        int replayed = 0;
+        for (IotDeviceCommandLog cmd : pending) {
+            if (cmd.getCreatedAt() != null && cmd.getCreatedAt().getTime() < expireCutoff) {
+                cmd.setStatus("TIMEOUT");
+                cmd.setErrorMessage("离线指令已超过 24 小时有效期");
+                commandLogMapper.updateById(cmd);
+                continue;
+            }
+            String action = "SERVICE_INVOKE".equalsIgnoreCase(cmd.getCommandType()) ? "service.invoke" : "property.set";
+            JSONObject payload = StringUtils.isBlank(cmd.getRequestPayloadJson())
+                    ? new JSONObject()
+                    : JSONUtil.parseObj(cmd.getRequestPayloadJson());
+            if (dispatchV3Envelope(device, action, cmd.getMessageId(), payload)) {
+                cmd.setStatus("DISPATCHED");
+                cmd.setErrorMessage(null);
+                commandLogMapper.updateById(cmd);
+                replayed++;
+            }
+        }
+        return replayed;
     }
 
     private String resolveProtocolType(String productId, String tenantId) {
@@ -264,6 +387,10 @@ public class IotCommandService {
         cmd.setErrorMessage(StringUtils.abbreviate(errorMessage, 512));
         cmd.setAckedAt(new Date());
         commandLogMapper.updateById(cmd);
+        CompletableFuture<IotDeviceCommandLog> waiter = pendingSyncReplies.remove(tenantId + ":" + deviceId + ":" + sourceMsgId.trim());
+        if (waiter != null) {
+            waiter.complete(cmd);
+        }
         return true;
     }
 

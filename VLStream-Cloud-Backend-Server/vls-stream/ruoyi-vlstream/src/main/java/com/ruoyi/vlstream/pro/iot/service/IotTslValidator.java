@@ -20,9 +20,13 @@ import java.util.Set;
 public class IotTslValidator {
 
     private static final Set<String> VALID_DATA_TYPES = new HashSet<String>(Arrays.asList(
-            "INT", "FLOAT", "DOUBLE", "NUMERIC", "STRING", "BOOL", "ENUM", "JSON"
+            "INT", "INT32", "INT64", "LONG", "FLOAT", "FLOAT32", "DOUBLE", "FLOAT64", "NUMERIC",
+            "STRING", "BOOL", "BOOLEAN", "ENUM", "JSON", "OBJECT", "STRUCT", "ARRAY", "DATE", "TIMESTAMP", "BYTES"
     ));
-    private static final Set<String> NUMERIC_TYPES = new HashSet<>(Arrays.asList("INT", "FLOAT", "DOUBLE", "NUMERIC"));
+    private static final Set<String> INT_TYPES = new HashSet<>(Arrays.asList("INT", "INT32", "INT64", "LONG"));
+    private static final Set<String> NUMERIC_TYPES = new HashSet<>(Arrays.asList(
+            "INT", "INT32", "INT64", "LONG", "FLOAT", "FLOAT32", "DOUBLE", "FLOAT64", "NUMERIC"
+    ));
     private static final Set<String> VIEW_KEYS = new HashSet<>(Arrays.asList(
             "detail", "telemetry", "shadow", "control", "alarms", "av"
     ));
@@ -304,11 +308,52 @@ public class IotTslValidator {
         }
     }
 
+    public void validateEventPayload(String tslJson, String eventIdentifier, Map<String, Object> params) {
+        if (StringUtils.isBlank(eventIdentifier)) {
+            throw new ServiceException("事件标识不能为空", 400);
+        }
+        Map<String, JSONObject> events = indexEvents(tslJson);
+        if (events.isEmpty()) {
+            return;
+        }
+        String cleanId = eventIdentifier.trim();
+        JSONObject def = events.get(cleanId);
+        if (def == null) {
+            throw new ServiceException("物模型未定义该事件: " + cleanId, 400);
+        }
+        JSONArray outputs = def.getJSONArray("outputParams");
+        if (outputs == null || outputs.isEmpty()) {
+            return;
+        }
+        Map<String, Object> actual = params == null ? java.util.Collections.<String, Object>emptyMap() : params;
+        for (int i = 0; i < outputs.size(); i++) {
+            JSONObject paramDef = outputs.getJSONObject(i);
+            if (paramDef == null) {
+                continue;
+            }
+            String pId = paramDef.getStr("identifier");
+            if (StringUtils.isBlank(pId)) {
+                continue;
+            }
+            boolean required = Boolean.TRUE.equals(paramDef.getBool("required"));
+            Object value = actual.get(pId);
+            if (value == null) {
+                if (required) {
+                    throw new ServiceException("事件 " + cleanId + " 缺少必填输出参数: " + pId, 400);
+                }
+                continue;
+            }
+            if (StringUtils.isNotBlank(paramDef.getStr("dataType"))) {
+                validatePropertyValue(cleanId + "." + pId, paramDef, value);
+            }
+        }
+    }
+
     public void validatePropertyValue(String identifier, JSONObject propDef, Object rawValue) {
         if (rawValue == null) {
             return;
         }
-        String dataType = StringUtils.upperCase(propDef.getStr("dataType"));
+        String dataType = StringUtils.upperCase(StringUtils.trimToEmpty(propDef.getStr("dataType")));
         JSONObject specs = propDef.getJSONObject("specs");
         if (NUMERIC_TYPES.contains(dataType)) {
             double num;
@@ -321,8 +366,11 @@ public class IotTslValidator {
                     throw new ServiceException("属性 " + identifier + " 需要数值类型", 400);
                 }
             }
-            if (!Double.isFinite(num) || ("INT".equals(dataType) && num != Math.rint(num))) {
+            if (!Double.isFinite(num) || (INT_TYPES.contains(dataType) && num != Math.rint(num))) {
                 throw new ServiceException("属性 " + identifier + " 不是有效的 " + dataType + " 数值", 400);
+            }
+            if ("INT32".equals(dataType) && (num < Integer.MIN_VALUE || num > Integer.MAX_VALUE)) {
+                throw new ServiceException("属性 " + identifier + " 超出 INT32 范围", 400);
             }
             if (specs != null) {
                 Double min = specs.getDouble("min");
@@ -334,7 +382,7 @@ public class IotTslValidator {
                     throw new ServiceException("属性 " + identifier + " 超出最大值限制 (" + max + ")", 400);
                 }
             }
-        } else if ("BOOL".equals(dataType)) {
+        } else if ("BOOL".equals(dataType) || "BOOLEAN".equals(dataType)) {
             String s = String.valueOf(rawValue).trim().toLowerCase();
             if (!(rawValue instanceof Boolean) && !"true".equals(s) && !"false".equals(s) && !"0".equals(s) && !"1".equals(s)) {
                 throw new ServiceException("属性 " + identifier + " 需要布尔值 (true/false/0/1)", 400);
@@ -348,6 +396,36 @@ public class IotTslValidator {
             Integer maxLength = specs.getInt("maxLength");
             if (maxLength != null && String.valueOf(rawValue).length() > maxLength) {
                 throw new ServiceException("属性 " + identifier + " 长度超过限制 (" + maxLength + ")", 400);
+            }
+        } else if ("OBJECT".equals(dataType) || "STRUCT".equals(dataType) || "JSON".equals(dataType)) {
+            if (!(rawValue instanceof Map) && !(rawValue instanceof JSONObject)) {
+                String text = String.valueOf(rawValue).trim();
+                if (!JSONUtil.isTypeJSONObject(text)) {
+                    throw new ServiceException("属性 " + identifier + " 需要合法的 JSON 对象", 400);
+                }
+            }
+        } else if ("ARRAY".equals(dataType)) {
+            if (!(rawValue instanceof java.util.Collection) && !(rawValue instanceof JSONArray)) {
+                String text = String.valueOf(rawValue).trim();
+                if (!JSONUtil.isTypeJSONArray(text)) {
+                    throw new ServiceException("属性 " + identifier + " 需要合法的数组", 400);
+                }
+            }
+        } else if ("DATE".equals(dataType) || "TIMESTAMP".equals(dataType)) {
+            if (!(rawValue instanceof Number) && !(rawValue instanceof java.util.Date)) {
+                String text = String.valueOf(rawValue).trim();
+                boolean numericEpoch = text.matches("^\\d{10,13}$");
+                boolean isoDate = text.matches("^\\d{4}-\\d{2}-\\d{2}([T ]\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:?\\d{2})?)?$");
+                if (!numericEpoch && !isoDate) {
+                    throw new ServiceException("属性 " + identifier + " 需要合法的日期或时间戳", 400);
+                }
+            }
+        } else if ("BYTES".equals(dataType)) {
+            String text = String.valueOf(rawValue).replaceAll("\\s+", "");
+            boolean validHex = text.length() % 2 == 0 && text.matches("^[0-9A-Fa-f]*$");
+            boolean validBase64 = text.matches("^[A-Za-z0-9+/]*={0,2}$") && (text.length() % 4 == 0);
+            if (!validHex && !validBase64) {
+                throw new ServiceException("属性 " + identifier + " 需要合法的 HEX 或 Base64 字节串", 400);
             }
         }
     }

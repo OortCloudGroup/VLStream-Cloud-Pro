@@ -111,7 +111,7 @@ public class IotSandboxCodecRunner {
         return result;
     }
 
-    static boolean isLuaScript(String codec, String definition) {
+    public static boolean isLuaScript(String codec, String definition) {
         if ("LUA".equals(codec) || "LUA_SCRIPT".equals(codec)) {
             return true;
         }
