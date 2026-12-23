@@ -114,6 +114,16 @@ public class MysqlIotTelemetryStoreImpl implements IotTelemetryStore {
         return toPoints(rows);
     }
 
+    @Override
+    public void deleteDeviceHistory(String tenantId, String deviceId) {
+        if (StringUtils.isAnyBlank(tenantId, deviceId)) {
+            return;
+        }
+        recordMapper.delete(new LambdaQueryWrapper<IotTelemetryRecord>()
+                .eq(IotTelemetryRecord::getTenantId, tenantId)
+                .eq(IotTelemetryRecord::getDeviceId, deviceId));
+    }
+
     private static List<TelemetryPoint> toPoints(List<IotTelemetryRecord> rows) {
         if (rows == null || rows.isEmpty()) {
             return Collections.emptyList();

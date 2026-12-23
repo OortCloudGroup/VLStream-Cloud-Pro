@@ -12,12 +12,15 @@ import java.time.Duration;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.pro.common.ProAuthContext;
+import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
 import com.ruoyi.vlstream.pro.iot.entity.IotProduct;
 import com.ruoyi.vlstream.pro.iot.entity.IotVideoRestreamTask;
+import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotVideoRestreamTaskMapper;
 import com.ruoyi.vlstream.pro.iot.service.IotProductService;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,10 +44,18 @@ public class WvpVideoTraitAdapter {
     @Value("${vlstream.zlm.secret}") private String secret;
     @Value("${vlstream.zlm.default-vhost:__defaultVhost__}") private String vhost;
     @Value("${vlstream.zlm.default-app:live}") private String app;
+    @Value("${vlstream.wvp.base-url:}") private String wvpBaseUrl = "";
+    @Autowired(required = false) private IotDeviceMapper deviceMapper;
+    @Autowired(required = false) private com.ruoyi.vlstream.pro.mall.service.DeviceEntitlementService entitlementService;
     private RestTemplate http = new RestTemplateBuilder().setConnectTimeout(Duration.ofSeconds(3))
             .setReadTimeout(Duration.ofSeconds(12)).build();
 
     void setRestTemplate(RestTemplate http) { this.http = http; }
+    void setDeviceMapper(IotDeviceMapper deviceMapper) { this.deviceMapper = deviceMapper; }
+    void setEntitlementService(com.ruoyi.vlstream.pro.mall.service.DeviceEntitlementService entitlementService) { this.entitlementService = entitlementService; }
+    void setBaseUrl(String baseUrl) { this.baseUrl = baseUrl; }
+    void setSecret(String secret) { this.secret = secret; }
+    void setWvpBaseUrl(String wvpBaseUrl) { this.wvpBaseUrl = wvpBaseUrl; }
 
     public Map<String, Object> getVideoIntegrationOverview(String productId) {
         String tenantId = ProAuthContext.requireTenantId();
@@ -56,19 +67,111 @@ public class WvpVideoTraitAdapter {
                         .eq(IotVideoRestreamTask::getDelFlag, "0")
                         .orderByDesc(IotVideoRestreamTask::getCreateTime));
 
+        boolean zlmConfigured = StringUtils.isNotBlank(baseUrl) && StringUtils.isNotBlank(secret);
+        boolean zlmReachable = false;
+        String zlmStatusMessage = zlmConfigured ? "未探测" : "未配置 ZLMediaKit 地址或密钥";
+        if (zlmConfigured) {
+            try {
+                request("getServerConfig");
+                zlmReachable = true;
+                zlmStatusMessage = "ZLMediaKit 服务在线";
+            } catch (Exception ex) {
+                zlmReachable = false;
+                zlmStatusMessage = "ZLMediaKit 暂不可达: " + StringUtils.left(ex.getMessage(), 180);
+            }
+        }
+
+        int boundDeviceCount = 0;
+        int onlineDeviceCount = 0;
+        int videoDeviceCount = 0;
+        if (deviceMapper != null) {
+            List<IotDevice> devList = deviceMapper.selectList(new LambdaQueryWrapper<IotDevice>()
+                    .eq(IotDevice::getTenantId, tenantId)
+                    .eq(IotDevice::getProductId, product.getId())
+                    .eq(IotDevice::getDelFlag, "0"));
+            if (devList != null) {
+                boundDeviceCount = devList.size();
+                for (IotDevice d : devList) {
+                    if ("ONLINE".equalsIgnoreCase(d.getOnlineStatus())) onlineDeviceCount++;
+                    if (StringUtils.isNotBlank(d.getExternalAdapterRefJson())) videoDeviceCount++;
+                }
+            }
+        }
+
+        int pushingCount = 0;
+        int errorCount = 0;
+        if (restreams != null) {
+            for (IotVideoRestreamTask r : restreams) {
+                if ("PUSHING".equalsIgnoreCase(r.getStatus())) pushingCount++;
+                else if ("ERROR".equalsIgnoreCase(r.getStatus())) errorCount++;
+            }
+        }
+
         Map<String, Object> overview = new LinkedHashMap<String, Object>();
         overview.put("productId", product.getId());
         overview.put("protocolType", product.getProtocolType());
         overview.put("cascadeRoute", "/gbmanger/platform");
         overview.put("nvrCloudStorageRoute", "/service-mall/cloud-storage");
-        overview.put("mediaPlane", "WVP + ZLMediaKit / WebRTC");
-        Map<String, Object> gb = new LinkedHashMap<String, Object>();
-        gb.put("enabled", true);
-        gb.put("cascadeRoute", "/gbmanger/platform");
-        gb.put("protocol", "GB/T 28181");
-        overview.put("gb28181", gb);
+        overview.put("zlmConfigured", zlmConfigured);
+        overview.put("zlmReachable", zlmReachable);
+        overview.put("zlmStatusMessage", zlmStatusMessage);
+        overview.put("zlmVhost", vhost);
+        overview.put("zlmApp", app);
+        overview.put("wvpConfigured", StringUtils.isNotBlank(wvpBaseUrl));
+        overview.put("boundDeviceCount", boundDeviceCount);
+        overview.put("onlineDeviceCount", onlineDeviceCount);
+        overview.put("videoDeviceCount", videoDeviceCount);
+        Map<String, Object> recordingSummary = new LinkedHashMap<String, Object>();
+        recordingSummary.put("boundVideoDevices", videoDeviceCount);
+        if (entitlementService != null) {
+            try {
+                Map<String, Object> storageSummary = entitlementService.getCloudStorageSummary();
+                recordingSummary.put("activatedDeviceCount", storageSummary.get("activatedDeviceCount"));
+                recordingSummary.put("activeServiceCount", storageSummary.get("activeServiceCount"));
+                recordingSummary.put("totalStorageBytes", storageSummary.get("totalStorageBytes"));
+                recordingSummary.put("available", true);
+            } catch (Exception ignored) {
+                recordingSummary.put("available", false);
+            }
+        } else {
+            recordingSummary.put("available", false);
+        }
+        overview.put("recordingSummary", recordingSummary);
+        Map<String, Object> stats = new LinkedHashMap<String, Object>();
+        stats.put("total", restreams == null ? 0 : restreams.size());
+        stats.put("pushing", pushingCount);
+        stats.put("error", errorCount);
+        overview.put("restreamStats", stats);
         overview.put("restreams", restreams);
         return overview;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public IotVideoRestreamTask updateRestreamTask(String productId, String taskId, IotVideoRestreamTask input) {
+        IotVideoRestreamTask task = owned(productId, taskId);
+        if ("PUSHING".equalsIgnoreCase(task.getStatus()) || StringUtils.isNotBlank(task.getZlmProxyKey())) {
+            throw new ServiceException("请先停止转推任务再编辑", 409);
+        }
+        if (input == null || StringUtils.isBlank(input.getName()) || StringUtils.isBlank(input.getTargetRtmpUrl())) {
+            throw new ServiceException("转推任务名称与目标 RTMP/SRT 地址不能为空", 400);
+        }
+        String url = input.getTargetRtmpUrl().trim();
+        if (!url.startsWith("rtmp://") && !url.startsWith("rtmps://") && !url.startsWith("srt://")) {
+            throw new ServiceException("转推目标地址必须以 rtmp://、rtmps:// 或 srt:// 开头", 400);
+        }
+        String source = StringUtils.trimToNull(input.getSourceStreamUrl());
+        if (source == null) {
+            throw new ServiceException("源流地址不能为空", 400);
+        }
+        validateSource(source);
+        task.setName(input.getName().trim());
+        task.setSourceStreamUrl(source);
+        task.setTargetRtmpUrl(url);
+        task.setLastError(null);
+        task.setStatus("READY");
+        task.setUpdateTime(new Date());
+        restreamTaskMapper.updateById(task);
+        return task;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -207,11 +310,30 @@ public class WvpVideoTraitAdapter {
         try {
             JsonNode rows = request("getMediaList", "schema", "rtmp", "vhost", vhost, "app", app, "stream", task.getId());
             if (StringUtils.isBlank(task.getZlmProxyKey())) return save(task, task.getStatus(), task.getLastError());
+            boolean localStreamFound = false;
             for (JsonNode row : rows) {
-                if (task.getId().equals(row.path("stream").asText()) && app.equals(row.path("app").asText()) && vhost.equals(row.path("vhost").asText()))
-                    return save(task, "PUSHING", null);
+                if (task.getId().equals(row.path("stream").asText()) && app.equals(row.path("app").asText()) && vhost.equals(row.path("vhost").asText())) {
+                    localStreamFound = true;
+                    break;
+                }
             }
-            return save(task, "ERROR", "未检测到该任务的媒体流");
+            if (!localStreamFound) {
+                return save(task, "ERROR", "未检测到该任务的媒体流");
+            }
+            try {
+                JsonNode pushers = request("listStreamPusherProxy");
+                if (pushers != null && pushers.isArray()) {
+                    for (JsonNode p : pushers) {
+                        if (task.getZlmProxyKey().equals(p.path("key").asText())) {
+                            return save(task, "PUSHING", null);
+                        }
+                    }
+                    return save(task, "ERROR", "仅检测到本地流，ZLM 未返回远端推流代理确认");
+                }
+            } catch (ZlmFailure unsupported) {
+                return save(task, "PUSHING", "仅检测到本地流（当前 ZLM 未支持 listStreamPusherProxy 远端状态确认）");
+            }
+            return save(task, "PUSHING", "仅检测到本地流，ZLM 未返回远端推流代理确认");
         } catch (ZlmFailure failure) { return save(task, "ERROR", failure.getMessage()); }
     }
 

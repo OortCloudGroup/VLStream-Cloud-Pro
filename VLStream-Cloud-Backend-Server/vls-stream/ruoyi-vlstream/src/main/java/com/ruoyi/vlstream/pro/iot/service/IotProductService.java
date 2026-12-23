@@ -8,14 +8,28 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.pro.common.ProAuthContext;
 import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
+import com.ruoyi.vlstream.pro.iot.entity.IotGatewayEndpoint;
 import com.ruoyi.vlstream.pro.iot.entity.IotProduct;
+import com.ruoyi.vlstream.pro.iot.entity.IotProductSubModel;
+import com.ruoyi.vlstream.pro.iot.entity.IotProtocolCodec;
+import com.ruoyi.vlstream.pro.iot.entity.IotRouteRule;
+import com.ruoyi.vlstream.pro.iot.entity.IotRuleTrigger;
+import com.ruoyi.vlstream.pro.iot.entity.IotScheduleTask;
 import com.ruoyi.vlstream.pro.iot.entity.IotTemplateSummary;
 import com.ruoyi.vlstream.pro.iot.entity.IotThingModel;
 import com.ruoyi.vlstream.pro.iot.entity.IotTraitTemplate;
+import com.ruoyi.vlstream.pro.iot.entity.IotVideoRestreamTask;
 import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotGatewayEndpointMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotProductMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotProductSubModelMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotProtocolCodecMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotRouteRuleMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotRuleTriggerMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotScheduleTaskMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotThingModelMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotTraitTemplateMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotVideoRestreamTaskMapper;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,8 +64,56 @@ public class IotProductService {
     @Autowired(required = false)
     private IotProductMediaService mediaService;
 
+    @Autowired(required = false)
+    private IotGatewayEndpointMapper gatewayEndpointMapper;
+
+    @Autowired(required = false)
+    private IotVideoRestreamTaskMapper videoRestreamTaskMapper;
+
+    @Autowired(required = false)
+    private IotProductSubModelMapper productSubModelMapper;
+
+    @Autowired(required = false)
+    private IotRuleTriggerMapper ruleTriggerMapper;
+
+    @Autowired(required = false)
+    private IotScheduleTaskMapper scheduleTaskMapper;
+
+    @Autowired(required = false)
+    private IotRouteRuleMapper routeRuleMapper;
+
+    @Autowired(required = false)
+    private IotProtocolCodecMapper protocolCodecMapper;
+
     void setMediaService(IotProductMediaService mediaService) {
         this.mediaService = mediaService;
+    }
+
+    void setCleanupMappers(IotGatewayEndpointMapper gatewayEndpointMapper,
+                           IotVideoRestreamTaskMapper videoRestreamTaskMapper,
+                           IotProductSubModelMapper productSubModelMapper,
+                           IotRuleTriggerMapper ruleTriggerMapper,
+                           IotScheduleTaskMapper scheduleTaskMapper,
+                           IotRouteRuleMapper routeRuleMapper,
+                           IotProtocolCodecMapper protocolCodecMapper) {
+        this.gatewayEndpointMapper = gatewayEndpointMapper;
+        this.videoRestreamTaskMapper = videoRestreamTaskMapper;
+        this.productSubModelMapper = productSubModelMapper;
+        this.ruleTriggerMapper = ruleTriggerMapper;
+        this.scheduleTaskMapper = scheduleTaskMapper;
+        this.routeRuleMapper = routeRuleMapper;
+        this.protocolCodecMapper = protocolCodecMapper;
+    }
+
+    private static void validateNodeTypeAndProtocol(String nodeType, String protocolType, boolean isCreate) {
+        String normNode = StringUtils.upperCase(StringUtils.defaultIfBlank(nodeType, "DIRECT").trim());
+        String normProto = StringUtils.upperCase(StringUtils.defaultIfBlank(protocolType, "VLS_MQTT_V3").trim());
+        if (isCreate && "SERIAL".equals(normProto)) {
+            throw new ServiceException("不再支持新建 SERIAL 协议模型，串口传感器请使用 MODBUS_RTU（经串口服务器透传）", 400);
+        }
+        if ("GATEWAY".equals(normNode) && ("GB28181".equals(normProto) || "RTSP".equals(normProto))) {
+            throw new ServiceException("网关主设备不支持直接选择 " + normProto + " 协议，请改用联网主设备或通过子设备接入", 400);
+        }
     }
 
     private IotProduct resolveView(IotProduct product) {
@@ -181,8 +243,11 @@ public class IotProductService {
         product.setName(checkedName(input.getName()));
         product.setVendor(StringUtils.defaultIfBlank(input.getVendor(), "VLStream"));
         applyCatalogueFields(product, input);
-        product.setNodeType(StringUtils.defaultIfBlank(input.getNodeType(), "DIRECT"));
-        product.setProtocolType(StringUtils.defaultIfBlank(input.getProtocolType(), "VLS_MQTT_V3"));
+        String nodeType = StringUtils.defaultIfBlank(input.getNodeType(), "DIRECT");
+        String protocolType = StringUtils.defaultIfBlank(input.getProtocolType(), "VLS_MQTT_V3");
+        validateNodeTypeAndProtocol(nodeType, protocolType, true);
+        product.setNodeType(nodeType);
+        product.setProtocolType(protocolType);
         product.setDataFormat(StringUtils.defaultIfBlank(input.getDataFormat(), "TSL_JSON"));
         List<String> traitCodes = parseTraitCodes(input.getTraitCodesJson());
         product.setTraitCodesJson(JSONUtil.toJsonStr(traitCodes));
@@ -278,6 +343,9 @@ public class IotProductService {
         if (StringUtils.isNotBlank(patch.getProtocolType())) {
             existing.setProtocolType(patch.getProtocolType().trim());
         }
+        if (StringUtils.isNotBlank(patch.getNodeType()) || StringUtils.isNotBlank(patch.getProtocolType())) {
+            validateNodeTypeAndProtocol(existing.getNodeType(), existing.getProtocolType(), false);
+        }
         if (StringUtils.isNotBlank(patch.getDataFormat())) {
             existing.setDataFormat(patch.getDataFormat().trim());
         }
@@ -309,7 +377,64 @@ public class IotProductService {
         if (activeDevices != null && activeDevices > 0) {
             throw new ServiceException("该设备模型下仍有 " + activeDevices + " 台设备，请先清理设备后再删除", 400);
         }
-        productMapper.deleteById(existing.getId());
+        String pid = existing.getId();
+        if (gatewayEndpointMapper != null) {
+            Long runningGateways = gatewayEndpointMapper.selectCount(new LambdaQueryWrapper<IotGatewayEndpoint>()
+                    .eq(IotGatewayEndpoint::getTenantId, tenantId)
+                    .eq(IotGatewayEndpoint::getProductId, pid)
+                    .eq(IotGatewayEndpoint::getStatus, "RUNNING")
+                    .eq(IotGatewayEndpoint::getDelFlag, "0"));
+            if (runningGateways != null && runningGateways > 0) {
+                throw new ServiceException("请先停止运行中的协议采集/监听配置再删除模型", 409);
+            }
+        }
+        if (videoRestreamTaskMapper != null) {
+            Long pushingRestreams = videoRestreamTaskMapper.selectCount(new LambdaQueryWrapper<IotVideoRestreamTask>()
+                    .eq(IotVideoRestreamTask::getTenantId, tenantId)
+                    .eq(IotVideoRestreamTask::getProductId, pid)
+                    .eq(IotVideoRestreamTask::getStatus, "PUSHING")
+                    .eq(IotVideoRestreamTask::getDelFlag, "0"));
+            if (pushingRestreams != null && pushingRestreams > 0) {
+                throw new ServiceException("请先停止推流中的转推任务再删除模型", 409);
+            }
+        }
+        if (gatewayEndpointMapper != null) {
+            gatewayEndpointMapper.delete(new LambdaQueryWrapper<IotGatewayEndpoint>()
+                    .eq(IotGatewayEndpoint::getTenantId, tenantId)
+                    .eq(IotGatewayEndpoint::getProductId, pid));
+        }
+        if (videoRestreamTaskMapper != null) {
+            videoRestreamTaskMapper.delete(new LambdaQueryWrapper<IotVideoRestreamTask>()
+                    .eq(IotVideoRestreamTask::getTenantId, tenantId)
+                    .eq(IotVideoRestreamTask::getProductId, pid));
+        }
+        if (ruleTriggerMapper != null) {
+            ruleTriggerMapper.delete(new LambdaQueryWrapper<IotRuleTrigger>()
+                    .eq(IotRuleTrigger::getTenantId, tenantId)
+                    .eq(IotRuleTrigger::getProductId, pid));
+        }
+        if (scheduleTaskMapper != null) {
+            scheduleTaskMapper.delete(new LambdaQueryWrapper<IotScheduleTask>()
+                    .eq(IotScheduleTask::getTenantId, tenantId)
+                    .eq(IotScheduleTask::getProductId, pid));
+        }
+        if (routeRuleMapper != null) {
+            routeRuleMapper.delete(new LambdaQueryWrapper<IotRouteRule>()
+                    .eq(IotRouteRule::getTenantId, tenantId)
+                    .eq(IotRouteRule::getProductId, pid));
+        }
+        if (protocolCodecMapper != null) {
+            protocolCodecMapper.delete(new LambdaQueryWrapper<IotProtocolCodec>()
+                    .eq(IotProtocolCodec::getTenantId, tenantId)
+                    .eq(IotProtocolCodec::getProductId, pid));
+        }
+        if (productSubModelMapper != null) {
+            productSubModelMapper.delete(new LambdaQueryWrapper<IotProductSubModel>()
+                    .eq(IotProductSubModel::getTenantId, tenantId)
+                    .and(w -> w.eq(IotProductSubModel::getParentProductId, pid)
+                            .or().eq(IotProductSubModel::getSubProductId, pid)));
+        }
+        productMapper.deleteById(pid);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -361,10 +486,19 @@ public class IotProductService {
 
     @Transactional(rollbackFor = Exception.class)
     public IotProduct saveAsTemplate(String productId) {
+        return saveAsTemplate(productId, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public IotProduct saveAsTemplate(String productId, String versionSource) {
         String tenantId = ProAuthContext.requireTenantId();
         IotProduct source = requireOwnedProduct(productId, tenantId);
         String name = StringUtils.left(source.getName(), 121) + "（物模型模板）";
-        return copyModel(source, tenantId, name, resolveEffectiveTslJson(source.getId(), tenantId), true);
+        boolean useDraft = "DRAFT".equalsIgnoreCase(StringUtils.trimToEmpty(versionSource));
+        String tslJson = useDraft
+                ? resolveLatestTslJson(source.getId(), tenantId)
+                : resolveEffectiveTslJson(source.getId(), tenantId);
+        return copyModel(source, tenantId, name, tslJson, true);
     }
 
     private IotProduct clonePlaza(String uid, String customName, boolean subDevice) {
@@ -379,6 +513,9 @@ public class IotProductService {
         for (String key : new String[]{"properties", "events", "services"}) {
             if (!(detail.get(key) instanceof JSONArray)) throw new ServiceException("物模型定义不完整", 400);
             tsl.set(key, detail.getJSONArray(key));
+        }
+        if (detail.get("viewConfig") instanceof JSONObject) {
+            tsl.set("viewConfig", detail.getJSONObject("viewConfig"));
         }
         IotTemplateProtocolService.checkPortable(source.getName(), source.getProductKey(), uid, source.getTemplateVersion());
         source.setSourceDeploymentUid(uid);
@@ -490,7 +627,11 @@ public class IotProductService {
         String tenantId = ProAuthContext.requireTenantId();
         // Serialize draft edits and publication before reading the latest version.
         IotProduct product = requireOwnedProduct(productId, tenantId, true);
+        List<String> previousTraitsBeforePatch = parseTraitCodes(product.getTraitCodesJson());
         if (patch != null) {
+            if (traitCodes != null) {
+                patch.setTraitCodesJson(null);
+            }
             applyProductPatch(product, patch);
             normalizeMediaFields(product);
         }
@@ -508,11 +649,10 @@ public class IotProductService {
             }
             tslValidator.normalizeAndValidateTsl(latest.getTslJson());
         } else {
-            List<String> previousTraits = parseTraitCodes(product.getTraitCodesJson());
-            List<String> traits = traitCodes != null ? traitCodes : previousTraits;
+            List<String> traits = traitCodes != null ? traitCodes : parseTraitCodes(product.getTraitCodesJson());
             // Only merge newly added traits so user-deleted properties/events/services are never resurrected on save/publish.
             List<String> addedTraits = new ArrayList<String>();
-            Set<String> prevSet = new HashSet<String>(previousTraits);
+            Set<String> prevSet = new HashSet<String>(previousTraitsBeforePatch);
             for (String code : traits) {
                 if (!prevSet.contains(code)) {
                     addedTraits.add(code);
@@ -581,73 +721,286 @@ public class IotProductService {
     }
 
     public Map<String, Object> generateIntegrationDoc(String productId) {
+        return generateIntegrationDoc(productId, null);
+    }
+
+    public Map<String, Object> generateIntegrationDoc(String productId, String requestedProtocol) {
         String tenantId = ProAuthContext.requireTenantId();
         IotProduct product = requireOwnedProduct(productId, tenantId);
         String tslJson = resolveEffectiveTslJson(product.getId(), tenantId);
         JSONObject tsl = tslValidator.normalizeAndValidateTsl(tslJson);
 
-        JSONObject sampleProps = new JSONObject();
-        JSONArray props = tsl.getJSONArray("properties");
-        for (int i = 0; i < props.size(); i++) {
-            JSONObject p = props.getJSONObject(i);
-            String dt = p.getStr("dataType");
-            if ("BOOL".equals(dt)) sampleProps.set(p.getStr("identifier"), true);
-            else if ("INT".equals(dt)) sampleProps.set(p.getStr("identifier"), 1);
-            else if ("DOUBLE".equals(dt) || "FLOAT".equals(dt) || "NUMERIC".equals(dt)) sampleProps.set(p.getStr("identifier"), 25.5);
-            else sampleProps.set(p.getStr("identifier"), "sample");
-        }
-        String protocol = StringUtils.upperCase(StringUtils.defaultIfBlank(product.getProtocolType(), "VLS_MQTT_V3"));
+        JSONObject sampleProps = buildCompliantSampleProperties(tsl.getJSONArray("properties"));
+        String modelProtocol = normalizeDocProtocol(product.getProtocolType());
+        String protocol = StringUtils.isNotBlank(requestedProtocol)
+                ? normalizeDocProtocol(requestedProtocol)
+                : modelProtocol;
+        boolean isModelProtocol = protocol.equals(modelProtocol);
         String nowIso = java.time.Instant.now().toString();
+
+        List<Map<String, Object>> details = new ArrayList<Map<String, Object>>();
         JSONObject sampleEnvelope = new JSONObject();
+        JSONObject rawSampleEnvelope = null;
+        String samplePayloadTitle = "上报报文示例";
+        String transportMode;
+        String directionSupport;
+        String luaCodecNote;
+
         StringBuilder md = new StringBuilder();
         md.append("# ").append(product.getName()).append("（").append(product.getProductKey()).append("）接入对接文档\n\n");
         md.append("- 节点类型：`").append(product.getNodeType()).append("`\n");
-        md.append("- 接入协议：`").append(protocol).append("`\n");
+        md.append("- 当前预览协议：`").append(protocol).append("`\n");
+        if (!isModelProtocol) {
+            md.append("- 本模型当前配置协议：`").append(modelProtocol).append("`\n");
+        }
 
         Map<String, Object> doc = new LinkedHashMap<String, Object>();
         doc.put("productKey", product.getProductKey());
         doc.put("productName", product.getName());
+        doc.put("nodeType", product.getNodeType());
+        doc.put("modelProtocolType", modelProtocol);
         doc.put("protocolType", protocol);
+        doc.put("isModelProtocol", isModelProtocol);
 
         if ("HTTP_JSON".equals(protocol)) {
+            transportMode = "HTTP POST 上报";
+            directionSupport = "仅上行上报（不支持平台主动下行）";
+            luaCodecNote = "启用上行解释器时，请求头传 X-Payload-Format: HEX 或文本，后端自动经 Lua 沙箱解码。";
             sampleEnvelope.set("properties", sampleProps);
-            md.append("- HTTP 上报接口：`POST {origin}/vls/iot/ingest/http/{deviceId}`\n");
-            md.append("- 认证请求头：`X-Device-Secret: <device-secret>` 或 `X-Device-Proof: <tenant-binding-proof>`\n\n");
-            md.append("## 请求体示例\n\n```json\n").append(JSONUtil.toJsonPrettyStr(sampleEnvelope)).append("\n```\n");
+            rawSampleEnvelope = new JSONObject();
+            rawSampleEnvelope.set("headers", new JSONObject()
+                    .set("X-Device-Secret", "<注册设备时一次性返回的设备密钥>")
+                    .set("X-Payload-Format", "HEX"));
+            rawSampleEnvelope.set("body", "55 00 01 09 02 58 DD 7A");
+            details.add(docRow("接入协议", "HTTP (HTTP_JSON)", true));
+            details.add(docRow("HTTP 上报接口", "POST {origin}/vls/iot/ingest/http/{deviceId}", true));
+            details.add(docRow("认证请求头", "X-Device-Secret: <设备密钥> 或 X-Device-Proof: <绑定证明>", true));
+            details.add(docRow("原始报文头", "X-Payload-Format: HEX（仅在启用 Lua 上行解释器时使用）", true));
+            details.add(docRow("下行控制能力", directionSupport, false));
             doc.put("httpEndpoint", "/vls/iot/ingest/http/{deviceId}");
-        } else if ("UDP".equals(protocol) || "TCP".equals(protocol) || "TCP_JSON".equals(protocol) || "COAP".equals(protocol)) {
+            md.append("- HTTP 上报接口：`POST {origin}/vls/iot/ingest/http/{deviceId}`\n");
+            md.append("- 认证请求头：`X-Device-Secret: <设备密钥>` 或 `X-Device-Proof: <绑定证明>`\n");
+            md.append("- 原始报文解析：传 `X-Payload-Format: HEX` 后经 Lua 沙箱解码\n\n");
+            md.append("## JSON 请求体示例\n\n```json\n").append(JSONUtil.toJsonPrettyStr(sampleEnvelope)).append("\n```\n");
+        } else if ("UDP".equals(protocol)) {
+            transportMode = "UDP 数据报监听";
+            directionSupport = "仅上行接收（无主动下行通道）";
+            luaCodecNote = "请在「业务 → 记录 → From → 协议接入配置」启动 UDP 监听端口并绑定上行 Lua 解释器。";
             sampleEnvelope.set("deviceId", "<your-device-id>");
             sampleEnvelope.set("properties", sampleProps);
-            String transport = "COAP".equals(protocol) ? "CoAP POST /iot/{deviceId}/telemetry"
-                    : ("UDP".equals(protocol) ? "UDP 数据报监听端口（在网关配置中启动）" : "TCP 长连接监听端口（在网关配置中启动）");
-            md.append("- 接入方式：`").append(transport).append("`\n\n");
-            md.append("## JSON 报文示例（或使用协议编解码器解析二进制/TAG帧）\n\n```json\n")
-                    .append(JSONUtil.toJsonPrettyStr(sampleEnvelope)).append("\n```\n");
-        } else if ("MODBUS_TCP".equals(protocol) || "MODBUS_RTU".equals(protocol) || "SNMP".equals(protocol)) {
+            samplePayloadTitle = "UDP JSON 报文示例（二进制/标签帧请绑定 Lua 解释器）";
+            details.add(docRow("接入协议", "UDP 数据报", true));
+            details.add(docRow("接入方式", "在「协议接入配置」创建并启动 UDP 监听实例", false));
+            details.add(docRow("数据格式", "支持 JSON（含 deviceId/properties）或自定义 HEX/ASCII 帧（经 Lua 沙箱解码）", false));
+            details.add(docRow("下行控制能力", directionSupport, false));
+            md.append("- 接入方式：在「业务 → 记录 → From → 协议接入配置」启动 UDP 监听实例\n");
+            md.append("## JSON 报文示例\n\n```json\n").append(JSONUtil.toJsonPrettyStr(sampleEnvelope)).append("\n```\n");
+        } else if ("TCP".equals(protocol) || "TCP_JSON".equals(protocol)) {
+            transportMode = "TCP 长连接监听";
+            directionSupport = "上行接收（平台主动下行暂未接入 TCP 长连接）";
+            luaCodecNote = "支持按分帧符切包；启用上行 Lua 解释器时先解码 payload 再入库。";
+            if ("TCP_JSON".equals(protocol)) {
+                sampleEnvelope.set("deviceId", "<your-device-id>");
+                sampleEnvelope.putAll(sampleProps);
+                samplePayloadTitle = "TCP JSON 单行报文示例（默认换行符分帧）";
+            } else {
+                sampleEnvelope.set("deviceId", "<your-device-id>");
+                sampleEnvelope.set("payload", "55 00 01 09 02 58 DD 7A");
+                samplePayloadTitle = "TCP 包裹示例（或直接发送裸 HEX/ASCII 帧给绑定的 Lua 解释器）";
+            }
+            details.add(docRow("接入协议", protocol, true));
+            details.add(docRow("接入方式", "在「协议接入配置」创建并启动 TCP 监听实例（可配置端口与分帧符）", false));
+            details.add(docRow("设备识别", "绑定默认设备，或在 JSON 帧内携带 deviceId 字段", false));
+            details.add(docRow("下行控制能力", directionSupport, false));
+            md.append("- 接入方式：在「协议接入配置」创建并启动 TCP 监听实例\n");
+            md.append("## 报文示例\n\n```json\n").append(JSONUtil.toJsonPrettyStr(sampleEnvelope)).append("\n```\n");
+        } else if ("COAP".equals(protocol)) {
+            transportMode = "CoAP 服务监听";
+            directionSupport = "仅上行接收（不支持平台主动下行）";
+            luaCodecNote = "在「协议接入配置」启动 CoAP 监听实例，可绑定 Lua 上行解释器。";
+            sampleEnvelope.putAll(sampleProps);
+            samplePayloadTitle = "CoAP 请求体示例（顶层属性 JSON 或交由 Lua 解码）";
+            details.add(docRow("接入协议", "CoAP", true));
+            details.add(docRow("资源路径", "coap://{host}:{port}/iot/{deviceId}/telemetry", true));
+            details.add(docRow("接入方式", "在「协议接入配置」创建并启动 CoAP 监听实例", false));
+            details.add(docRow("下行控制能力", directionSupport, false));
+            md.append("- 资源路径：`coap://{host}:{port}/iot/{deviceId}/telemetry`\n");
+            md.append("## JSON 报文示例\n\n```json\n").append(JSONUtil.toJsonPrettyStr(sampleEnvelope)).append("\n```\n");
+        } else if ("MODBUS_TCP".equals(protocol) || "MODBUS_RTU".equals(protocol) || "MODBUS".equals(protocol)) {
+            transportMode = "主动轮询采集（TCP/IP Socket）";
+            directionSupport = "支持已授权可写寄存器的手动属性下发（FC05/06/15/16）";
+            luaCodecNote = "Modbus 采用寄存器点位表直解，不使用 Lua 报文解释器。";
             sampleEnvelope.set("properties", sampleProps);
-            md.append("- 接入方式：`平台主动轮询（请在网关配置中填写点位/OID映射并启动）`\n");
-            md.append("- 控制说明：`").append("SNMP".equals(protocol) ? "SNMP v1/v2c 当前为只读采集，不支持下行写入" : "Modbus 仅支持已授权可写寄存器的手动属性下发").append("`\n\n");
+            samplePayloadTitle = "点表解析后的物模型属性示例";
+            details.add(docRow("接入协议", protocol, true));
+            details.add(docRow("接入方式", "MODBUS_RTU".equals(protocol)
+                    ? "网络透传 RTU（通过串口服务器/DTU 将 RS485 转为 TCP 地址后轮询）"
+                    : "在「协议接入配置」配置主机、端口、单元 ID 与寄存器点表并启动轮询", false));
+            details.add(docRow("读功能码", "FC01 / FC02 / FC03 / FC04（支持 16/32 位整数、FLOAT32 与 ABCD/BADC/CDAB/DCBA）", false));
+            details.add(docRow("写控制能力", directionSupport, false));
+            md.append("- 接入方式：`").append("MODBUS_RTU".equals(protocol) ? "串口服务器 TCP 透传 Modbus RTU" : "Modbus TCP 主动轮询").append("`\n");
+            md.append("- 写控制说明：").append(directionSupport).append("\n\n");
             md.append("## 解析后属性示例\n\n```json\n").append(JSONUtil.toJsonPrettyStr(sampleEnvelope)).append("\n```\n");
+        } else if ("SNMP".equals(protocol)) {
+            transportMode = "SNMP v1/v2c UDP 主动轮询";
+            directionSupport = "仅只读采集（不支持 SNMP SET 下行写入）";
+            luaCodecNote = "SNMP 采用 OID 点表直解，不使用 Lua 报文解释器。";
+            sampleEnvelope.set("properties", sampleProps);
+            samplePayloadTitle = "OID 映射解析后的物模型属性示例";
+            details.add(docRow("接入协议", "SNMP (v1 / v2c GET)", true));
+            details.add(docRow("接入方式", "在「协议接入配置」填写目标地址、端口（默认 161）、Community 与 OID 点表并启动轮询", false));
+            details.add(docRow("安全说明", "团体名加密存储，编辑时仅返回配置状态", false));
+            details.add(docRow("下行控制能力", directionSupport, false));
+            md.append("- 接入方式：SNMP v1/v2c UDP GET 主动轮询（默认 161）\n");
+            md.append("- 控制说明：").append(directionSupport).append("\n\n");
+            md.append("## 解析后属性示例\n\n```json\n").append(JSONUtil.toJsonPrettyStr(sampleEnvelope)).append("\n```\n");
+        } else if ("SERIAL".equals(protocol)) {
+            transportMode = "需串口服务器 / 边缘采集盒透传";
+            directionSupport = "视下游透传协议而定（云端无法直接打开现场 COM 口）";
+            luaCodecNote = "推荐使用串口服务器将 RS485/RS232 转为 Modbus RTU 或 TCP 监听，再结合 Lua 解释器解析。";
+            sampleEnvelope.set("note", "请通过串口服务器或边缘采集盒转为 TCP / Modbus RTU 网络接入");
+            sampleEnvelope.set("properties", sampleProps);
+            samplePayloadTitle = "透传解析后属性示例";
+            details.add(docRow("接入协议", "SERIAL（历史串口参考标识）", true));
+            details.add(docRow("真实接入方式", "云端无法直连本机 COM 串口；请使用串口服务器转为 Modbus RTU 或 TCP 透传后在「协议接入配置」启动", false));
+            if (StringUtils.isNotBlank(product.getSerialParams())) {
+                details.add(docRow("模型串口参考参数", product.getSerialParams(), true));
+            }
+            details.add(docRow("下行控制能力", directionSupport, false));
+            md.append("- 接入说明：云端无法直连现场 COM 串口，请通过串口服务器转为 Modbus RTU 或 TCP 透传接入。\n");
+        } else if ("GB28181".equals(protocol) || "RTSP".equals(protocol) || "ONVIF".equals(protocol) || "RTMP".equals(protocol)) {
+            transportMode = "音视频媒体平面（WVP / ZLMediaKit）";
+            directionSupport = "GB28181/ONVIF 视 WVP 注册能力支持云台与点播；控制与媒体流分离";
+            luaCodecNote = "音视频媒体流不经过消息通道和 Lua 报文解释器。";
+            sampleEnvelope.set("protocol", protocol);
+            sampleEnvelope.set("mediaNote", "请前往「业务 → 音视频」查看真实 ZLMediaKit 状态、绑定通道与转推任务，或在「设备管理 → 视频源」接入");
+            samplePayloadTitle = "媒体接入说明";
+            details.add(docRow("接入协议", protocol, true));
+            details.add(docRow("媒体平面", "WVP 国标信令 / ZLMediaKit 流媒体服务（实时状态见「业务 → 音视频」）", false));
+            details.add(docRow("级联与录像", "国标级联配置入口：/gbmanger/platform；连续录像与云存储入口：/service-mall/cloud-storage", false));
+            details.add(docRow("消息通道说明", "实时视频帧不走 MQTT/HTTP 上报，控制与状态分离", false));
+            md.append("- 媒体协议：`").append(protocol).append("`，实时状态请在「业务 → 音视频」查看。\n");
+            md.append("- 国标级联：`/gbmanger/platform`；云存储录像：`/service-mall/cloud-storage`\n");
         } else {
+            transportMode = "VLStream MQTT v3.0 统一总线";
+            directionSupport = "支持双向（property.set / service.invoke / 影子同步 / 下行 Lua 编码）";
+            luaCodecNote = "支持 raw.report 或 property.report(rawHex) 走 Lua 上行解码；启用下行 Lua 编码器时自动附带 encodedHex/encodedText。";
             sampleEnvelope.set("protocolVersion", "3.0");
             sampleEnvelope.set("messageId", "msg-uuid-001");
             sampleEnvelope.set("deviceId", "<your-device-id>");
             sampleEnvelope.set("tenantId", tenantId);
-            sampleEnvelope.set("tenantBindingProof", "<hmac-sha256-signature>");
+            sampleEnvelope.set("tenantBindingProof", "<注册设备时一次性返回的绑定证明>");
             sampleEnvelope.set("action", "property.report");
             sampleEnvelope.set("sentAt", nowIso);
             sampleEnvelope.set("data", sampleProps);
-            md.append("- 上行 Topic：`vlstream/v3.0/dev/{deviceId}/up`\n");
-            md.append("- 下行 Topic：`vlstream/v3.0/dev/{deviceId}/down`\n\n");
-            md.append("## 上报报文示例（property.report）\n\n```json\n")
-                    .append(JSONUtil.toJsonPrettyStr(sampleEnvelope)).append("\n```\n");
+            rawSampleEnvelope = new JSONObject()
+                    .set("protocolVersion", "3.0")
+                    .set("messageId", "msg-raw-001")
+                    .set("deviceId", "<your-device-id>")
+                    .set("tenantId", tenantId)
+                    .set("tenantBindingProof", "<注册设备时一次性返回的绑定证明>")
+                    .set("action", "raw.report")
+                    .set("sentAt", nowIso)
+                    .set("data", new JSONObject().set("payloadFormat", "HEX").set("payload", "55 00 01 09 02 58 DD 7A"));
+            samplePayloadTitle = "MQTT v3.0 属性上报示例（property.report）";
+            details.add(docRow("接入协议", "VLS_MQTT_V2".equals(protocol) ? "VLStream MQTT (v2.2 兼容)" : "VLStream MQTT (v3.0)", true));
+            details.add(docRow("上行 Topic (v3.0)", "vlstream/v3.0/dev/{deviceId}/up", true));
+            details.add(docRow("下行 Topic (v3.0)", "vlstream/v3.0/dev/{deviceId}/down", true));
+            details.add(docRow("向下兼容 Topic (v2.2)", "vlstream/v2.2/dev/{deviceId}/bus", true));
+            details.add(docRow("设备认证方式", "注册设备时一次性发放的 deviceSecret / tenantBindingProof（非 ProductKey）", false));
+            details.add(docRow("原始报文与文件上报", "action 支持 raw.report（Lua 解码）及 file.report / event.post(attachments) 图片附件入库", false));
             doc.put("upTopic", "vlstream/v3.0/dev/{deviceId}/up");
             doc.put("downTopic", "vlstream/v3.0/dev/{deviceId}/down");
+            md.append("- 上行 Topic：`vlstream/v3.0/dev/{deviceId}/up`\n");
+            md.append("- 下行 Topic：`vlstream/v3.0/dev/{deviceId}/down`\n");
+            md.append("- 认证说明：请使用注册设备时一次性发放的 `tenantBindingProof` / `deviceSecret`（`ProductKey` 仅作模型标识）\n\n");
+            md.append("## 上报报文示例（property.report）\n\n```json\n")
+                    .append(JSONUtil.toJsonPrettyStr(sampleEnvelope)).append("\n```\n");
+            md.append("\n## 原始报文示例（raw.report · Lua 解码）\n\n```json\n")
+                    .append(JSONUtil.toJsonPrettyStr(rawSampleEnvelope)).append("\n```\n");
         }
+
+        details.add(docRow("模型标识（ProductKey）", product.getProductKey() + "（仅标识模型，非单设备密钥）", true));
+        doc.put("transportMode", transportMode);
+        doc.put("directionSupport", directionSupport);
+        doc.put("luaCodecNote", luaCodecNote);
+        doc.put("details", details);
+        doc.put("samplePayloadTitle", samplePayloadTitle);
         doc.put("samplePayload", sampleEnvelope);
+        if (rawSampleEnvelope != null) {
+            doc.put("rawSamplePayload", rawSampleEnvelope);
+        }
         doc.put("tsl", tsl);
         doc.put("markdown", md.toString());
         return doc;
+    }
+
+    private static Map<String, Object> docRow(String label, String value, boolean code) {
+        Map<String, Object> row = new LinkedHashMap<String, Object>();
+        row.put("label", label);
+        row.put("value", value);
+        row.put("code", code);
+        return row;
+    }
+
+    private static String normalizeDocProtocol(String raw) {
+        String code = StringUtils.upperCase(StringUtils.trimToEmpty(raw), java.util.Locale.ROOT);
+        if (code.isEmpty() || "MQTT".equals(code)) return "VLS_MQTT_V3";
+        if ("VLS_MQTT_V2".equals(code)) return "VLS_MQTT_V2";
+        if ("HTTP".equals(code)) return "HTTP_JSON";
+        if ("MB_TCP".equals(code)) return "MODBUS_TCP";
+        if ("MB_RTU".equals(code)) return "MODBUS_RTU";
+        if ("TCP_RAW".equals(code)) return "TCP";
+        return code;
+    }
+
+    private static JSONObject buildCompliantSampleProperties(JSONArray props) {
+        JSONObject sampleProps = new JSONObject();
+        if (props == null) {
+            return sampleProps;
+        }
+        for (int i = 0; i < props.size(); i++) {
+            JSONObject p = props.getJSONObject(i);
+            String id = p.getStr("identifier");
+            if (StringUtils.isBlank(id)) continue;
+            String dt = StringUtils.upperCase(StringUtils.defaultString(p.getStr("dataType")), java.util.Locale.ROOT);
+            JSONObject specs = p.getJSONObject("specs");
+            if ("BOOL".equals(dt)) {
+                sampleProps.set(id, true);
+            } else if ("ENUM".equals(dt)) {
+                JSONObject enumMap = specs == null ? null : specs.getJSONObject("enumMap");
+                if (enumMap != null && !enumMap.isEmpty()) {
+                    sampleProps.set(id, enumMap.keySet().iterator().next());
+                } else {
+                    sampleProps.set(id, "0");
+                }
+            } else if ("INT".equals(dt)) {
+                double val = 1D;
+                if (specs != null) {
+                    Double min = specs.getDouble("min");
+                    Double max = specs.getDouble("max");
+                    if (min != null && max != null) val = Math.round((min + max) / 2.0D);
+                    else if (min != null && val < min) val = Math.ceil(min);
+                    else if (max != null && val > max) val = Math.floor(max);
+                }
+                sampleProps.set(id, (long) val);
+            } else if ("DOUBLE".equals(dt) || "FLOAT".equals(dt) || "NUMERIC".equals(dt)) {
+                double val = 25.5D;
+                if (specs != null) {
+                    Double min = specs.getDouble("min");
+                    Double max = specs.getDouble("max");
+                    if (min != null && max != null) val = Math.round(((min + max) / 2.0D) * 10.0D) / 10.0D;
+                    else if (min != null && val < min) val = min;
+                    else if (max != null && val > max) val = max;
+                }
+                sampleProps.set(id, val);
+            } else if ("JSON".equals(dt)) {
+                sampleProps.set(id, new JSONObject());
+            } else {
+                sampleProps.set(id, "sample");
+            }
+        }
+        return sampleProps;
     }
 
     public IotProduct requireOwnedProduct(String productId, String tenantId) {

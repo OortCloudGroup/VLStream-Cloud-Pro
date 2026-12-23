@@ -1,9 +1,11 @@
 package com.ruoyi.vlstream.pro.iot.entity;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 
@@ -29,6 +31,12 @@ public class IotDevice {
     private String tenantBindingProof;
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String deviceSecretEnc;
+    @TableField(exist = false)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String issuedDeviceSecret;
+    @TableField(exist = false)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String issuedBindingProof;
     private String externalAdapterRefJson;
     private Double longitude;
     private Double latitude;

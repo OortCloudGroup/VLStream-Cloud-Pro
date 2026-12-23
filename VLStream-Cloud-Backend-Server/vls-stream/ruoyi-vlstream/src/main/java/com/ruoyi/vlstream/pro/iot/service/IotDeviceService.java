@@ -13,12 +13,15 @@ import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
 import com.ruoyi.vlstream.pro.iot.entity.IotDeviceCommandLog;
 import com.ruoyi.vlstream.pro.iot.entity.IotDeviceShadow;
 import com.ruoyi.vlstream.pro.iot.entity.IotProduct;
+import com.ruoyi.vlstream.pro.iot.entity.IotProductSubModel;
 import com.ruoyi.vlstream.pro.iot.entity.IotThingModel;
 import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceCommandLogMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceShadowMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotProductMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotProductSubModelMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotThingModelMapper;
+import com.ruoyi.vlstream.pro.iot.store.IotTelemetryStore;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
@@ -62,6 +65,20 @@ public class IotDeviceService {
 
     @Autowired(required = false)
     private IotProductSubModelService productSubModelService;
+
+    @Autowired(required = false)
+    private IotProductSubModelMapper productSubModelMapper;
+
+    @Autowired(required = false)
+    private IotTelemetryStore telemetryStore;
+
+    void setProductSubModelMapper(IotProductSubModelMapper productSubModelMapper) {
+        this.productSubModelMapper = productSubModelMapper;
+    }
+
+    void setTelemetryStore(IotTelemetryStore telemetryStore) {
+        this.telemetryStore = telemetryStore;
+    }
 
     void setProductMapper(IotProductMapper productMapper) {
         this.productMapper = productMapper;
@@ -696,12 +713,14 @@ public class IotDeviceService {
             throw new ServiceException("设备ID已存在: " + deviceId, 409);
         }
 
-        String nodeType = StringUtils.defaultIfBlank(input.getNodeType(), product.getNodeType());
+        String nodeType = StringUtils.defaultIfBlank(product.getNodeType(),
+                StringUtils.defaultIfBlank(input.getNodeType(), "DIRECT"));
         String parentId = StringUtils.trimToNull(input.getParentGatewayDeviceId());
         if ("SUB_DEVICE".equalsIgnoreCase(nodeType) && parentId == null) {
             throw new ServiceException("子设备必须绑定所属主设备ID", 400);
         }
         if (parentId != null) {
+            validateSubModelBlueprint(tenantId, parentId, product);
             validateParentBinding(tenantId, deviceId, parentId, 1);
         }
 
@@ -744,6 +763,24 @@ public class IotDeviceService {
         shadow.setUpdatedAt(now);
         shadowMapper.insert(shadow);
 
+        // One-time plaintext credentials returned strictly on creation / rotation.
+        device.setIssuedDeviceSecret(secret);
+        device.setIssuedBindingProof(bindingProof);
+        return device;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public IotDevice rotateCredentials(String deviceId) {
+        String tenantId = ProAuthContext.requireTenantId();
+        IotDevice device = requireOwnedDevice(deviceId, tenantId);
+        String secret = UUID.randomUUID().toString().replace("-", "");
+        String bindingProof = computeBindingProof(device.getDeviceId(), tenantId, secret);
+        device.setDeviceSecretEnc(secret);
+        device.setTenantBindingProof(bindingProof);
+        device.setUpdateTime(new Date());
+        deviceMapper.updateById(device);
+        device.setIssuedDeviceSecret(secret);
+        device.setIssuedBindingProof(bindingProof);
         return device;
     }
 
@@ -754,12 +791,31 @@ public class IotDeviceService {
         IotDevice sub = requireOwnedDevice(subDeviceId, tenantId);
         int subtreeHeight = computeSubtreeHeight(tenantId, sub.getDeviceId());
         validateParentBinding(tenantId, sub.getDeviceId(), parent.getDeviceId(), subtreeHeight);
+        IotProduct subProduct = productService.requireOwnedProduct(sub.getProductId(), tenantId);
+        validateSubModelBlueprint(tenantId, parent.getDeviceId(), subProduct);
 
         Date now = new Date();
         sub.setParentGatewayDeviceId(parent.getDeviceId());
         sub.setUpdateTime(now);
         deviceMapper.updateById(sub);
         return sub;
+    }
+
+    private void validateSubModelBlueprint(String tenantId, String parentDeviceId, IotProduct childProduct) {
+        if (childProduct == null || !"SUB_DEVICE".equalsIgnoreCase(childProduct.getNodeType())) {
+            throw new ServiceException("只有子设备模型（SUB_DEVICE）的设备才能挂载到主设备下", 400);
+        }
+        if (productSubModelMapper == null) {
+            return;
+        }
+        IotDevice parent = requireOwnedDevice(parentDeviceId, tenantId);
+        Long linked = productSubModelMapper.selectCount(new LambdaQueryWrapper<IotProductSubModel>()
+                .eq(IotProductSubModel::getTenantId, tenantId)
+                .eq(IotProductSubModel::getParentProductId, parent.getProductId())
+                .eq(IotProductSubModel::getSubProductId, childProduct.getId()));
+        if (linked == null || linked == 0L) {
+            throw new ServiceException("子设备所属模型未在主设备模型的「挂载子设备」蓝图中配置，请先在设备模型编辑页添加该子设备模型", 400);
+        }
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -799,6 +855,14 @@ public class IotDeviceService {
         shadowMapper.delete(new LambdaQueryWrapper<IotDeviceShadow>()
                 .eq(IotDeviceShadow::getTenantId, tenantId)
                 .eq(IotDeviceShadow::getDeviceId, deviceId.trim()));
+        if (telemetryStore != null) {
+            telemetryStore.deleteDeviceHistory(tenantId, deviceId.trim());
+        }
+        if (commandLogMapper != null) {
+            commandLogMapper.delete(new LambdaQueryWrapper<IotDeviceCommandLog>()
+                    .eq(IotDeviceCommandLog::getTenantId, tenantId)
+                    .eq(IotDeviceCommandLog::getDeviceId, deviceId.trim()));
+        }
         deviceMapper.deleteById(existing.getId());
     }
 

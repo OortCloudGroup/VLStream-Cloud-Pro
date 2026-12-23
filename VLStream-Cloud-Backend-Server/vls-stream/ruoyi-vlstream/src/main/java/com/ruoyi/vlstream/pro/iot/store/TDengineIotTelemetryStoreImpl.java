@@ -204,4 +204,22 @@ public class TDengineIotTelemetryStoreImpl implements IotTelemetryStore {
         points.sort(Comparator.comparing(TelemetryPoint::getReportedAt).reversed());
         return points.subList(0, Math.min(points.size(), count));
     }
+
+    @Override
+    public void deleteDeviceHistory(String tenant, String device) {
+        if (!isConfigured() || StringUtils.isAnyBlank(tenant, device)) return;
+        try {
+            bootstrap();
+            sql("DROP TABLE IF EXISTS " + database + ".e_" + hash(tenant + "|" + device));
+            JSONArray tables = rows("SELECT tbname FROM " + database + ".telemetry_data WHERE tenant_id=" + identity(tenant) + " AND device_id=" + identity(device) + " GROUP BY tbname");
+            for (int index = 0; index < tables.size(); index++) {
+                String tb = tables.getJSONArray(index).getStr(0);
+                if (StringUtils.isNotBlank(tb) && tb.matches("[a-zA-Z0-9_]+")) {
+                    sql("DROP TABLE IF EXISTS " + database + "." + tb);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Best-effort cleanup so device deletion succeeds when TDengine is unreachable.
+        }
+    }
 }

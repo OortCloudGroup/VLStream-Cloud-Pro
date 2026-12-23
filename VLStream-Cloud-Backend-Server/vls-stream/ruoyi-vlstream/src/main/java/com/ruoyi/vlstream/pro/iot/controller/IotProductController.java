@@ -160,8 +160,9 @@ public class IotProductController {
 
     @SaCheckPermission("vls:iot:product:edit")
     @PostMapping("/{id}/save-as-template")
-    public R<?> saveAsTemplate(@PathVariable String id) {
-        return R.data(productService.saveAsTemplate(id));
+    public R<?> saveAsTemplate(@PathVariable String id,
+                               @RequestParam(required = false) String versionSource) {
+        return R.data(productService.saveAsTemplate(id, versionSource));
     }
 
     @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit", "vls:iot:device:view", "vls:iot:device:list", "vls:iot:device:edit"}, mode = SaMode.OR)
@@ -185,8 +186,9 @@ public class IotProductController {
 
     @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)
     @GetMapping("/{id}/doc")
-    public R<?> integrationDoc(@PathVariable String id) {
-        return R.data(productService.generateIntegrationDoc(id));
+    public R<?> integrationDoc(@PathVariable String id,
+                               @RequestParam(required = false) String protocolType) {
+        return R.data(productService.generateIntegrationDoc(id, protocolType));
     }
 
     @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)
@@ -199,6 +201,12 @@ public class IotProductController {
     @PostMapping("/{id}/restreams")
     public R<?> createRestream(@PathVariable String id, @RequestBody IotVideoRestreamTask body) {
         return R.data(videoTraitAdapter.createRestreamTask(id, body));
+    }
+
+    @SaCheckPermission("vls:iot:product:edit")
+    @PutMapping("/{id}/restreams/{taskId}")
+    public R<?> updateRestream(@PathVariable String id, @PathVariable String taskId, @RequestBody IotVideoRestreamTask body) {
+        return R.data(videoTraitAdapter.updateRestreamTask(id, taskId, body));
     }
 
     @SaCheckPermission("vls:iot:product:edit")

@@ -20,4 +20,7 @@ public interface IotTelemetryStore {
                                      Instant from, Instant to, int limit);
 
     List<TelemetryPoint> queryLatest(String tenantId, String deviceId, int limit);
+
+    default void deleteDeviceHistory(String tenantId, String deviceId) {
+    }
 }

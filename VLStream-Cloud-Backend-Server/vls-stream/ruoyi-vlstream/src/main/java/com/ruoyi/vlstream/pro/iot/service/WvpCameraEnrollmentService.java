@@ -164,6 +164,15 @@ public class WvpCameraEnrollmentService {
                 throw new ServiceException("目标产品不存在或是模板", 404);
             }
             if (!tenant.equals(product.getTenantId())) throw new ServiceException("无权导入到其他租户的产品", 403);
+            if ("SUB_DEVICE".equalsIgnoreCase(product.getNodeType())) {
+                throw new ServiceException("摄像机不能导入到子设备模型，请选择主设备或网关模型", 400);
+            }
+            String proto = StringUtils.upperCase(StringUtils.trimToEmpty(product.getProtocolType()), Locale.ROOT);
+            Set<String> industrial = new HashSet<>(Arrays.asList("SNMP", "MODBUS_TCP", "MODBUS_RTU", "MODBUS", "COAP", "SERIAL", "UDP", "TCP", "TCP_JSON"));
+            boolean hasVideoTrait = StringUtils.contains(StringUtils.defaultString(product.getTraitCodesJson()), "video_stream");
+            if (industrial.contains(proto) && !hasVideoTrait) {
+                throw new ServiceException("目标模型协议 (" + proto + ") 未声明视频流能力，请先选择视频协议模型或开通 video_stream 能力", 400);
+            }
         } else {
             product = cameraProduct(tenant);
         }
@@ -204,16 +213,18 @@ public class WvpCameraEnrollmentService {
                 device.setProductId(product.getId());
                 device.setProductKey(product.getProductKey());
                 device.setModelVersion(Math.max(1, Optional.ofNullable(product.getPublishedVersion()).orElse(1)));
-                device.setNodeType("DIRECT");
+                device.setNodeType(StringUtils.defaultIfBlank(product.getNodeType(), "DIRECT"));
                 device.setDelFlag("0");
                 device.setRevision(1);
                 device.setCreateTime(new Date());
                 device.setDeviceName(StringUtils.left(StringUtils.defaultIfBlank(text(row,"deviceName"), id),128));
+                initializeDeviceCredentials(device, tenant);
             } else if (reassignExisting && StringUtils.isNotBlank(targetProductId)
                     && !product.getId().equals(device.getProductId())) {
                 device.setProductId(product.getId());
                 device.setProductKey(product.getProductKey());
                 device.setModelVersion(Math.max(1, Optional.ofNullable(product.getPublishedVersion()).orElse(1)));
+                device.setNodeType(StringUtils.defaultIfBlank(product.getNodeType(), "DIRECT"));
                 reassigned++;
             }
             String nextStatus = normalizeOnlineStatus(text(row, "state"), fresh ? "UNKNOWN" : null);
@@ -425,8 +436,6 @@ public class WvpCameraEnrollmentService {
         }
 
         IotProduct product = cameraProduct(tenant);
-        String secret = UUID.randomUUID().toString().replace("-", "");
-        String bindingProof = IotDeviceService.computeBindingProof(cleanId, tenant, secret);
         Date now = new Date();
 
         ObjectNode ref = json.createObjectNode();
@@ -447,10 +456,9 @@ public class WvpCameraEnrollmentService {
         device.setProductKey(product.getProductKey());
         device.setModelVersion(Math.max(1, Optional.ofNullable(product.getPublishedVersion()).orElse(1)));
         device.setDeviceName(StringUtils.left(StringUtils.defaultIfBlank(deviceName, cleanId), 128));
-        device.setNodeType("DIRECT");
+        device.setNodeType(StringUtils.defaultIfBlank(product.getNodeType(), "DIRECT"));
         device.setOnlineStatus("UNKNOWN");
-        device.setTenantBindingProof(bindingProof);
-        device.setDeviceSecretEnc(secret);
+        initializeDeviceCredentials(device, tenant);
         device.setExternalAdapterRefJson(ref.toString());
         device.setRevision(1);
         device.setDelFlag("0");
@@ -470,6 +478,12 @@ public class WvpCameraEnrollmentService {
         shadow.setUpdatedAt(now);
         shadows.insert(shadow);
         return device;
+    }
+
+    private static void initializeDeviceCredentials(IotDevice device, String tenantId) {
+        String secret = UUID.randomUUID().toString().replace("-", "");
+        device.setDeviceSecretEnc(secret);
+        device.setTenantBindingProof(IotDeviceService.computeBindingProof(device.getDeviceId(), tenantId, secret));
     }
 
     private ObjectNode parseRefObject(String raw) {

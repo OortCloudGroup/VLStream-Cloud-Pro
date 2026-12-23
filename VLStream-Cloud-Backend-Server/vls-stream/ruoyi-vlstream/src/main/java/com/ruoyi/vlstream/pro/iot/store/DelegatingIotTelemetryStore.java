@@ -76,6 +76,14 @@ public class DelegatingIotTelemetryStore implements IotTelemetryStore {
     public List<TelemetryPoint> queryLatest(String tenant, String device, int limit) {
         return read(store -> store.queryLatest(tenant, device, limit));
     }
+    @Override
+    public void deleteDeviceHistory(String tenant, String device) {
+        if (mode != Mode.TDENGINE) mysql.deleteDeviceHistory(tenant, device);
+        if (mode != Mode.MYSQL && tdengine.isConfigured()) {
+            try { tdengine.deleteDeviceHistory(tenant, device); }
+            catch (RuntimeException failure) { failed(failure); }
+        }
+    }
 
     public Map<String,Object> getStoreStatus() {
         Map<String,Object> status = new LinkedHashMap<>();

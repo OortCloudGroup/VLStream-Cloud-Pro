@@ -172,6 +172,12 @@ public class IotDeviceController {
     }
 
     @SaCheckPermission(value = {"vls:iot:device:edit", "vls:iot:product:edit"}, mode = SaMode.OR)
+    @PostMapping("/{deviceId}/rotate-credentials")
+    public R<?> rotateCredentials(@PathVariable String deviceId) {
+        return R.data(deviceService.rotateCredentials(deviceId));
+    }
+
+    @SaCheckPermission(value = {"vls:iot:device:edit", "vls:iot:product:edit"}, mode = SaMode.OR)
     @PostMapping("/ensure-camera")
     public R<?> ensureCamera(@RequestBody EnsureCameraRequest body) {
         if (body == null) {
