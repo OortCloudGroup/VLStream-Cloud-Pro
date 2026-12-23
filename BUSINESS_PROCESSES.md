@@ -253,7 +253,7 @@
 1. 复核本人、租户、训练及模型访问权、WVP 设备访问权和在线状态，获取任务锁。固定模型、类别文件、大小及双 SHA-256，分别签名，经 MQTT 发布。
 2. 保存模型按租户、创建人、操作 UUID、模型和设备生成稳定任务。同设备串行发布，各组合独立保留部分成功。提交前取消无写入，关闭页面不撤销已受理任务。
 3. 设备下载、校验并成对切换。**请求、设备和双哈希均匹配的成功回执**才算下发成功。重复请求或结果未知只凭原编号重查，明确失败项才可显式重试新操作，每次重验权限。不另发删除其他模型或运行参数的命令。并行保留、回滚和实际推理须实机核验。
-4. 设备当前模型以 WVP 心跳和设备回报为准。查询和卸载须设备页面及 WVP 详情权限、租户匹配且在线。打开在线详情或手动刷新发 `modelQuery`，离线只看快照。空查询不覆盖非空心跳，明确空心跳可清，迟到响应不覆盖新版。卸载须匹配回执，只删设备模型，超时不重发。
+4. 推理权重与 Smart 规则独立。仅旧版权重 `modelReport` 可替代权重心跳快照，明确空数组可清空。Smart 规则类型 ID 不可用于卸载权重。查询和卸载须设备页面及 WVP 详情权限、租户匹配且在线。在线设备仅在未收到全量清单时打开详情自动发 `modelQuery`，也可手动查询；离线只看快照。空查询不覆盖非空心跳，明确空心跳可清，迟到响应不覆盖新版。卸载须匹配回执，只删设备模型，超时不重发。
 
 ### 5.4 OortCloud 模型授权
 
@@ -345,11 +345,11 @@
 
 #### 主模型与子设备模板
 
-- 一个设备模型定义一类设备，同款主机共享配置。`/device-models` 顶层只允许联网主设备 `DIRECT` 和网关 `GATEWAY`，禁止在顶层创建、克隆或转成 `SUB_DEVICE`。模型关系用 `iot_product_sub_model`，禁自关联和循环。解除关联保留子模型，真实实例在「设备管理 → 其他设备」`/other-devices` 挂接（`V2_0_0_010`）。
+- 一个设备模型定义一类设备，同款主机共享配置。`/device-models` 顶层只允许联网主设备 `DIRECT` 和网关 `GATEWAY`，禁止在顶层创建、克隆或转成 `SUB_DEVICE`；`GATEWAY` 不可选择 `GB28181`/`RTSP`。模型关系用 `iot_product_sub_model`，禁自关联和循环。解除关联保留子模型；删除模型遇 `RUNNING` 网关或 `PUSHING` 转推返 409，通过后级联清理已停网关、转推、触发器、定时任务、路由、解释器及关联关系。真实子设备挂接（注册或 `attach`）严格要求子模型为 `SUB_DEVICE` 且已在父模型蓝图 `iot_product_sub_model` 中关联；删除真机保留 `deviceId` 墓碑支持复用，但同步清除其影子、时序与指令历史。
 - 模板分页默认取开发广场已发布物模型（PLAZA），不可用时明确报错，不回退到旧系统种子。TENANT 只查当前租户另存模板。按关键词、分类、协议和有无点表筛选，主库默认 MAIN，子库 SUB_DEVICE，筛选项按来源和范围独立聚合。产品列表顶层显式传 MAIN，无参兼容挂载选择器。
 - 广场克隆保存物模型来源与版本，同事务导入已发布关联解析器及只读点表。单独选用解析器时优先展示当前模型的关联项，仍可选通用项；选用仅回填，允许微调，确认保存才写入租户副本并保留来源版本。广场后续更新不自动覆盖副本。
 - 迁移 `V2_0_0_011` 和 `V2_0_0_012` 增字段和 537 个系统模板，38 个有只读点表，其余待配。`V2_0_0_013` 建立关联表，`V2_0_0_014` 从历史真机关系去重、防环回填。`V2_0_0_015` 按联网能力重分新增模板（11 网关、86 直连、440 子设备）。含原样板共 100 主/网关、441 子模板，实际列表还受租户数据影响。见[设备清单审计](docs/PRO_FACILITY_CATALOG.md)。
-- 旧本地模板兼容入口仅共享 `000000` 无来源且已发布的系统模板，跨租户只读或克隆。租户由服务端会话确定。克隆读发布版，生成租户草稿。另存读生效版，无发布取草稿，仅本租户可见，按 `node_type` 入库。模板不能绑真机或运行网关。
+- 旧本地模板兼容入口仅共享 `000000` 无来源且已发布的系统模板，跨租户只读或克隆。租户由服务端会话确定。克隆读发布版，生成租户草稿。另存支持显式选择 `versionSource`（`PUBLISHED` 或 `DRAFT`），默认读生效版（无发布取草稿），仅本租户可见，按 `node_type` 入库。模板不能绑真机或运行网关。广场克隆同步保留 `viewConfig`。
 - 主模板经 `POST /vls/iot/products/from-template/{templateId}` 克隆。子模板从主设备编辑页「添加子设备」经 `POST /vls/iot/products/{productId}/sub-models/from-template/{templateId}` 克隆并同事务挂接。克隆与另存均复制 TSL、启用编解码器及未删网关，重绑产品、租户和编解码器。网关置 `STOPPED`，不继承主机、设备、密钥、写授权、计数、错误或监听状态。脚本和备注须去凭据。
 
 #### 采集、模拟与下发
@@ -358,20 +358,20 @@
 | --- | --- |
 | SNMP | v1/v2c UDP GET，默认 161，按数值 OID、类型、枚举、倍率及偏移转换。团体名由 `IotRouteSecretCipher` 加密，只返配置态，换目标重填。仅可信隔离网络，不含 v3、Trap、索引发现 |
 | Modbus | TCP 用 MBAP，RTU 透明串口服务器校验 CRC。FC01–04，支持位提取、BOOL、16/32 位整数、FLOAT32 与 ABCD/BADC/CDAB/DCBA。出站经 `validateInfraEndpoint`，连接前复验解析地址 |
-| 其他 | 后端保留 TCP 分帧、UDP 数据报、CoAP 和 HTTP，模型编辑页已移除网关接入配置。`POST /vls/iot/ingest/http/{deviceId}` 恒时核验 `X-Device-Secret`/`X-Device-Proof` |
+| 其他 | 模型编辑页「业务 → 记录 → From → 协议接入配置」复用 `/vls/iot/gateways` 维护 SNMP、Modbus、TCP、TCP JSON、UDP 与 CoAP 实例并支持启停、单读和仿真（不展示旧词「网关接入」）；`SERIAL` 仅作为串口服务器透传说明，不作为新建协议枚举。`POST /vls/iot/ingest/http/{deviceId}` 恒时核验 `X-Device-Secret`/`X-Device-Proof`，传 `X-Payload-Format: HEX` 走 Lua 解码 |
 
 - `/vls/iot/gateways/{id}` 下 `poll-now` 单读，`start/stop` 控制进程内轮询，服务重启将遗留 RUNNING 置 STOPPED，需重启轮询。`simulate` 支持 SNMP_JSON 的 OID 原值映射和 MODBUS_HEX 响应 PDU。**模拟也会写数据**，经 `IotGatewayIngestionService` 校验后更新在线、影子、遥测并执行规则，可能发通知，须用隔离设备。模板事件和服务需另配行为。
 - `POST /vls/iot/gateways/{id}/write` 需产品及设备编辑双权限、人工确认、本进程运行且已绑定的网关。验配置版本、发布版 `rw` 与单点 `writeFunctionCode`。FC05/15 写线圈，FC06/16 写保持寄存器。禁广播、位字段、枚举映射及自动规则/模拟直写。按消息 ID 去重，正常回执更新期望值，实际以回读为准。`UNKNOWN` 不自动重发。
-- `IotCommandService` 按协议分派。MQTT 在线直推，离线暂存 `PENDING`。Modbus 仅桥接上述手动属性写，其他只读或不支持下行的协议返回 400。`iot_device_command_log` 按 `messageId` 幂等。`IotRuntimeHousekeepingJob` 将逾期指令置 `TIMEOUT`，非 VLStream 设备心跳超时置 `OFFLINE`，网关离线级联子设备。
+- `IotCommandService` 按协议分派。MQTT 在线直推，离线暂存 `PENDING` 并在设备再次可信上行时自动重发（超 24 小时置 `TIMEOUT`）；`callType=sync` 不持有外层事务直接等待回执（超时默认 4s），`async` 立即返 `DISPATCHED`；启用下行 Lua 编码器时优先 `encode`。Modbus 仅桥接上述手动属性写，其他只读或不支持下行的协议返回 400。`iot_device_command_log` 按 `messageId` 幂等。设备注册及 `POST /vls/iot/devices/{deviceId}/rotate-credentials` 一次性返回明文密钥与绑定证明。`IotRuntimeHousekeepingJob` 将逾期指令置 `TIMEOUT`，非 VLStream 设备心跳超时置 `OFFLINE`，网关离线级联子设备。
 
 ### 8.2 现有产品、协议和商城边界
 
 #### 模型编辑与运行档案
 
 - `iot_trait_template` 提供全局能力，`iot_product` 表示产品，`iot_thing_model` 区分草稿和不可变发布版。基础信息独立保存，旧 `?tab=info` 自动展开。唯一主设备及关联子设备共用主表、状态表、控制面板和业务页签。保存、发布、AI 生成只作用于选中模型，切子设备不传主 `product`，未存改动先确认保存或放弃。
-- `/vls/iot/products/ai/` 下 `generate-description` 支持描述、简介和定时任务文案，可复用 `CommonExpressions`。`recommend-icon` 返回图标和原因。`generate-tsl` 生成属性、告警和指令，支持 `MERGE/REPLACE`，经 `IotTslValidator` 校验仅返草案。前端新建空表自动触发一次，可存草稿或撤销。均用 OortCloud 授权。
-- `IotProductMediaService` 验 PNG/JPG/WEBP 文件头，图标 ≤ 2 MB、介绍图 ≤ 5 MB。优先 OSS，回退 `LOCAL_FS`，存短引用，`/vls/iot/products/media/view` 签名预览。`V2_0_0_016` 新增 `iot_device_file_record`，`/vls/iot/products/{id}/files` 支持上传或只校验 SHA-256。遥测或事件触发 `IotOssFileRouteDispatcher` 的 `OSS_FILE`，记录 `ARCHIVED/FAILED`。
-- 统一台账导入已有摄像机由 `WvpCameraEnrollmentService` 执行 `POST /vls/iot/devices/sync-wvp`，默认 ALL，可选协议和目标 `productId`。用可信租户和联邦身份分页拉 WVP `/video/device/list`，缺协议补查各协议列表，合并本地来源入 `iot_device`。上游失败且无数据返 502，部分失败返 `warnings`。`WvpVideoTraitAdapter` 管 ZLM 代理增删和查询。
+- `/vls/iot/products/ai/` 下 `generate-description` 支持描述、简介和定时任务文案，可复用 `CommonExpressions`。`recommend-icon` 返回图标和原因（异步结果防切模串写与静默覆盖）。`generate-tsl` 生成属性、告警和指令，支持 `MERGE/REPLACE`，经 `IotTslValidator` 校验仅返草案；前端须经差异预览弹窗确认后才写入草稿并支持撤销。均用 OortCloud 授权。
+- `IotProductMediaService` 验 PNG/JPG/WEBP 文件头，图标 ≤ 2 MB、介绍图 ≤ 5 MB。优先 OSS（短引用支持 `iot-media:oss@<configKey>:<objectKey>`，设备上传优先采用已启用的 `OSS_FILE` 路由配置键），回退 `LOCAL_FS`，`/vls/iot/products/media/view` 签名预览。`V2_0_0_016` 新增 `iot_device_file_record`：支持 `/files/signed-upload-token` 签发短期直传令牌至公开接口 `POST /vls/iot/files/signed-upload`、MQTT `file.report` 及 `event.post` 附件入库（≤10MB Base64）、`/files/page` 服务端分页（排除 `validate_only=1`）及 `validateOnly=true` 纯 SHA-256 校验（不落盘不入台账）。遥测或事件触发 `IotOssFileRouteDispatcher` 的 `OSS_FILE`，记录 `ARCHIVED/FAILED`。
+- 统一台账导入已有摄像机由 `WvpCameraEnrollmentService` 执行 `POST /vls/iot/devices/sync-wvp`，默认 ALL，可选协议和目标 `productId`（拒绝 `SUB_DEVICE` 及未带 `video_stream` 能力的工业协议，并按目标产品确定 `nodeType`）。用可信租户和联邦身份分页拉 WVP `/video/device/list`，缺协议补查各协议列表，合并本地来源入 `iot_device`。上游失败且无数据返 502，部分失败返 `warnings`。`WvpVideoTraitAdapter` 实时探测 ZLM（不硬编码 `gb28181.enabled`）并返回真实设备统计与云存储 `recordingSummary`，`syncMedia` 核验 `listStreamPusherProxy`，支持 `PUT /{id}/restreams/{taskId}` 编辑非推流态转推任务；编辑页级联跳转透传 `productId` 上下文，`Feed` 展示协议来源并禁用未关联设备的播放入口。
 - `/vlstream/device` 和 `/iot-devices/:deviceId` 共用 `UnifiedDeviceDetailPanel`、`DeviceStatusBlock`。未绑定摄像机只读不建档，显式 `PUT /vls/iot/devices/{deviceId}/bind-model` 绑定或换模，保留拓扑和影子。主子设备分别显示在线时长、开机时长（估算须标明）、最后心跳和位置。
 - `GET /vls/iot/devices/{deviceId}/runtime-profile` 只读发布版，缺失回退最新草稿。概览兼容 `viewConfig.detail`，实时属性、历史趋势、影子和控制面板不依赖预勾选。仅凭 `vls:menu:vlstream:device` 读取运行档案或 `telemetry` 时，源码按 `isOwnedVlstreamCameraOrSubDevice` 限本租户自有 VLSTREAM 摄像机及可追溯到它的子设备。
 - `iot_device_shadow` 管 `reported/desired/delta`，可选 Redis 写透。时序统一走 `IotTelemetryStore`。V1 默认 MySQL `iot_telemetry_record`，`DelegatingIotTelemetryStore` 支持 `mysql/tdengine/dual` 和回退，TDengine 用 REST 初始化超表，查 `/vls/iot/system/telemetry-store`。
@@ -379,16 +379,17 @@
 #### 协议、编解码与联动
 
 - [VLS 协议](docs/VLS-Protocol.md)统一显示 VLStream MQTT。`VlsMqttV3Dispatcher` 处理 `vlstream/v3.0/dev/{deviceId}/up` 的 7 类标准 action 及 `raw.report`，核话题、设备及 `tenantBindingProof`。`vlstream/v2.2/dev/{deviceId}/bus` 保持原处理和回执，`VlsMqttV2CompatBridge` 仅同步已登记设备的在线、影子及遥测。启用上行解释器时，`IotPayloadCodecDecoder` 统一先经 Lua 沙箱解码 TCP/UDP/CoAP、HTTP（支持 `X-Payload-Format: HEX`）及 MQTT（`property.report` / `raw.report`）报文，未启用时保持原有 JSON 直通。
-- `iot_protocol_codec` 禁止加载原生动态库（`.so/.dll`）。`IotCodecLuaCompiler` 将 `TAG_RULE`/`PROTO_TAG`（定长、分隔符、字节序、CRC、GPS）与 `JSONPATH` 全部编译为 Lua 脚本，连同手写 Lua 统一交给 JDK 8 有界 `IotLuaSandboxEngine` 执行（无反射、OS 或 IO，限 20,000 步，保留 JS 隔离沙箱）；兼容旧顶层脚本及 `decode(hex, text, bytes)`、`encode(command)`。前端「协议标签」支持预览/保存为 Lua 规则并经 `/vls/iot/products/{id}/codecs/compile-lua` 转入 `IotLuaVisualEditor`，`/dry-run` 回显实际执行的 Lua 代码。
-- `iot_rule_trigger` 须绑定有效 TSL 字段，支持 `OUT_OF_RANGE(X,Y)`、持续时间 `durationMinutes`、联系人、冷却 `cooldownSeconds` 及 `maxDepth ≤ 3`。支持 `event.post` 和 v2.2。`IotSceneLinkageService`（`/iot-scene-linkage`）按 AND/OR 跨设备组合视觉事件和遥测。`iot_schedule_task` 支持 IMMEDIATE 单次和 RECURRING（每日、每 N 天、每周、自然月）及起止窗口。
-- `IotAlertNotificationService` 支持 Webhook、钉钉、企业微信、SMTP 和统一消息。`iot_route_rule` 的 Webhook 拒回环、内网和元数据地址，OSS 限 `tenant/{tenantId}/iot/` 前缀。MQ 可桥接 RabbitMQ/Kafka/MQTT。外部库支持 MySQL、PostgreSQL、SQL Server、Oracle，JSON 宽表或字段映射参数化写入，DDL 仅预览。凭据加密脱敏，禁止原始 JDBC URL 和回连平台主库，内网 MQ/DB 受 `vlstream.iot.route.allow-private-network` 控制，可通过 `routes/test-connection` 测试连通性。
-- 北向开放平台 `/iot-open-platform` 通过 `/vls/iot/open-apps` 管理应用。`/open/v1/iot/**` 验 HMAC-SHA256、±300 秒时窗、Nonce 防重放、Scope、IP 白名单、QPS 并审计。`POST /open/v1/iot/devices/{deviceId}/telemetry` 需 `iot:telemetry:write`。
+- `iot_protocol_codec` 禁止加载原生动态库（`.so/.dll`），按 `UPLINK`/`DOWNLINK` 方向独立启用共存，保存前强制校验 Lua 语法与可编译性（失败返 400）。`IotCodecLuaCompiler` 将 `TAG_RULE`/`PROTO_TAG`（定长、分隔符、字节序、CRC、GPS）与 `JSONPATH` 全部编译为 Lua 脚本，连同手写 Lua 统一交给 JDK 8 有界 `IotLuaSandboxEngine` 执行（无反射、OS 或 IO，限 20,000 步，保留 JS 隔离沙箱）；兼容旧顶层脚本及 `decode(hex, text, bytes)`、`encode(command)`。前端「协议标签」支持服务端权威预览（`/compile-lua`）/保存为 Lua 规则并转入 `IotLuaVisualEditor`（支持 `mappingJson` 编辑、下行服务参数带入与未保存拦截），`/dry-run` 回显实际执行的 Lua 代码。`/vls/iot/products/{id}/doc?protocolType=...` 动态按协议生成文档与符合 TSL 约束的示例，非 MQTT 协议不再回退为 MQTT 文档。
+- `iot_rule_trigger` 须绑定有效 TSL 字段，重命名或删除属性/服务前提示引用影响并支持联动迁移。`V2_0_0_018` 新增 `threshold_value` 支持布尔/枚举/文本非数值条件（`NEQ`/`CONTAINS`/`NOT_CONTAINS`），支持 `OUT_OF_RANGE(X,Y)`、持续时间 `durationMinutes`、联系人、按租户+触发器+设备隔离的冷却 `cooldownSeconds` 及 `maxDepth ≤ 3`；`Feed` 纯仿真返回 `matchedTriggers` 预览；M2M 联动校验目标并在告警记录显式标注 `PARTIAL_FAILED` 与联动摘要。支持 `event.post`（同步校验事件载荷并向路由投递 `EVENT`）和 v2.2。`IotSceneLinkageService`（`/iot-scene-linkage`）按 AND/OR 跨设备组合视觉事件和遥测。`iot_schedule_task` 支持 IMMEDIATE 单次和 RECURRING（每日、每 N 天、每周、自然月）及起止窗口；编辑未传范围时保留原设备范围，重新启用或改期重置 `lastRunAt`；停用/超期任务 `run-now` 默认返 409，须显式 `force=true` 强制执行；`/schedule-logs/page` 支持服务端分页。
+- `IotAlertNotificationService` 支持站内信 `WEB_INBOX`（真实写入 `sys_notice`）、Webhook（发送 HMAC-SHA256 `X-VLS-Webhook-Timestamp`/`X-VLS-Webhook-Signature`）、钉钉、企业微信、SMTP 和统一消息。`iot_route_rule` 的 Webhook 拒回环、内网和元数据地址，OSS 限 `tenant/{tenantId}/iot/` 前缀。`V2_0_0_018` 新增 `iot_route_delivery_log` 记录 Webhook/MQ/外部库/OSS 路由全部投递结果，支持 `/route-logs` 筛选分页及 `/route-logs/{logId}/retry` 重投。MQ 可桥接 RabbitMQ/Kafka/MQTT（出站推送，非设备接入）。外部库支持 MySQL、PostgreSQL、SQL Server（支持 `trustServerCertificate`）、Oracle（SSL 使用 `TCPS`），JSON 宽表或字段映射参数化写入，DDL 仅预览。凭据加密脱敏，禁止原始 JDBC URL 和回连平台主库，内网 MQ/DB 受 `vlstream.iot.route.allow-private-network` 控制，可通过 `routes/test-connection` 测试连通性（外部库返回 `conn.isValid(3)`、`columnsReady`/`missingColumns` 与 `sslSemantics`）。
+- 北向开放平台 `/iot-open-platform` 通过 `/vls/iot/open-apps` 管理应用，`V2_0_0_018` 新增 `subscribed_product_ids_json` 与 `POST /open-apps/{id}/subscriptions` 支持按模型订阅隔离（过滤 `/products`/`/devices` 并拦截未订阅设备调用），创建与轮换返回 `appKey`/`rawSecret`（轮换/删除须确认），验签自测如实透传 HTTP 状态与错误。`/open/v1/iot/**` 验 HMAC-SHA256、±300 秒时窗、Nonce 防重放、Scope、IP 白名单、QPS 并审计。`POST /open/v1/iot/devices/{deviceId}/telemetry` 需 `iot:telemetry:write`。
 
 #### 智能服务与商城
 
-- 智能服务只读在线 AI 摄像机。按当前会话分页取 WVP `/vlstream/device/list`，有 `aiInfer` 或有效模型编号即计入。先显心跳，按业务 `deviceId` 逐台 `modelQuery`。有效清单替换快照，失败、无效或空回执与非空心跳冲突时保留心跳并提示统计可能不全。
-- 按 `modelId` 一卡，组内按 `deviceId` 去重，仅计 `running` 和 `disabled`，依次按运行、停用台数降序。有运行计运行模型，仅停用计全部停用，运行摄像机总数跨模型去重。预览用 WVP 行 ID 复验在线，模型停用不影响播放，关闭释放。此页不试用、开通或绑定。订单、绑定和下发不能证明推理。
+- 智能服务统一统计当前会话可见的在线摄像机。每台设备优先采用 Smart 规则全量清单（含明确空目录），仅未收到有效清单的设备使用旧版权重数据，避免重复统计。Smart 规则仅使用 `aiBiz/modelReport` 中 `contentType=smartRules` 的最新全量快照。按类型聚合并保留全部实例及未配置、不支持等卡片。运行设备数按在线且本次上线后确认布防的设备去重，按运行台数降序。部分运行同时展示运行和启用实例数。离线设备和未重新确认的历史状态不计入运行。未上报与明确空目录分开。
+- 旧版兼容统计仅涵盖有权重清单、`aiInfer` 或有效模型编号的在线设备。无权重全量上报时先显心跳，再发 `modelQuery` 核对；失败或空回执与非空心跳冲突时保留心跳并提示。
+- 权重按 `modelId` 一卡，组内按 `deviceId` 去重，仅计 `running` 和 `disabled`，依次按运行、停用台数降序。有运行计运行模型，仅停用计全部停用，运行摄像机总数跨模型去重。预览用 WVP 行 ID 复验在线，模型停用不影响播放，关闭释放。此页不试用、开通或绑定。订单、绑定和下发不能证明推理。
 - `vls_service_catalog` 含云存储、4G 流量和智能服务。`MallOortCloudBillingService` 处理 `POST /vls/mall/orders` 及 `/vls/mall/cloud-storage/entitlements/{id}/renew`。按 `billingBusinessId` 幂等，平台身份 → 兑换比例 → 余额 → 冻结 → `VLS_MALL` 扣款。失败解冻回滚，续费记 `VlsSubscriptionOrder` 防重复延期。`/vls/mall/billing/status` 仅回脱敏状态，无商户配置时标准订购和续费返 503，保留 `FREE_TRIAL` 和管理员 `ADMIN_GRANT`。
 - `DeviceEntitlementService` 按 `vls_platform_record_segment` 汇总真实录像容量。租户录像权益与保留期门禁默认关闭，运行时可切换，「策略与归档」管理门禁及 OSS 扫描。`TrafficPlanService` 同步 SIM 用量，续费用 `POST /vls/mall/traffic/cards/{id}/renew`，区分 `ManualMockSimProvider` 和 `HttpSimCarrierProvider`。`DefaultSmartServiceProvisioner` 对 `CLOUD_AI/EDGE_OM/EDGE_EVENT` 验设备、ROI 和下发回执。
 
-**既有验证**涵盖单测、H2、接口与回环测试、本地 Pro MySQL 迁移（含 `V2_0_0_017`）及本地三端联调（`apaas-deployment-service` 种子 541 套物模型与 8 套解析器 + `VLStream-Pro` 双实例 + `VLStreamSite` 开发广场）的内置浏览器端到端冒烟，已实测开发广场物模型库/子设备模板库筛选与一键克隆挂接、解释器「开发广场」模式选用 `TAG_RULE` 解包保存及图标推荐。线上 Deployment 库迁移与发版、AI 生成 TSL 的真实授权及实机硬件联调仍待分别核验。
+**既有验证**涵盖单测（后端 IoT 97/97、前端 947/947）、H2、接口与回环测试、本地 Pro MySQL 迁移（含 `V2_0_0_017`、`V2_0_0_018`）及本地三端联调（`apaas-deployment-service` 种子 541 套物模型与 8 套解析器 + `VLStream-Pro` 双实例 `18080`/`18081` + `VLStreamSite` 开发广场）的内置浏览器端到端冒烟，已实测开发广场模板克隆、Lua 语法拦截与服务端编译预览、非数值触发器与 Feed 命中预览、投递日志抽屉、定时任务 409 强跑确认与分页、北向订阅开关隔离、文件分页与 `recordingSummary`/级联跳转上下文及控制卡片直达。线上 Deployment 库迁移与发版、AI 生成 TSL 的真实授权及实机硬件联调仍待分别核验。
