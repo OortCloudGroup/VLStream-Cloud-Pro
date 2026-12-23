@@ -26,7 +26,7 @@ test('codec upload accepts UTF-8 rules only and rejects renamed binaries and nat
 })
 
 test('product, gateway and graph labels distinguish polling and listening', () => {
-  for (const protocol of ['SNMP', 'MODBUS', 'SERIAL']) {
+  for (const protocol of ['SNMP', 'MODBUS_TCP', 'MODBUS_RTU']) {
     assert.equal(formatProtocol(protocol), PROTOCOL_OPTIONS.find(p => p.value === protocol).label)
     assert.equal(resolveProtocolBucket(protocol), 'INDUSTRIAL')
   }

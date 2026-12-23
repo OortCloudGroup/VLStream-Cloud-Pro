@@ -1,37 +1,131 @@
 export const PROTOCOL_OPTIONS = [
   { label: 'VLStream MQTT', value: 'VLS_MQTT_V3' },
+  { label: 'HTTP', value: 'HTTP_JSON' },
+  { label: 'Modbus TCP', value: 'MODBUS_TCP' },
+  { label: 'Modbus RTU（串口转网口）', value: 'MODBUS_RTU' },
+  { label: 'SNMP', value: 'SNMP' },
+  { label: 'TCP', value: 'TCP' },
+  { label: 'TCP JSON', value: 'TCP_JSON' },
+  { label: 'UDP', value: 'UDP' },
+  { label: 'CoAP', value: 'COAP' },
   { label: 'GB/T 28181 国标', value: 'GB28181' },
   { label: 'RTSP', value: 'RTSP' },
-  { label: 'HTTP', value: 'HTTP_JSON' },
-  { label: 'TCP', value: 'TCP_RAW' },
-  { label: 'Modbus', value: 'MODBUS' },
-  { label: 'SNMP', value: 'SNMP' },
-  { label: '自定义串口', value: 'SERIAL' }
+  { label: 'ONVIF', value: 'ONVIF' },
+  { label: 'RTMP', value: 'RTMP' }
 ]
 
+const SIDEBAR_TO_CANONICAL = {
+  mqtt: 'VLS_MQTT_V3',
+  mb_rtu: 'MODBUS_RTU',
+  mb_tcp: 'MODBUS_TCP',
+  snmp: 'SNMP',
+  coap: 'COAP',
+  tcp: 'TCP',
+  http: 'HTTP_JSON',
+  udp: 'UDP',
+  tcp_json: 'TCP_JSON',
+  av_vlstream: 'VLS_MQTT_V3',
+  av_gb28181: 'GB28181',
+  av_rtsp: 'RTSP',
+  av_onvif: 'ONVIF',
+  av_rtmp: 'RTMP'
+}
+
+export function mapSidebarProtocolToCanonical(sidebarKey) {
+  return SIDEBAR_TO_CANONICAL[sidebarKey] || 'VLS_MQTT_V3'
+}
+
+export function mapCanonicalToSidebarProtocol(code) {
+  const upper = String(code || '').trim().toUpperCase()
+  return {
+    VLS_MQTT_V3: 'mqtt',
+    VLS_MQTT_V2: 'mqtt',
+    MQTT: 'mqtt',
+    HTTP_JSON: 'http',
+    HTTP: 'http',
+    MODBUS_TCP: 'mb_tcp',
+    MODBUS_RTU: 'mb_rtu',
+    MODBUS: 'mb_tcp',
+    SNMP: 'snmp',
+    COAP: 'coap',
+    TCP: 'tcp',
+    TCP_RAW: 'tcp',
+    TCP_JSON: 'tcp_json',
+    UDP: 'udp'
+  }[upper] || 'mqtt'
+}
+
 export function normalizeProtocolValue(code) {
-  if (!code || code === 'VLS_MQTT_V2') return 'VLS_MQTT_V3'
+  if (!code) return 'VLS_MQTT_V3'
+  if (code === 'TCP_RAW') return 'TCP'
   return code
+}
+
+export function getAllowedProtocolOptions(nodeType) {
+  const norm = String(nodeType || 'DIRECT').trim().toUpperCase()
+  if (norm === 'GATEWAY') {
+    return PROTOCOL_OPTIONS.filter(option => !['GB28181', 'RTSP'].includes(option.value))
+  }
+  return PROTOCOL_OPTIONS
+}
+
+export function getProtocolDownlinkCapabilities(protocolType) {
+  const code = String(protocolType || 'VLS_MQTT_V3').trim().toUpperCase()
+  if (['VLS_MQTT_V3', 'VLS_MQTT_V2', 'MQTT'].includes(code)) {
+    return {
+      canWriteProperty: true,
+      canInvokeService: true,
+      tone: 'is-green',
+      label: '支持双向控制',
+      note: 'VLStream MQTT 支持可写属性下发与服务调用（离线时暂存待上线自动重发）。'
+    }
+  }
+  if (['MODBUS', 'MODBUS_TCP', 'MODBUS_RTU'].includes(code)) {
+    return {
+      canWriteProperty: true,
+      canInvokeService: false,
+      tone: 'is-amber',
+      label: '仅支持寄存器手动写入',
+      note: 'Modbus 仅支持在网关运行且已授权单点 writeFunctionCode 时手动写入属性，不支持服务调用。'
+    }
+  }
+  if (['HTTP_JSON', 'HTTP', 'SNMP'].includes(code)) {
+    return {
+      canWriteProperty: false,
+      canInvokeService: false,
+      tone: 'is-gray',
+      label: '只读 / 不支持主动下行',
+      note: `${code === 'SNMP' ? 'SNMP' : 'HTTP'} 仅支持只读采集或设备上行上报，平台无法主动下发属性或调用服务。`
+    }
+  }
+  return {
+    canWriteProperty: false,
+    canInvokeService: false,
+    tone: 'is-gray',
+    label: '当前通用控制通道未接入',
+    note: `${code} 协议目前仅支持上行接入/媒体适配，通用属性下发与服务调用未接入。`
+  }
 }
 
 export function formatProtocol(code) {
   return {
     VLS_MQTT_V3: 'VLStream MQTT',
-    VLS_MQTT_V2: 'VLStream MQTT',
+    VLS_MQTT_V2: 'VLStream MQTT (v2.2 兼容)',
     GB28181: 'GB/T 28181 国标',
     RTSP: 'RTSP',
     ONVIF: 'ONVIF',
+    RTMP: 'RTMP',
     HTTP_JSON: 'HTTP',
     TCP_RAW: 'TCP',
     TCP: 'TCP',
     TCP_JSON: 'TCP JSON',
     UDP: 'UDP',
     COAP: 'CoAP',
-    MODBUS: 'Modbus',
+    MODBUS: 'Modbus（请确认 TCP/RTU）',
     MODBUS_TCP: 'Modbus TCP',
-    MODBUS_RTU: 'Modbus RTU',
+    MODBUS_RTU: 'Modbus RTU（串口转网口）',
     SNMP: 'SNMP',
-    SERIAL: '自定义串口'
+    SERIAL: '串口透传（需串口服务器）'
   }[code] || (code || '-')
 }
 
@@ -91,7 +185,10 @@ export function formatCondition(op) {
     GTE: '数值高于或等于',
     LT: '数值低于',
     LTE: '数值低于或等于',
-    EQ: '数值等于',
+    EQ: '等于',
+    NEQ: '不等于',
+    CONTAINS: '包含文本',
+    NOT_CONTAINS: '不包含文本',
     OUT_OF_RANGE: '超出区间'
   }[op] || (op || '-')
 }
@@ -144,6 +241,7 @@ export function formatDispatchStatus(code) {
     SYNCED: '已同步',
     PENDING: '待同步（设备离线）',
     UNKNOWN: '结果未确认',
+    PARTIAL_FAILED: '部分失败',
     FAILED: '执行失败',
     TIMEOUT: '已超时'
   }[code] || (code || '-')

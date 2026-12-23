@@ -27,7 +27,7 @@ export function formatDeviceTime(value, { includeSeconds = true } = {}) {
 }
 
 export function modelStatusText(status) {
-  return translatePhrase(({ loaded: '已加载', running: '运行中', stopped: '已停止', failed: '异常' })[status] || status || '未上报')
+  return translatePhrase(({ loaded: '已加载', running: '运行中', disabled: '已停用', stopped: '已停止', failed: '异常' })[status] || status || '未上报')
 }
 
 // telemetry.bootTime: 设备实际启动时间，Unix 毫秒时间戳。
