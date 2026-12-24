@@ -6,7 +6,7 @@
           <div><strong>{{ $tp('算法配置') }}</strong><span>{{ $tp('选择摄像机，统一部署算法模型') }}</span></div>
           <el-button type="primary" :disabled="!selectedDevices.length || selectedDevices.length > 20" @click="configure(selectedDevices)">{{ $tp('批量配置') }} ({{ selectedDevices.length }}/20)</el-button>
         </div>
-        <el-alert :title="$tp('选择设备后，使用设备详情相同的模型选择页。选中的每个模型均下发到每台设备，逐项校验权限及在线状态，最终结果以设备回执为准。')" type="info" :closable="false" show-icon />
+        <el-alert :title="$tp('选择设备后，每次下发 1 个模型到所选设备；逐台校验权限、在线状态及进行中任务，避免并发下发导致设备异常，最终结果以设备回执为准。')" type="info" :closable="false" show-icon />
         <div class="arrangement-filters">
           <el-input v-model="query.keyword" clearable :placeholder="$tp('设备名称 / ID / 序列号')" @keyup.enter="search" />
           <el-button @click="search">{{ $tp('搜索') }}</el-button>

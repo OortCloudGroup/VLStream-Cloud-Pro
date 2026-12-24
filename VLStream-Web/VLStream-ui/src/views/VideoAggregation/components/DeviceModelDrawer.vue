@@ -27,6 +27,24 @@
         <button v-for="item in categories" :key="item.value" role="tab" :aria-selected="category === item.value"
           :class="{ active: category === item.value }" :disabled="submitting" @click="selectCategory(item.value)">{{ item.label }}</button>
       </div>
+      <div v-if="activeDeviceTasks.length" class="active-deploy-banner" role="status" aria-live="polite">
+        <div v-for="task in activeDeviceTasks" :key="task.requestId" class="active-deploy-item">
+          <div class="active-deploy-head">
+            <span class="pro-status-pill is-blue is-pulse"><span class="pill-pulse-dot" />{{ $tp(task.label) }}</span>
+            <strong>{{ task.deviceName }}</strong>
+            <span class="active-deploy-model">{{ task.modelName }}</span>
+          </div>
+          <div class="drawer-stepper" role="list" :aria-label="$tp('模型部署进度')">
+            <div v-for="(step, idx) in DEPLOYMENT_STEPS" :key="step.key" role="listitem" class="drawer-step"
+              :class="{ 'is-done': idx < task.stageIndex, 'is-current': idx === task.stageIndex }">
+              <span class="drawer-step-dot" aria-hidden="true">{{ idx < task.stageIndex ? '✓' : idx + 1 }}</span>
+              <span class="drawer-step-label">{{ $tp(step.label) }}</span>
+              <span v-if="idx < DEPLOYMENT_STEPS.length - 1" class="drawer-step-line" aria-hidden="true" />
+            </div>
+          </div>
+        </div>
+        <p class="active-deploy-note">{{ $tp('设备正在执行下发安装任务，完成后即可继续下发新模型；关闭窗口不影响设备后台安装。') }}</p>
+      </div>
       <div ref="pickerColumns" class="picker-columns">
         <section class="model-catalog" :aria-label="$tp('自主训练模型列表')">
           <div v-if="loadError" class="catalog-error">
@@ -37,11 +55,11 @@
             <el-empty v-if="!loading && !loadError && !models.length" :description="keyword || category ? $tp('没有匹配的模型') : $tp('暂无自主训练模型，请先完成训练并保存到算法模型')" />
             <div v-else class="model-grid">
               <div v-for="model in models" :key="model.id" class="model-card"
-                :class="{ selected: isSelected(model.id), unavailable: !model.deployable, locked: submitting || modelHasResults(model.id) }">
+                :class="{ selected: isSelected(model.id), unavailable: !model.deployable, locked: isDeploymentLocked || (modelHasResults(model.id) && uncertainPairs.length > 0) }">
                 <!-- The pick button spans the whole card; only the details link sits above it. -->
                 <button type="button" class="model-pick" :title="model.modelName"
                   :aria-label="$tp('{value0}，版本 {value1}{value2}', { value0: model.modelName, value1: model.version ?? '-', value2: model.deployable ? '' : $tp('，暂无可用 OM') })"
-                  :aria-pressed="isSelected(model.id)" :disabled="submitting || !model.deployable || modelHasResults(model.id)"
+                  :aria-pressed="isSelected(model.id)" :disabled="!model.deployable || isDeploymentLocked || (modelHasResults(model.id) && uncertainPairs.length > 0)"
                   @click="toggleModel(model)" />
                 <div class="model-cover">
                   <el-image v-if="model.imageUrl" :src="model.imageUrl" fit="cover" loading="lazy">
@@ -71,13 +89,29 @@
               <span class="selected-version">{{ model.version == null ? $tp('未标版本') : `V${model.version}` }} · OM</span>
               <el-button v-if="!modelHasResults(model.id)" link :icon="Close" :disabled="submitting" :aria-label="$tp('移除 {value0}', { value0: model.modelName })" @click="toggleModel(model)" />
             </div>
-            <p v-for="item in modelResults(model.id)" :key="item.deviceId" class="submission-result" :class="item.state">
-              <span v-if="targetDevices.length > 1" class="result-device">{{ item.deviceName }} · {{ item.deviceId }}<br /></span>{{ $tp(item.message) }}
-            </p>
+            <div v-for="item in modelResults(model.id)" :key="item.deviceId" class="submission-result-block" :class="item.state">
+              <div class="submission-result-line">
+                <span v-if="targetDevices.length > 1" class="result-device">{{ item.deviceName }} · {{ item.deviceId }}</span>
+                <span class="pro-status-pill" :class="[resultPillClass(item.state), { 'is-pulse': item.state === 'pending' }]">
+                  <span v-if="item.state === 'pending'" class="pill-pulse-dot" />{{ $tp(item.stageLabel || item.message) }}
+                </span>
+                <span class="submission-result-text">{{ $tp(item.message) }}</span>
+              </div>
+              <div v-if="item.state === 'pending'" class="drawer-stepper" role="list" :aria-label="$tp('模型部署进度')">
+                <div v-for="(step, idx) in DEPLOYMENT_STEPS" :key="step.key" role="listitem" class="drawer-step"
+                  :class="{ 'is-done': idx < (item.stageIndex ?? 0), 'is-current': idx === (item.stageIndex ?? 0) }">
+                  <span class="drawer-step-dot" aria-hidden="true">{{ idx < (item.stageIndex ?? 0) ? '✓' : idx + 1 }}</span>
+                  <span class="drawer-step-label">{{ $tp(step.label) }}</span>
+                  <span v-if="idx < DEPLOYMENT_STEPS.length - 1" class="drawer-step-line" aria-hidden="true" />
+                </div>
+              </div>
+            </div>
           </div>
+          <span v-if="!hasResults" class="selection-safe-tip">{{ $tp('为保障设备稳定，每次下发 1 个模型，待当前任务完成后可继续下发下一个。') }}</span>
           <el-button v-if="selected.length && !hasResults" class="selection-clear" link :disabled="submitting" @click="selected = []">{{ $tp('清空') }}</el-button>
           <div v-if="hasResults" class="selection-foot">
-            <p class="result-note">{{ $tp('任务提交后由设备下载并部署，最终结果以设备回执为准。结果未确认的项目请先核实下发任务，避免重复提交。') }}</p>
+            <p class="result-note">{{ $tp('任务提交后由设备下载并部署（通常需 1～2 分钟），关闭窗口不会中断安装，可在设备详情页查看实时进度。结果未确认的项目请先核实下发任务，避免重复提交。') }}</p>
+            <el-button v-if="!isDeploymentLocked" link type="primary" @click="resetSelection">{{ $tp('重新选择') }}</el-button>
             <el-button v-if="retryablePairs.length" link type="primary" :disabled="submitting" @click="retryFailed">{{ $tp('重试失败项') }} ({{ retryablePairs.length }})</el-button>
             <el-button v-if="uncertainPairs.length" link type="primary" :disabled="submitting" @click="recoverUncertain">{{ $tp('核实提交结果') }} ({{ uncertainPairs.length }})</el-button>
           </div>
@@ -117,7 +151,9 @@
           <span>{{ submitting ? $tp('正在提交 {value0} / {value1}', { value0: submittedIndex, value1: batchSize }) : $tp('已选择 {value0} 个模型', { value0: selected.length }) }}<template v-if="targetDevices.length > 1"> · {{ targetDevices.length }} 台设备 · {{ selected.length * targetDevices.length }} 个下发任务</template></span>
           <div class="drawer-footer-actions">
             <el-button :disabled="submitting" @click="closeDrawer()">{{ hasResults ? $tp('关闭') : $tp('取消') }}</el-button>
-            <el-button type="primary" :loading="submitting" :disabled="!pendingModels.length || !targetDevices.length || targetDevices.length > 20 || (targetDevices.length === 1 && !targetDevices[0].online)" @click="submitSelection">{{ $tp('确定') }}{{ pendingModels.length ? ` (${pendingModels.length})` : '' }}</el-button>
+            <el-button type="primary" :loading="submitting || hasActiveResults || activeDeviceTasks.length > 0"
+              :disabled="!pendingModels.length || !targetDevices.length || targetDevices.length > 20 || (targetDevices.length === 1 && !targetDevices[0].online) || isDeploymentLocked"
+              @click="submitSelection">{{ submitting ? $tp('正在提交…') : (hasActiveResults || activeDeviceTasks.length ? $tp('设备安装中…') : $tp('确定')) }}</el-button>
           </div>
         </div>
       </div>
@@ -131,7 +167,8 @@ import { translatePhrase as uiText } from '@/i18n'
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Check, Close, Picture, Search } from '@element-plus/icons-vue'
-import { getDeviceModelCandidates, submitSavedModelAttempt, getSavedModelAttempt } from '@/api/deviceModelCatalog'
+import { getDeviceModelCandidates, getDeviceModelTasks, submitSavedModelAttempt, getSavedModelAttempt } from '@/api/deviceModelCatalog'
+import { DEPLOYMENT_STEPS, deviceDeploymentRows } from '@/utils/deviceModelDeployment.mjs'
 import { pairKey, attemptResult } from '@/utils/savedModelDispatch.mjs'
 import { captureComputeIdentity } from '@/utils/computeIdentityRequest'
 import { fitGridPageSize } from '@/utils/gridPageSize.mjs'
@@ -162,12 +199,23 @@ const loading = ref(false)
 const loadError = ref('')
 const selected = ref([])
 const results = ref({})
+const activeDeviceTasks = ref([])
 const submitting = ref(false)
 const submittedIndex = ref(0)
 const batchSize = ref(0)
 const targetDevices = ref([])
 const targetNames = computed(() => targetDevices.value.map(device => device.deviceName || device.deviceId).join('、'))
 const hasResults = computed(() => Object.keys(results.value).length > 0)
+const hasActiveResults = computed(() => Object.values(results.value).some(item => item.state === 'pending'))
+const isDeploymentLocked = computed(() => submitting.value || hasActiveResults.value || activeDeviceTasks.value.length > 0)
+const activeTargetDeviceIds = computed(() => {
+  const ids = new Set(activeDeviceTasks.value.map(item => String(item.deviceId)))
+  for (const item of Object.values(results.value)) {
+    if (item.state === 'pending') ids.add(String(item.deviceId))
+  }
+  return ids
+})
+const resultPillClass = state => ({ success: 'is-green', failed: 'is-red', uncertain: 'is-amber', pending: 'is-blue' }[state] || 'is-gray')
 const modelHasResults = id => Object.values(results.value).some(item => item.modelId === String(id))
 const modelResults = id => Object.values(results.value).filter(item => item.modelId === String(id))
 const pendingModels = computed(() => selected.value.filter(model => !modelHasResults(model.id)))
@@ -186,8 +234,23 @@ const pageSizeObserver = new ResizeObserver(() => {
 })
 
 function toggleModel(model) {
-  if (submitting.value || !model.deployable || modelHasResults(model.id)) return
-  selected.value = isSelected(model.id) ? selected.value.filter(item => item.id !== model.id) : [...selected.value, model]
+  if (isDeploymentLocked.value || !model.deployable) return
+  if (isSelected(model.id)) {
+    if (hasResults.value) return
+    selected.value = []
+    return
+  }
+  if (hasResults.value) {
+    if (uncertainPairs.value.length) return
+    results.value = {}
+  }
+  selected.value = [model]
+}
+
+function resetSelection() {
+  if (isDeploymentLocked.value) return
+  results.value = {}
+  selected.value = []
 }
 
 // Size each page to the visible catalog so a short page leaves no large blank region under the cards.
@@ -246,9 +309,9 @@ function closeDrawer(done) {
 
 async function submitSelection() {
   try { drawerIdentity?.assertCurrent() } catch { onDeviceModelIdentityChanged(); return }
-  if (submitting.value || !pendingModels.value.length || !targetDevices.value.length || targetDevices.value.length > 20) return
+  if (isDeploymentLocked.value || !pendingModels.value.length || !targetDevices.value.length || targetDevices.value.length > 20) return
   const operationId = crypto.randomUUID()
-  const batch = pendingModels.value.flatMap(model => targetDevices.value.map(device => ({
+  const batch = pendingModels.value.slice(0, 1).flatMap(model => targetDevices.value.map(device => ({
     modelId: String(model.id), deviceId: device.deviceId, deviceName: device.deviceName || device.deviceId, operationId
   })))
   await submitPairs(batch)
@@ -256,8 +319,13 @@ async function submitSelection() {
 
 async function retryFailed() {
   if (submitting.value) return
+  const candidates = retryablePairs.value.filter(item => !activeTargetDeviceIds.value.has(String(item.deviceId)))
+  if (!candidates.length) {
+    ElMessage.warning?.(uiText('目标设备正在安装模型，请等待完成后重试'))
+    return
+  }
   const operationId = crypto.randomUUID()
-  await submitPairs(retryablePairs.value.map(item => ({ ...item, operationId })))
+  await submitPairs(candidates.map(item => ({ ...item, operationId })))
 }
 
 async function recoverUncertain() {
@@ -300,10 +368,36 @@ async function submitPairs(batch) {
   }
 }
 
+async function refreshActiveDeviceTasks() {
+  if (submitting.value || !props.modelValue || !targetDevices.value.length) return
+  const currentSession = session
+  const trackedDevices = new Set(Object.values(results.value).filter(item => item.state === 'pending').map(item => String(item.deviceId)))
+  const pendingTargets = targetDevices.value.filter(device => !trackedDevices.has(String(device.deviceId)))
+  if (!pendingTargets.length) {
+    activeDeviceTasks.value = []
+    return
+  }
+  const responses = await Promise.allSettled(
+    pendingTargets.map(async device => ({ device, response: await getDeviceModelTasks(device.deviceId) }))
+  )
+  if (currentSession !== session) return
+  const next = []
+  for (const entry of responses) {
+    if (entry.status !== 'fulfilled') continue
+    const { device, response } = entry.value
+    const rows = deviceDeploymentRows(Array.isArray(response?.data) ? response.data : [], device.deviceId)
+    if (rows.length) {
+      next.push({ ...rows[0], deviceId: String(device.deviceId), deviceName: device.deviceName || device.deviceId })
+    }
+  }
+  activeDeviceTasks.value = next
+}
+
 async function refreshResults() {
   if (submitting.value || polling || !props.modelValue) return
   polling = true
   const currentSession = session
+  let anyTransition = false
   try {
     for (const item of Object.values(results.value).filter(item => item.requestId && ['pending', 'uncertain'].includes(item.state))) {
       try {
@@ -311,7 +405,11 @@ async function refreshResults() {
         const response = await getSavedModelAttempt(item.modelId, item.deviceId, item.operationId)
         if (currentSession !== session) return
         drawerIdentity.assertCurrent()
-        if (response?.code === 200) results.value[pairKey(item.modelId, item.deviceId)] = { ...item, ...attemptResult(response.data) }
+        if (response?.code === 200) {
+          const updated = { ...item, ...attemptResult(response.data) }
+          if (item.state === 'pending' && ['success', 'failed'].includes(updated.state)) anyTransition = true
+          results.value[pairKey(item.modelId, item.deviceId)] = updated
+        }
       } catch (error) {
         if (currentSession !== session) return
         try { drawerIdentity.assertCurrent() } catch { onDeviceModelIdentityChanged(); return }
@@ -319,6 +417,8 @@ async function refreshResults() {
           message: `无法刷新任务状态：${error?.data?.msg || error?.message || '请核实原任务'}` }
       }
     }
+    if (anyTransition && currentSession === session) emit('submitted')
+    await refreshActiveDeviceTasks()
   } finally { if (currentSession === session) polling = false }
 }
 
@@ -327,7 +427,7 @@ function onDeviceModelIdentityChanged() {
   requestSequence++
   clearTimeout(searchTimer)
   clearInterval(identityTimer); clearInterval(resultTimer)
-  models.value = []; selected.value = []; results.value = {}
+  models.value = []; selected.value = []; results.value = {}; activeDeviceTasks.value = []
   targetDevices.value = []; activeTargets = ''; polling = false; drawerIdentity = null
   total.value = 0; sourceTotal.value = null; hubTotal.value = null
   submittedIndex.value = 0; batchSize.value = 0; submitting.value = false; loading.value = false
@@ -361,6 +461,8 @@ watch([() => props.modelValue, () => (props.devices || [props.device]).map(item 
     if (currentSession !== session) return
     loadModels()
     await refreshResults()
+  } else {
+    activeDeviceTasks.value = []
   }
 })
 watch(pickerColumns, el => { pageSizeObserver.disconnect(); if (el) pageSizeObserver.observe(el) })
@@ -427,12 +529,32 @@ onBeforeUnmount(() => {
 .selected-title strong { font-weight: 400; font-size: 13px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .selected-version { font-size: 11px; color: #9098a5; flex: none; }
 .selected-title .el-button { flex: none; width: 22px; height: 22px; padding: 0; margin: 0; }
-.submission-result { flex-basis: 100%; font-size: 12px; line-height: 1.5; margin: 0; overflow-wrap: anywhere; }
-.submission-result.success { color: #389768; }
-.submission-result.failed { color: #d34545; }
-.submission-result.pending { color: #307bff; }
-.result-device { color: #65738b; }
-.submission-result.uncertain { color: #ba792c; }
+.active-deploy-banner { flex: none; display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; padding: 10px 14px; border-radius: 10px; border: 1px solid #bfd7ff; background: #f2f7ff; }
+.active-deploy-item { display: flex; flex-direction: column; gap: 6px; }
+.active-deploy-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; color: #1e3a5f; }
+.active-deploy-model { color: #475569; font-size: 12.5px; overflow-wrap: anywhere; }
+.active-deploy-note { margin: 0; font-size: 12px; color: #3b5d8a; line-height: 18px; }
+.drawer-stepper { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 2px 0; }
+.drawer-step { display: inline-flex; align-items: center; gap: 6px; flex: 1; min-width: max-content; color: #94a3b8; font-size: 12px; }
+.drawer-step:last-child { flex: 0 0 auto; }
+.drawer-step-dot { width: 17px; height: 17px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; background: #e2e8f0; color: #64748b; flex-shrink: 0; }
+.drawer-step-line { flex: 1; min-width: 14px; height: 2px; border-radius: 2px; background: #e2e8f0; }
+.drawer-step.is-done { color: #1e40af; }
+.drawer-step.is-done .drawer-step-dot { background: #2468f2; color: #fff; }
+.drawer-step.is-done .drawer-step-line { background: #2468f2; }
+.drawer-step.is-current { color: #1d4ed8; font-weight: 600; }
+.drawer-step.is-current .drawer-step-dot { background: #fff; color: #2468f2; border: 2px solid #2468f2; box-shadow: 0 0 0 3px rgba(36, 104, 242, 0.16); }
+.pill-pulse-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; animation: drawer-status-pulse 1.6s ease-in-out infinite; }
+@keyframes drawer-status-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.8); } }
+@media (prefers-reduced-motion: reduce) { .pill-pulse-dot { animation: none; } }
+.selection-safe-tip { font-size: 12px; color: #5b6d85; }
+.submission-result-block { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+.submission-result-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: 12px; line-height: 1.5; }
+.submission-result-text { overflow-wrap: anywhere; color: #475569; }
+.submission-result-block.failed .submission-result-text { color: #d34545; }
+.submission-result-block.success .submission-result-text { color: #1f7a4d; }
+.submission-result-block.uncertain .submission-result-text { color: #ba792c; }
+.result-device { color: #65738b; font-weight: 500; }
 .selection-foot { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .selection-foot .el-button { margin: 0; }
 .result-note { flex-basis: 100%; font-size: 12px; color: #9098a5; line-height: 1.7; margin: 0; }
