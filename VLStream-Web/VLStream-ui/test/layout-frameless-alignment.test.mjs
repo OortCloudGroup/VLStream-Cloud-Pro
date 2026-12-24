@@ -17,7 +17,8 @@ test('app shell stays flush without outer border/margin while rounding layout co
   assert.match(layoutMain, /align-items:\s*stretch/)
   assert.match(layoutMain, /gap:\s*0\b/)
 
-  const layoutContent = layoutStyles.match(/\.layout-content\s*\{[^}]*\}/)?.[0] || ''
+  // line-anchored: scoped overrides such as ".cms-home-layout .layout-content" sit earlier in the file
+  const layoutContent = layoutStyles.match(/^\.layout-content\s*\{[^}]*\}/m)?.[0] || ''
   assert.match(layoutContent, /border-radius:\s*var\(--common-border-radius,\s*12px\)\s+var\(--common-border-radius,\s*12px\)\s+0\s+0\b/)
   assert.match(layoutContent, /border:\s*none\b/)
   assert.match(layoutContent, /box-shadow:\s*none\b/)

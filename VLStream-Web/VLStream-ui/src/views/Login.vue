@@ -12,14 +12,14 @@
         <img class="hero-artwork" :src="loginHeroImg" alt="" />
         <div class="hero-scrim" aria-hidden="true"></div>
         <div class="hero-overlay">
-          <div class="hero-brand" aria-label="VLStream Cloud">
+          <div class="hero-brand" :aria-label="brand">
             <span class="brand-mark" aria-hidden="true">
               <svg width="36" height="36" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <circle cx="20" cy="20" r="18" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="2" />
                 <text x="20" y="25" text-anchor="middle" fill="#4086F5" font-family="Arial, sans-serif" font-size="14" font-weight="bold">VLS</text>
               </svg>
             </span>
-            <span class="brand-title">VLStream Cloud</span>
+            <span class="brand-title">{{ brand }}</span>
           </div>
 
           <div class="hero-copy">
@@ -32,14 +32,14 @@
 
     <main class="auth-pane">
       <header class="auth-topbar">
-        <div class="mobile-brand" aria-label="VLStream Cloud">
+        <div class="mobile-brand" :aria-label="brand">
           <span class="brand-mark" aria-hidden="true">
             <svg width="32" height="32" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
               <circle cx="20" cy="20" r="18" fill="#FFFFFF" stroke="#4086F5" stroke-width="2" />
               <text x="20" y="25" text-anchor="middle" fill="#4086F5" font-family="Arial, sans-serif" font-size="14" font-weight="bold">VLS</text>
             </svg>
           </span>
-          <span class="mobile-brand-title">VLStream Cloud</span>
+          <span class="mobile-brand-title">{{ brand }}</span>
         </div>
         <div class="login-locale-switcher">
           <LocalePicker class="login-locale-picker" variant="login" />
@@ -175,7 +175,7 @@
       </section>
 
       <footer class="auth-footer">
-        <span>VLStream Cloud</span>
+        <span>{{ brand }}</span>
         <span class="footer-sep" aria-hidden="true"></span>
         <span>{{ $tp('智能 AI 视频汇聚物联网平台') }}</span>
       </footer>
@@ -191,6 +191,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Lock, User, WarningFilled } from '@element-plus/icons-vue'
 import smCrypto from 'sm-crypto'
+import { cmsLoginPublicKey } from '@/utils/cmsLoginPublicKey.mjs'
 import { safeAuthReturnPath } from '@/utils/authRedirect.mjs'
 import { isSessionExpiryError } from '@/utils/sessionExpiry'
 import { AuthManager } from '@/utils/auth'
@@ -203,10 +204,13 @@ import LoginCameraEye from '@/components/LoginCameraEye.vue'
 import loginHeroImg from '@/assets/img/login-hero.jpg'
 
 const router = useRouter()
+const brand = import.meta.env.VITE_CMS === 'true' ? 'VLStream CMS' : 'VLStream Cloud'
 const route = useRoute()
 const authManager = new AuthManager()
 const { sm2 } = smCrypto
-const BLADE_AUTH_PUBLIC_KEY = import.meta.env.VITE_BLADE_AUTH_PUBLIC_KEY || '049787e408dea94acb3655acc5a7c7c7010bb9f140c84926c667ea616366082a118141c8dcb3e78a9d85d64fb765a250ff73448b18938f2219b94f782e28e1df64'
+const BLADE_AUTH_PUBLIC_KEY = import.meta.env.VITE_CMS === 'true'
+  ? cmsLoginPublicKey(window.__VLSTREAM_CMS__)
+  : import.meta.env.VITE_BLADE_AUTH_PUBLIC_KEY || '049787e408dea94acb3655acc5a7c7c7010bb9f140c84926c667ea616366082a118141c8dcb3e78a9d85d64fb765a250ff73448b18938f2219b94f782e28e1df64'
 const SINGLE_TENANT_ID = '000000'
 // form
 const loginFormRef = ref()
@@ -280,6 +284,10 @@ const handleLogin = async () => {
 
   try {
     if (!(await isLoginFormValid())) return
+    if (!BLADE_AUTH_PUBLIC_KEY) {
+      ElMessage.error(uiText('CMS 登录公钥缺失或无效，请检查 cms-config.js 中的 loginPublicKey。'))
+      return
+    }
 
     loginLoading.value = true
 

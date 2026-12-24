@@ -21,20 +21,33 @@ import { ElMessage } from 'element-plus'
 import { translatePhrase } from '@/i18n'
 
 const authManager = new AuthManager()
+const cms = import.meta.env.VITE_CMS === 'true'
 
 const routes = [
+  ...(cms ? [{
+    path: '/welcome',
+    name: 'CmsWelcome',
+    component: () => import('@/views/CmsHome.vue'),
+    meta: { title: 'AI 首页', hideInMenu: true, cmsGuest: true }
+  }] : []),
   {
     path: '/login',
     name: 'Login',
     component: () => import('@/views/Login.vue'),
-    meta: { title: '登录', hideInMenu: true }
+    meta: { title: '登录', hideInMenu: true, cms }
   },
   {
     path: '/',
     component: () => import('@/layout/index.vue'),
-    redirect: '/workspace',
+    redirect: cms ? '/ai' : '/workspace',
     meta: { requiresAuth: true },
     children: [
+      ...(cms ? [{
+        path: '/ai',
+        name: 'CmsHome',
+        component: () => import('@/views/CmsHome.vue'),
+        meta: { title: 'AI 首页', hideInMenu: true, cmsHome: true }
+      }] : []),
       {
         path: '/workspace',
         name: 'Workspace',
@@ -593,21 +606,33 @@ router.beforeEach(async (to, from, next) => {
       clearMenuPermissions()
       if (!authManager.hasPlatformCallbackToken()) {
         authManager.cleanUrlToken()
+        if (to.meta.cms && !cleanRoute.query.redirect) {
+          return next({ path: '/login', query: { ...cleanRoute.query, redirect: '/ai' }, replace: true })
+        }
         return finishRoute()
       }
       const userInfo = await authManager.checkUrlToken()
       if (superseded()) return next(false)
       return userInfo
-        ? next({ path: safeAuthReturnPath(cleanRoute.query.redirect, import.meta.env.BASE_URL), replace: true })
+        ? next({ path: safeAuthReturnPath(cleanRoute.query.redirect || (to.meta.cms ? '/ai' : ''), import.meta.env.BASE_URL), replace: true })
         : next({ path: cleanRoute.path, query: { ...cleanRoute.query, platformCallbackError: '1' }, hash: cleanRoute.hash, replace: true })
     }
 
-    if (!to.meta.requiresAuth) {
+    if (to.meta.cmsGuest) {
+      if (authManager.hasPlatformCallbackToken()) {
+        return next({ path: '/ai', query: to.query, hash: to.hash, replace: true })
+      }
+      if (!authManager.getCurrentToken()) clearMenuPermissions()
+    }
+    if (!to.meta.requiresAuth && !(to.meta.cmsGuest && authManager.getCurrentToken())) {
       authManager.cleanUrlToken()
       return finishRoute()
     }
 
     const hasPlatformCallbackToken = authManager.hasPlatformCallbackToken()
+    if (to.meta.cmsHome && !hasPlatformCallbackToken && !authManager.getCurrentToken()) {
+      return next({ path: '/welcome', replace: true })
+    }
     const localSessionOnly = isLocalEventRoute(to.meta)
     const checkingIdentity = authManager.getIdentitySnapshot()
     let userInfo = await (localSessionOnly
@@ -620,6 +645,7 @@ router.beforeEach(async (to, from, next) => {
     }
 
     if (userInfo) {
+      if (to.meta.cmsGuest) return next({ path: '/ai', replace: true })
       // The exchange response may omit permissions. Verify the newly established local session.
       if (!Array.isArray(userInfo.permissions)) {
         const identity = authManager.getIdentitySnapshot()
@@ -649,6 +675,11 @@ router.beforeEach(async (to, from, next) => {
       return finishRoute()
     }
 
+    if (to.meta.cmsGuest) {
+      clearMenuPermissions()
+      return finishRoute()
+    }
+    if (to.meta.cmsHome && !hasPlatformCallbackToken) return next({ path: '/welcome', replace: true })
     const tenantMode = await authManager.getTenantMode()
     if (superseded()) return next(false)
     clearMenuPermissions()

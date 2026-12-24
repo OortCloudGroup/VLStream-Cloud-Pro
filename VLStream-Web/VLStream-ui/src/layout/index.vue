@@ -6,7 +6,7 @@
 -->
 
 <template>
-  <div class="layout-container">
+  <div class="layout-container" :class="{ 'cms-home-layout': route.meta.cmsHome }">
     <!--  -->
     <el-header class="layout-header" height="60px">
       <div class="header-content">
@@ -18,6 +18,7 @@
             :alt="platformLogo.description || 'VLStream Cloud'"
             @error="customLogoFailed = true"
           >
+          <CmsBrand v-else-if="cms" />
           <template v-else>
             <div class="logo-icon">
             <svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -29,6 +30,7 @@
           </template>
           <!--  -->
           <CollapseToggle
+            v-if="!route.meta.cmsHome"
             class="sidebar-toggle"
             :is-expanded="compactVideoNav ? videoNavOpen : !sidebarCollapsed"
             @toggle="toggleSidebar"
@@ -38,11 +40,14 @@
 
         <!-- menu -->
         <div class="top-menu">
+          <router-link v-if="cms" to="/ai" class="menu-item cms-home-link" :class="{ active: route.meta.cmsHome }">
+            {{ tp('AI 首页') }}
+          </router-link>
           <div
             v-for="menu in topMenus"
             :key="menu.key"
             class="menu-item"
-            :class="{ active: activeTopMenu === menu.key }"
+            :class="{ active: !route.meta.cmsHome && activeTopMenu === menu.key }"
             @click="handleTopMenuClick(menu.key)"
           >
             {{ menu.title }}
@@ -81,7 +86,7 @@
       </div>
     </el-header>
     <AssistantOrb ref="assistantOrb" :model-value="assistantDraft" @update:model-value="editCapsuleDraft" v-model:anchor="assistantAnchor"
-      :visible="assistantCompactVisible && !scenePanelOpen" :expanded="businessAssistantOpen"
+      :visible="assistantCompactVisible && !scenePanelOpen && !route.meta.cmsHome" :expanded="businessAssistantOpen"
       :compact-mode="assistantCompactMode" :orb-state="assistantOrbVisualState"
       :pending="assistantPending || !!capsuleSubmission" :placeholder="assistantPlaceholder"
       @activate-orb="activateAssistantOrb" @open-panel="openBusinessAssistant"
@@ -155,7 +160,7 @@
         :class="{
           'has-content-scroll': contentScrollable,
           'is-at-content-bottom': contentAtBottom,
-          'has-floating-assistant': assistantCompactVisible && !scenePanelOpen
+          'has-floating-assistant': assistantCompactVisible && !scenePanelOpen && !route.meta.cmsHome
         }"
         :inert="compactVideoNav && videoNavOpen ? '' : null"
       >
@@ -204,6 +209,7 @@ import {
   createAssistantShellState,
 } from '@/utils/assistantShellState.mjs'
 import AssistantOrb from './AssistantOrb.vue'
+import CmsBrand from './CmsBrand.vue'
 import {
   User,
   ArrowDown,
@@ -262,6 +268,7 @@ import dahuaIcon from '@/assets/img/svg/dahua.svg'
 
 const route = useRoute()
 const router = useRouter()
+const cms = import.meta.env.VITE_CMS === 'true'
 let businessAssistantChunk
 const prefetchBusinessAssistant = () => {
   businessAssistantChunk ||= import('./BusinessAssistant.vue')
@@ -307,7 +314,7 @@ function updatePanelOriginFromTrigger(triggerEl) {
   panelTransformOrigin.value = computeTransformOrigin(sourceRect, { left: pos.left, top: pos.top, width, height })
 }
 
-const assistantPlaceholder = computed(() => translatePhrase(assistantPromptExample(
+const assistantPlaceholder = computed(() => cms ? translatePhrase('让助手操作当前页面…') : translatePhrase(assistantPromptExample(
   path => menuContainsPath(assistantMenuGroups.value, path), narrowViewport.value)))
 const sceneMode = shallowRef(null)
 const sceneEditor = shallowRef(null)
@@ -320,6 +327,10 @@ let assistantTrigger
 
 function restoreAssistantTriggerFocus() {
   nextTick(() => {
+    if (route.meta.cmsHome) {
+      layoutContentRef.value?.querySelector('[data-assistant-ui] textarea')?.focus({ preventScroll: true })
+      return
+    }
     if (assistantTrigger?.isConnected && assistantTrigger.getClientRects().length) {
       assistantTrigger.focus({ preventScroll: true })
     } else {
@@ -345,6 +356,7 @@ function closeBusinessAssistantToCapsule() {
 }
 
 function minimizeBusinessAssistantToOrb() {
+  if (route.meta.cmsHome) return closeBusinessAssistantToCapsule()
   capsuleSubmission.value = ''
   assistantShell.minimizeToOrb()
   syncAssistantShellState()
@@ -392,6 +404,7 @@ function hasCurrentSubmission() {
 function submitFromCapsule() {
   if (assistantShell.getState().mode === 'panel' || assistantPending.value || !assistantDraft.value.trim() || syncDraftIdentity()) return
   if (!getOortCloudSession(tenantMode.value).accessToken) {
+    if (cms) return openBusinessAssistant()
     if (tenantMode.value === 'single') startModelHubLogin()
     else redirectToPlatformLogin()
     return
@@ -415,7 +428,6 @@ async function startSceneDraft(draft) {
   syncAssistantShellState()
 }
 watch(() => route.path, path => { if (path !== '/video-square') sceneDraft.value = null })
-provide(assistantKey, { visible: businessAssistantOpen, restoreFocus: restoreAssistantTriggerFocus, sceneMode, sceneEditor, sceneDraft, sceneScope, sceneAllowed, scenePanelOpen, closeSquarePreview })
 const localEventRoute = computed(() => isLocalEventRoute(route.meta))
 
 //
@@ -541,7 +553,7 @@ const handleLogout = async () => {
 
   authManager.clearAllTokens()
   ElMessage.success(uiText('已退出登录'))
-  await router.replace('/login')
+  await router.replace(cms ? '/welcome' : '/login')
 }
 
 // menuconfiguration
@@ -615,7 +627,7 @@ const toolMenuItem = ({ path, title }) => ({ path, meta: { title, icon: title } 
 
 const menuRoutesMap = {
   'workspace': [
-    { path: '/workspace', meta: { title: '首页', icon: '首页' } },
+    { path: '/workspace', meta: { title: cms ? '工作台' : '首页', icon: '首页' } },
     {
       path: 'service-mall-menu',
       meta: { title: '服务商城', icon: '服务商城' },
@@ -775,7 +787,7 @@ const getMenuRoutes = (menuKey) => {
 
 // whether
 const showSidebar = computed(() => {
-  return currentMenuRoutes.value.length > 0
+  return !route.meta.cmsHome && currentMenuRoutes.value.length > 0
 })
 
 // : sub page menu path ( device → device )
@@ -797,6 +809,20 @@ const menuContainsPath = (items, routePath) => {
       || (item.children && menuContainsPath(item.children, routePath))
   ))
 }
+
+provide(assistantKey, {
+  visible: businessAssistantOpen, restoreFocus: restoreAssistantTriggerFocus,
+  sceneMode, sceneEditor, sceneDraft, sceneScope, sceneAllowed, scenePanelOpen, closeSquarePreview,
+  home: cms ? {
+    draft: assistantDraft,
+    ready: computed(() => ['single', 'multi'].includes(tenantMode.value)),
+    pending: computed(() => assistantPending.value || Boolean(capsuleSubmission.value)),
+    canSee: path => menuContainsPath(assistantMenuGroups.value, path),
+    edit: editCapsuleDraft,
+    submit: submitFromCapsule,
+    open: openBusinessAssistant
+  } : null
+})
 
 const getOpenMenuPaths = (items, routePath) => {
   return items.reduce((openedPaths, item) => {
@@ -1042,6 +1068,11 @@ const getMenuIcon = (iconName) => {
 </script>
 
 <style scoped>
+.cms-home-link { text-decoration: none; white-space: nowrap; }
+.cms-home-layout .layout-header,
+.cms-home-layout .layout-main,
+.cms-home-layout .layout-content { background: var(--el-bg-color, #fff); }
+.cms-home-layout .layout-content { border-radius: 0; }
 .layout-container {
   height: 100vh;
   height: 100dvh;

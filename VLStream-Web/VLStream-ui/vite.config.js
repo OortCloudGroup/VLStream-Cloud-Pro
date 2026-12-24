@@ -106,6 +106,16 @@ export default defineConfig(async ({ mode }) => {
   return {
     cacheDir: `node_modules/.vite-${new URL(backendTarget).port || 'default'}`,
     plugins: [
+      env.VITE_CMS === 'true' && {
+        name: 'vlstream-cms-runtime-config',
+        transformIndexHtml(html) {
+          return {
+            html: html.replace(/<title>.*?<\/title>/, '<title>VLStream CMS</title>')
+              .replace(/<link [^>]*href="[^"]*\/vite\.svg"[^>]*>/, ''),
+            tags: [{ tag: 'script', attrs: { src: '/bus/vls-ui/cms-config.js' }, injectTo: 'head' }]
+          }
+        }
+      },
       generatedPageRuntime(),
       vue(),
       AutoImport({

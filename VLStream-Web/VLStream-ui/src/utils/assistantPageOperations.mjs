@@ -10,7 +10,7 @@ const notice = message => ({ kind: 'notice', summary: message, requiresConfirmat
 
 function available(el) {
     if (!el?.isConnected || !el.getClientRects().length || getComputedStyle(el).visibility !== 'visible') return false
-    return !el.closest('#vls-business-assistant,[inert],[hidden],[aria-hidden="true"],:disabled,[aria-disabled="true"],.is-disabled')
+    return !el.closest('#vls-business-assistant,[data-assistant-ui],[inert],[hidden],[aria-hidden="true"],:disabled,[aria-disabled="true"],.is-disabled')
 }
 
 function surface() {

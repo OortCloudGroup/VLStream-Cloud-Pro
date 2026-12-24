@@ -255,6 +255,19 @@ try {
     authCheckState.beginAuthCheck, authCheckState.failAuthCheck, localEvents.selectRouteAuthScope, localEvents.isLocalEventRoute,
     menuAccess.canAccessPage, menuAccess.isSingleTenantPage, menuAccessState.setMenuPermissions, menuAccessState.clearMenuPermissions, ElMessage, value => value)
   const route = { path: '/workspace', fullPath: '/workspace', matched: [{ path: '/workspace' }], meta: { requiresAuth: true } }
+  const home = { path: '/ai', fullPath: '/ai', matched: [{ path: '/ai' }], meta: { requiresAuth: true, cmsHome: true } }
+  managerForGuard.clearAllTokens()
+  let cmsResult
+  let anonymousCalls = 0
+  vls.authRequest.defaults.adapter = async () => { anonymousCalls++; throw Error('unexpected anonymous call') }
+  await guard(home, {}, value => { cmsResult = value })
+  check(cmsResult?.path === '/welcome' && anonymousCalls === 0, 'anonymous CMS home requested private APIs')
+  await guard({ path: '/welcome', fullPath: '/welcome', meta: { cmsGuest: true } }, {}, value => { cmsResult = value })
+  check(cmsResult === undefined && anonymousCalls === 0, 'public CMS shell failed without a backend')
+  await guard({ path: '/login', fullPath: '/login', meta: { cms: true } }, {}, value => { cmsResult = value })
+  check(cmsResult?.query?.redirect === '/ai', 'direct CMS login should return to the assistant')
+  await guard({ path: '/login', fullPath: '/login', meta: { cms: false } }, {}, value => { cmsResult = value })
+  check(cmsResult === undefined, 'Pro login changed')
   identity()
   vls.authRequest.defaults.adapter = adapter({ code: 503 }, 503)
   let nextResult
@@ -290,6 +303,11 @@ try {
     check(nextResult === undefined && menuAccessState.menuPermissions.value.includes('vls:menu:compute-market')
       && calls.some(url => url.endsWith('/user/info')), mode + ' real user-info permissions did not allow page')
     const verifiedCalls = calls.length
+    await guard(home, computeRoute, value => { nextResult = value })
+    check(nextResult === undefined && menuAccessState.menuPermissions.value.includes('vls:menu:compute-market')
+      && calls.length === verifiedCalls, mode + ' CMS home did not preserve the signed-in menu')
+    await guard({ path: '/welcome', fullPath: '/welcome', meta: { cmsGuest: true } }, home, value => { nextResult = value })
+    check(nextResult?.path === '/ai' && calls.length === verifiedCalls, mode + ' back navigation lost the signed-in home')
     await guard(roleRoute, computeRoute, value => { nextResult = value })
     check(calls.length === verifiedCalls, mode + ' menu navigation repeated session verification')
     check(nextResult?.path === '/workspace' && vls.getLocalSessionToken() === 'fixture-local', mode + ' denied route did not preserve session')

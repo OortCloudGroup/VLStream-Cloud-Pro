@@ -177,7 +177,7 @@ const applyDocumentLocale = locale => {
   document.documentElement.dir = option.dir
   document.documentElement.dataset.locale = option.code
   document.documentElement.dataset.script = option.script
-  document.title = `VLStream Cloud - ${translatePhrase('视频流管理系统', locale)}`
+  document.title = `${import.meta.env.VITE_CMS === 'true' ? 'VLStream CMS' : 'VLStream Cloud'} - ${translatePhrase('视频流管理系统', locale)}`
   document.body?.classList.toggle('is-rtl', option.dir === 'rtl')
 }
 
