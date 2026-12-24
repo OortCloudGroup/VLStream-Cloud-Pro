@@ -14,6 +14,9 @@ public class IotTemplateSummary extends IotProduct {
     private int eventCount;
     private int serviceCount;
     private int codecCount;
+    private Integer verifiedCodecCount;
+    private Integer templateCodecCount;
+    private String parserVerifyStatus;
     private int endpointCount;
     private boolean hasModbus;
     private boolean hasSnmp;

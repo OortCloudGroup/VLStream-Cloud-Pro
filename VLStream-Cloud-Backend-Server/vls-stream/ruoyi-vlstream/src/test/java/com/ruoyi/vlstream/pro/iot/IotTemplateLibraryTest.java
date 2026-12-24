@@ -175,7 +175,8 @@ class IotTemplateLibraryTest {
             + "data_format:'TSL_JSON',properties:[{identifier:'uptime',dataType:'DOUBLE'}],events:[],services:[],"
             + "protocol_mappings:[{name:'read',protocol_type:'SNMP',snmp_version:'v2c',port:161,transport_mode:'CLIENT_POLL',"
             + "host:'private',community:'private',register_mappings:[{identifier:'uptime',oid:'1.3.6.1.2.1.1.3.0',writeFunctionCode:6}]}],"
-            + "parsers:[{uid:'rule',version:'2',name:'温度',codec_type:'TAG_RULE',status:1},{status:0}]}").set("uid", uid);
+            + "parsers:[{uid:'rule',version:'2',name:'温度',codec_type:'TAG_RULE',status:1},{status:0},"
+            + "{codec_type:'SNMP_OID'},{codec_type:'MODBUS_MAP'}]}").set("uid", uid);
         detail.getJSONArray("parsers").getJSONObject(0).set("script", "{\"rule\":\"[D[1]]\"}");
         when(client.getPublicThingModelDetail(uid)).thenReturn(detail);
         when(client.listPublicThingModels(null,null,null,false,"MAIN",1,12))
@@ -186,6 +187,7 @@ class IotTemplateLibraryTest {
         IotProduct parent = service.cloneFromTemplate(id,null);
         assertEquals(id, parent.getSourceTemplateId());
         assertEquals(uid, parent.getSourceDeploymentUid());
+        assertEquals(1, db.queryForObject("select count(*) from iot_protocol_codec where product_id=?", Integer.class, parent.getId()));
         assertEquals("1.2", parent.getSourceDeploymentVersion());
         assertTrue(db.queryForObject("select tsl_json from iot_thing_model where product_id=? and state='DRAFT' and version=1", String.class,parent.getId()).contains("uptime"));
         assertFalse(db.queryForObject("select register_mapping_json from iot_gateway_endpoint where product_id=? and status='STOPPED' and host is null and snmp_community is null",String.class,parent.getId()).contains("writeFunctionCode"));
@@ -201,6 +203,18 @@ class IotTemplateLibraryTest {
         detail.getJSONArray("parsers").getJSONObject(0).set("script", "os.execute('bad')");
         assertThrows(ServiceException.class, () -> service.cloneSubDeviceFromTemplate(id,null));
         assertEquals(2,db.queryForObject("select count(*) from iot_product where source_template_id=?",Integer.class,id));
+    }
+
+    @Test
+    void serialTemplateKeepsLua() {
+        JSONObject detail = JSONUtil.parseObj("{uid:'serial',name:'Meter',code:'Meter',version:'1',node_type:'DIRECT',"
+            + "protocol_type:'SERIAL',data_format:'TSL_JSON',properties:[{identifier:'value',dataType:'DOUBLE'}],events:[],services:[],"
+            + "parsers:[{uid:'lua',name:'Meter',language:'Lua',verify_status:'TEMPLATE',codec_type:'SANDBOX_SCRIPT',"
+            + "script:'function decode(hex,text,bytes) return {value=1} end'}]}");
+        when(client.getPublicThingModelDetail("serial")).thenReturn(detail);
+        IotProduct product = service.cloneFromTemplate("plaza:serial", null);
+        assertEquals(detail.getJSONArray("parsers").getJSONObject(0).getStr("script"), db.queryForObject(
+            "select script_content from iot_protocol_codec where product_id=? and source_parser_uid='lua'", String.class, product.getId()));
     }
 
     private IotTemplateSummary row(Map<String, Object> results) {

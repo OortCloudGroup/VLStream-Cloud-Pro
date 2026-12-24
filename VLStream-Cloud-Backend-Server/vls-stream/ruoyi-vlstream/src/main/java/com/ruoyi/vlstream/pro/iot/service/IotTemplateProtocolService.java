@@ -50,7 +50,9 @@ public class IotTemplateProtocolService {
         JSONArray parsers = detail.getJSONArray("parsers");
         if (parsers != null) {
             for (JSONObject parser : parsers.toList(JSONObject.class)) {
-                if (parser.getInt("status", 1) == 1) rules.add(catalog.parser(parser));
+                if (IotDeploymentCatalogService.isScriptCodec(parser.getStr("codec_type")) && parser.getInt("status", 1) == 1) {
+                    rules.add(catalog.parser(parser));
+                }
             }
         }
         JSONArray entries = detail.getJSONArray("protocol_mappings");

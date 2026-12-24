@@ -23,8 +23,10 @@ public class IotPlazaCatalogController {
     public ResponseEntity<?> list(@RequestParam(required = false) String keyword, @RequestParam(required = false) String protocol,
                      @RequestParam(required = false) String codecType, @RequestParam(required = false) String language,
                      @RequestParam(required = false) String direction, @RequestParam(required = false) String preferThingModelUid,
+                     @RequestParam(required = false) String parserKind, @RequestParam(required = false) String verifyStatus,
                      @RequestParam(defaultValue = "1") int pageNum, @RequestParam(defaultValue = "10") int pageSize) {
-        return respond(() -> catalog.listPublicParsers(keyword, protocol, codecType, language, direction, preferThingModelUid, pageNum, pageSize));
+        return respond(() -> catalog.listPublicParsers(keyword, protocol, codecType, language, direction,
+            preferThingModelUid, parserKind, verifyStatus, pageNum, pageSize));
     }
 
     @GetMapping("/{uid}")

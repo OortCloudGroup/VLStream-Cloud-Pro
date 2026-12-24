@@ -60,8 +60,10 @@ public class IotDeploymentCatalogClient {
     }
 
     public JSONObject listPublicParsers(String keyword, String protocol, String codecType, String language,
-                                        String direction, String preferThingModelUid, int pageNum, int pageSize) {
+                                        String direction, String preferThingModelUid, String parserKind, String verifyStatus,
+                                        int pageNum, int pageSize) {
         return post("/parser/v1/publicList", page(keyword, pageNum, pageSize)
+            .set("parser_kind", StringUtils.trimToEmpty(parserKind)).set("verify_status", StringUtils.trimToEmpty(verifyStatus))
             .set("protocol", StringUtils.trimToEmpty(protocol)).set("codec_type", StringUtils.trimToEmpty(codecType))
             .set("language", StringUtils.trimToEmpty(language)).set("direction", StringUtils.trimToEmpty(direction))
             .set("prefer_thing_model_uid", StringUtils.trimToEmpty(preferThingModelUid)), null);
