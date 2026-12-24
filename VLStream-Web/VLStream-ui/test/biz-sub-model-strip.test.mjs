@@ -13,6 +13,11 @@ import {
   resolveActiveBizTarget,
   resolveSubModelLabel
 } from '../src/utils/bizSubModelStrip.mjs'
+import {
+  countCodecLines,
+  formatCodecDirection,
+  summarizeCodecScript
+} from '../src/utils/proLabels.js'
 
 test('resolveSubModelLabel prefers displayAlias, then subProduct.name, then subProductId', () => {
   assert.equal(resolveSubModelLabel({ displayAlias: ' 打印机 ', subProduct: { name: '网络打印机' }, subProductId: 'p1' }), '打印机')
@@ -139,8 +144,16 @@ test('DeviceModelEditor.vue enforces 3-tier layout and routes all 4 working tabs
   assert.equal(source.includes('网关接入'), false)
   assert.equal(source.includes('gateway-panel'), false)
   assert.equal(source.includes('gatewayDialog'), false)
+  assert.equal(source.includes('协议接入配置'), false)
+  assert.equal(source.includes('Lua 可视化编辑器'), false)
+  assert.ok(source.includes("const recordFromSubTab = ref('codec')"))
+  assert.ok(source.includes('selectedProtocolSupportsConnection'))
+  assert.ok(source.includes('采集连接配置'))
   assert.ok(source.includes('IotLuaVisualEditor'))
-  assert.ok(source.includes('Lua 可视化编辑器'))
+  assert.ok(source.includes('v-model:view-mode="codecDialog.editorView"'))
+  assert.ok(source.includes("codecDialog.visible && codecDialog.mode === 'online'"))
+  assert.ok(source.includes('v-else-if="codecDialog.mode === \'upload\'"'))
+  assert.ok(source.includes("v-else-if=\"codecDialog.visible && codecDialog.mode === 'plaza'\""))
   const basicTabsPos = source.indexOf('class="pro-underline-tabs dme-basic-tabs"')
   assert.ok(basicTabsPos > detailPos && basicTabsPos < stripPos, 'expected 基础信息 underline tab inside dme-detail-card')
   assert.ok(source.slice(basicTabsPos, basicTabsPos + 180).includes('基础信息'))
@@ -234,4 +247,42 @@ test('pro underline tabs and DeviceModelEditor remove section divider lines', ()
   }
   const protoTreeBlock = editor.match(/\.dme-page\s+\.pro-proto-tree\s*\{[\s\S]*?\}/)?.[0] || ''
   assert.ok(protoTreeBlock.includes('border-right: none;'), 'expected border-right: none on .dme-page .pro-proto-tree')
+})
+
+test('codec helpers and DeviceModelEditor prevent double spinner, blocking ZLM probe, and bloated codec row', () => {
+  assert.equal(formatCodecDirection('UPLINK'), '上行')
+  assert.equal(formatCodecDirection('up'), '上行')
+  assert.equal(formatCodecDirection('DOWNLINK'), '下行')
+  assert.equal(formatCodecDirection('down'), '下行')
+  assert.equal(formatCodecDirection('BOTH'), '双向')
+  assert.equal(formatCodecDirection(''), '-')
+
+  assert.equal(countCodecLines(''), 0)
+  assert.equal(countCodecLines('line1\n\n  \nline2\r\nline3'), 3)
+
+  assert.equal(summarizeCodecScript(''), '-')
+  assert.equal(summarizeCodecScript('local a = 1\n  return   { a = a }'), 'local a = 1 return { a = a }')
+  const truncated = summarizeCodecScript('a'.repeat(150), 110)
+  assert.equal(truncated.length, 111)
+  assert.ok(truncated.endsWith('…'))
+
+  const editor = readFileSync(
+    new URL('../src/views/VideoAggregation/DeviceModelEditor.vue', import.meta.url),
+    'utf8'
+  )
+  assert.ok(editor.includes('workingSwitching && !loading'))
+  assert.ok(editor.includes('bizBucketsLoading && !loading && !workingSwitching'))
+
+  const bgStart = editor.indexOf('async function loadWorkingBusinessBuckets(')
+  assert.ok(bgStart > 0, 'expected loadWorkingBusinessBuckets')
+  const bgBody = editor.slice(bgStart, editor.indexOf('\nasync function ', bgStart + 20))
+  assert.equal(bgBody.includes('getIotVideoIntegration'), false)
+  assert.equal(bgBody.includes('getIotIntegrationDoc'), false)
+
+  const rowStart = editor.indexOf('class="pro-codec-row"')
+  assert.ok(rowStart > 0, 'expected .pro-codec-row')
+  const rowEnd = editor.indexOf('<div class="codec-actions">', rowStart)
+  const rowBlock = editor.slice(rowStart, rowEnd > rowStart ? rowEnd : rowStart + 1400)
+  assert.ok(rowBlock.includes('summarizeCodecScript(codec.scriptContent)'))
+  assert.equal(rowBlock.includes('{{ codec.scriptContent }}'), false)
 })

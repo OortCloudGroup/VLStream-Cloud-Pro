@@ -1,7 +1,7 @@
 <template>
-  <div class="lua-ve">
-    <!-- Top Compact Action Toolbar -->
-    <div class="lua-ve-toolbar">
+  <div class="lua-ve" :class="{ 'is-embedded': embedded, 'is-code-mode': embedded && viewMode === 'code' }">
+    <!-- Top Compact Action Toolbar (standalone) -->
+    <div v-if="!embedded" class="lua-ve-toolbar">
       <div class="lua-ve-toolbar-left">
         <div class="lua-seg-toggle" role="tablist">
           <button
@@ -68,10 +68,113 @@
       </div>
     </div>
 
+    <!-- Embedded Modal Header Bar -->
+    <div v-else class="lua-ve-embedded-bar" :class="{ 'is-visual': viewMode === 'visual' }">
+      <div class="lua-ve-toolbar-left">
+        <div class="lua-seg-toggle" role="tablist">
+          <button
+            type="button"
+            class="lua-seg-btn"
+            :class="{ 'is-active': viewMode === 'code' }"
+            @click="switchEmbeddedView('code')"
+          >
+            {{ $tp('代码编辑') }}
+          </button>
+          <button
+            type="button"
+            class="lua-seg-btn"
+            :class="{ 'is-active': viewMode === 'visual' }"
+            @click="switchEmbeddedView('visual')"
+          >
+            {{ $tp('Lua 可视化') }}
+          </button>
+        </div>
+
+        <div v-if="viewMode === 'visual'" class="lua-seg-toggle lua-seg-sub" role="tablist">
+          <button
+            type="button"
+            class="lua-seg-btn"
+            :class="{ 'is-active': state.direction === 'DECODE' }"
+            @click="switchDirection('DECODE')"
+          >
+            {{ $tp('上行解码 (decode)') }}
+          </button>
+          <button
+            type="button"
+            class="lua-seg-btn"
+            :class="{ 'is-active': state.direction === 'ENCODE' }"
+            @click="switchDirection('ENCODE')"
+          >
+            {{ $tp('下行编码 (encode)') }}
+          </button>
+        </div>
+      </div>
+
+      <div class="lua-ve-toolbar-right">
+        <el-dropdown trigger="click" @command="onSelectPreset">
+          <button type="button" class="lua-bar-btn">
+            <span>{{ $tp('套用模板') }}</span>
+            <span class="lua-bar-caret">▾</span>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="preset in LUA_PRESETS"
+                :key="preset.key"
+                :command="preset.key"
+              >
+                <span class="lua-preset-opt">
+                  <span class="lua-preset-badge" :class="preset.direction === 'ENCODE' ? 'is-enc' : 'is-dec'">
+                    {{ preset.direction === 'ENCODE' ? $tp('编码') : $tp('解码') }}
+                  </span>
+                  <span>{{ $tp(preset.label) }}</span>
+                </span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+
+        <template v-if="viewMode === 'code'">
+          <button type="button" class="lua-bar-btn" @click="handleFormatCode">
+            {{ $tp('格式化') }}
+          </button>
+          <el-dropdown trigger="click" @command="insertSnippet">
+            <button type="button" class="lua-bar-btn">
+              <span>{{ $tp('插入函数') }}</span>
+              <span class="lua-bar-caret">▾</span>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item v-for="sn in LUA_SNIPPETS" :key="sn.key" :command="sn.code">
+                  <span class="lua-snippet-label"><strong>{{ sn.label }}</strong> · <code>{{ sn.hint }}</code></span>
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <button
+            type="button"
+            class="lua-bar-btn"
+            :class="{ 'is-active-tool': showCodeDryRun }"
+            @click="showCodeDryRun = !showCodeDryRun"
+          >
+            {{ $tp('在线试跑') }}
+          </button>
+        </template>
+        <button
+          v-else
+          type="button"
+          class="lua-bar-btn"
+          @click="syncFromBlocks(true)"
+        >
+          {{ $tp('同步生成代码') }}
+        </button>
+      </div>
+    </div>
+
     <!-- 50/50 Split Workspace -->
-    <div class="lua-ve-split">
+    <div class="lua-ve-split" :class="{ 'is-code-only': embedded && viewMode === 'code' }">
       <!-- Left: Visual Block Builder -->
-      <div class="lua-panel lua-builder-panel">
+      <div v-show="!embedded || viewMode === 'visual'" class="lua-panel lua-builder-panel">
         <div class="lua-panel-head">
           <div class="lua-panel-title">{{ $tp('可视化积木编排') }}</div>
           <span v-if="state.codecId" class="lua-editing-badge">{{ $tp('编辑中') }}</span>
@@ -339,7 +442,7 @@
         </div>
 
         <!-- P1-33: Collapsible structured mappingJson preservation -->
-        <div style="border-top: 1px dashed #e2e8f0; padding-top: 8px; margin-top: 4px">
+        <div v-if="!embedded" style="border-top: 1px dashed #e2e8f0; padding-top: 8px; margin-top: 4px">
           <el-button link type="primary" size="small" @click="showMappingEditor = !showMappingEditor">
             {{ showMappingEditor ? $tp('收起字段映射 JSON') : $tp('展开字段映射 JSON (可选，保存时保留)') }}
           </el-button>
@@ -371,7 +474,7 @@
 
       <!-- Right: Live CodeMirror 6 Lua Editor -->
       <div class="lua-panel lua-code-panel">
-        <div class="lua-code-head">
+        <div v-if="!embedded || viewMode === 'visual'" class="lua-code-head">
           <div class="lua-code-head-left">
             <span class="lua-code-title">{{ $tp('Lua 脚本代码') }}</span>
             <code class="lua-sig-badge">
@@ -404,7 +507,7 @@
     </div>
 
     <!-- Bottom Integrated Live Dry-Run Bar -->
-    <div class="lua-dryrun-bar">
+    <div v-if="!embedded || viewMode === 'visual' || showCodeDryRun" class="lua-dryrun-bar">
       <div class="lua-dryrun-left">
         <div class="lua-dryrun-head">
           <span class="lua-panel-title">{{ $tp('在线试跑调试台') }}</span>
@@ -474,7 +577,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown } from '@element-plus/icons-vue'
 import { EditorState } from '@codemirror/state'
@@ -502,10 +605,38 @@ const props = defineProps({
   productId: { type: String, default: '' },
   tslProperties: { type: Array, default: () => [] },
   tslServices: { type: Array, default: () => [] },
-  savingDisabled: { type: Boolean, default: false }
+  savingDisabled: { type: Boolean, default: false },
+  embedded: { type: Boolean, default: false },
+  viewMode: { type: String, default: 'visual' },
+  modelValue: { type: String, default: '' },
+  direction: { type: String, default: 'UPLINK' },
+  mappingJson: { type: String, default: '{}' },
+  isStarterScript: { type: Boolean, default: false },
+  sampleHint: { type: Object, default: null }
 })
 
-const emit = defineEmits(['saved', 'dirty-change'])
+const emit = defineEmits([
+  'saved',
+  'dirty-change',
+  'update:modelValue',
+  'update:viewMode',
+  'update:direction',
+  'update:mappingJson',
+  'preset-applied'
+])
+
+const showCodeDryRun = ref(false)
+
+function normalizeInternalDirection(dir) {
+  const upper = String(dir || '').toUpperCase()
+  return (upper === 'DOWN' || upper === 'DOWNLINK' || upper === 'ENCODE') ? 'ENCODE' : 'DECODE'
+}
+
+function switchEmbeddedView(nextView) {
+  if (nextView === props.viewMode) return
+  emit('update:viewMode', nextView)
+  nextTick(() => cmView?.requestMeasure())
+}
 
 const DECODE_FORMATS = [
   { value: 'HEX', label: 'HEX 字节流' },
@@ -581,11 +712,15 @@ const luaLanguage = StreamLanguage.define({
 })
 
 const state = reactive(createDefaultLuaBuilderState(props.tslProperties))
-const luaCode = ref(generateLuaFromBlocks(state))
-const manualCodeDirty = ref(false)
+if (props.embedded) {
+  state.direction = normalizeInternalDirection(props.direction)
+}
+const hasInitialModelScript = props.embedded && Boolean(String(props.modelValue || '').trim())
+const luaCode = ref(hasInitialModelScript ? props.modelValue : generateLuaFromBlocks(state))
+const manualCodeDirty = ref(hasInitialModelScript ? !props.isStarterScript : false)
 const saving = ref(false)
 const showMappingEditor = ref(false)
-const mappingJsonText = ref('{}')
+const mappingJsonText = ref(props.embedded ? (props.mappingJson || '{}') : '{}')
 const selectedEncodeServiceId = ref('')
 const lastSavedSnapshot = ref('')
 const editorMountRef = ref(null)
@@ -700,16 +835,21 @@ function luaCompletions(context) {
 
 function setEditorCode(nextCode) {
   luaCode.value = nextCode
-  if (!cmView) return
-  const cur = cmView.state.doc.toString()
-  if (cur === nextCode) return
-  applyingExternalCode = true
-  try {
-    cmView.dispatch({
-      changes: { from: 0, to: cmView.state.doc.length, insert: nextCode }
-    })
-  } finally {
-    applyingExternalCode = false
+  if (cmView) {
+    const cur = cmView.state.doc.toString()
+    if (cur !== nextCode) {
+      applyingExternalCode = true
+      try {
+        cmView.dispatch({
+          changes: { from: 0, to: cmView.state.doc.length, insert: nextCode }
+        })
+      } finally {
+        applyingExternalCode = false
+      }
+    }
+  }
+  if (props.embedded && nextCode !== props.modelValue) {
+    emit('update:modelValue', nextCode)
   }
 }
 
@@ -732,6 +872,9 @@ function mountCodeMirror() {
         if (update.docChanged && !applyingExternalCode) {
           luaCode.value = update.state.doc.toString()
           manualCodeDirty.value = true
+          if (props.embedded && luaCode.value !== props.modelValue) {
+            emit('update:modelValue', luaCode.value)
+          }
         }
       }),
       EditorView.theme({
@@ -781,6 +924,9 @@ async function switchDirection(dir) {
   externalSample = null
   manualCodeDirty.value = false
   setEditorCode(generateLuaFromBlocks(state))
+  if (props.embedded) {
+    emit('update:direction', dir === 'ENCODE' ? 'DOWNLINK' : 'UPLINK')
+  }
   fillSampleInput()
   dryRun.result = null
 }
@@ -791,6 +937,11 @@ async function onSelectPreset(presetKey) {
   externalSample = null
   manualCodeDirty.value = false
   setEditorCode(generateLuaFromBlocks(state))
+  if (props.embedded) {
+    const extDir = state.direction === 'ENCODE' ? 'DOWNLINK' : 'UPLINK'
+    emit('update:direction', extDir)
+    emit('preset-applied', { name: state.codecName, direction: extDir })
+  }
   fillSampleInput()
   dryRun.result = null
 }
@@ -907,6 +1058,7 @@ async function runDryRun() {
       codecType: 'SANDBOX_SCRIPT',
       direction: state.direction,
       scriptContent: luaCode.value,
+      mappingJson: String(mappingJsonText.value || '{}').trim() || '{}',
       payloadFormat: state.direction === 'ENCODE' ? 'JSON' : dryRun.payloadFormat,
       payload: dryRun.payload
     })
@@ -982,19 +1134,60 @@ function loadCodec(codec) {
 
 defineExpose({ loadCodec, isDirty, markClean })
 
+watch(() => props.modelValue, next => {
+  if (props.embedded && typeof next === 'string' && next !== luaCode.value) {
+    setEditorCode(next)
+  }
+})
+
+watch(() => props.direction, next => {
+  if (!props.embedded) return
+  const mapped = normalizeInternalDirection(next)
+  if (mapped !== state.direction) {
+    state.direction = mapped
+    fillSampleInput()
+  }
+})
+
+watch(() => props.mappingJson, next => {
+  if (!props.embedded) return
+  const normalized = next || '{}'
+  if (normalized !== mappingJsonText.value) {
+    mappingJsonText.value = normalized
+  }
+})
+
+watch(() => props.viewMode, () => {
+  nextTick(() => cmView?.requestMeasure())
+})
+
 watch(() => [state.codecName, state.direction, luaCode.value, mappingJsonText.value], () => {
   emit('dirty-change', isDirty())
 })
 
 watch(() => props.productId, () => {
   state.codecId = ''
-  mappingJsonText.value = '{}'
+  if (!props.embedded) {
+    mappingJsonText.value = '{}'
+  }
   selectedEncodeServiceId.value = ''
   dryRun.result = null
   markClean()
 })
 
 onMounted(() => {
+  if (props.embedded) {
+    if (props.sampleHint?.payload) {
+      externalSample = {
+        format: props.sampleHint.format || 'HEX',
+        payload: props.sampleHint.payload
+      }
+      fillSampleInput()
+    }
+    if (!String(props.modelValue || '').trim()) {
+      emit('update:modelValue', luaCode.value)
+    }
+  }
   mountCodeMirror()
   markClean()
 })
@@ -1094,7 +1287,7 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-@media (max-width: 1420px) {
+@media (max-width: 1120px) {
   .lua-ve-split {
     grid-template-columns: 1fr;
   }
@@ -1480,6 +1673,12 @@ onBeforeUnmount(() => {
 .lua-cm-host :deep(.cm-editor) {
   width: 100%;
   max-width: 100%;
+  background-color: #0f172a;
+}
+
+.lua-cm-host :deep(.cm-gutters) {
+  background-color: #0f172a;
+  border-right-color: #1e293b;
 }
 
 .lua-cm-host :deep(.cm-scroller) {
@@ -1601,5 +1800,112 @@ onBeforeUnmount(() => {
   border: 1px solid #fecaca;
   color: #b91c1c;
   font-size: 12px;
+}
+
+.lua-ve.is-embedded.is-code-mode {
+  gap: 0;
+  border: 1px solid #dbe3ef;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.lua-ve-embedded-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.lua-ve-embedded-bar.is-visual {
+  border: 1px solid #e6ecf5;
+  border-radius: 8px;
+}
+
+.lua-seg-sub .lua-seg-btn {
+  padding: 4px 10px;
+}
+
+.lua-bar-btn {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid #dbe3ef;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.lua-bar-btn:hover {
+  border-color: #93c5fd;
+  color: #2468f2;
+  background: #f0f6ff;
+}
+
+.lua-bar-btn.is-active-tool {
+  border-color: #2468f2;
+  background: #e8f1ff;
+  color: #2468f2;
+}
+
+.lua-bar-caret {
+  font-size: 10px;
+  color: #64748b;
+}
+
+.lua-ve-split.is-code-only {
+  grid-template-columns: 1fr;
+}
+
+.lua-ve-split.is-code-only .lua-code-panel {
+  border: none;
+  border-radius: 0;
+  min-height: clamp(320px, 44vh, 420px);
+}
+
+.lua-ve-split.is-code-only .lua-cm-host {
+  min-height: clamp(320px, 44vh, 420px);
+  height: clamp(320px, 44vh, 420px);
+  max-height: 420px;
+}
+
+.lua-ve.is-embedded:not(.is-code-mode) .lua-ve-split {
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+}
+
+@media (max-width: 1120px) {
+  .lua-ve.is-embedded:not(.is-code-mode) .lua-ve-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.lua-ve.is-embedded:not(.is-code-mode) .lua-blocks-list {
+  max-height: clamp(230px, 34vh, 360px);
+}
+
+.lua-ve.is-embedded:not(.is-code-mode) .lua-code-panel {
+  min-height: clamp(280px, 40vh, 420px);
+}
+
+.lua-ve.is-embedded:not(.is-code-mode) .lua-cm-host {
+  min-height: clamp(240px, 34vh, 380px);
+  max-height: 420px;
+}
+
+.lua-ve.is-embedded.is-code-mode .lua-dryrun-bar {
+  border: none;
+  border-top: 1px solid #e2e8f0;
+  border-radius: 0;
 }
 </style>

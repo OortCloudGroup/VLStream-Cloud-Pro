@@ -390,7 +390,7 @@
       </el-alert>
 
       <!-- TIER 3: 4 Working Tabs scoped to the selected Main / Sub Device -->
-      <div v-loading="workingSwitching" class="dme-working-shell">
+      <div v-loading="workingSwitching && !loading" class="dme-working-shell">
         <div class="pro-underline-tabs">
           <button
             v-for="tab in editorTabs"
@@ -1037,61 +1037,42 @@
           </div>
 
           <!-- Right Panel Content -->
-          <div class="biz-content">
+          <div v-loading="bizBucketsLoading && !loading && !workingSwitching" class="biz-content">
             <!-- RECORD CHANNEL -->
             <template v-if="bizChannel === 'record'">
               <!-- record -> From -->
               <template v-if="recordStage === 'from'">
-                <div class="pro-underline-tabs" style="margin-bottom: 14px">
-                  <button
-                    type="button"
-                    class="pro-underline-tab"
-                    :class="{ 'is-active': recordFromSubTab === 'connect' }"
-                    @click="switchRecordFromSubTab('connect')"
+                <div class="dme-from-tabs-bar">
+                  <div class="pro-underline-tabs">
+                    <button
+                      type="button"
+                      class="pro-underline-tab"
+                      :class="{ 'is-active': recordFromSubTab === 'codec' }"
+                      @click="recordFromSubTab = 'codec'"
+                    >
+                      {{ $tp('解释器') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="pro-underline-tab"
+                      :class="{ 'is-active': recordFromSubTab === 'tags' }"
+                      @click="recordFromSubTab = 'tags'"
+                    >
+                      {{ $tp('协议标签') }}
+                    </button>
+                  </div>
+                  <el-button
+                    v-if="selectedProtocolSupportsConnection"
+                    class="pro-btn-soft"
+                    size="small"
+                    @click="protocolConnectDialogVisible = true"
                   >
-                    {{ $tp('协议接入配置') }}
-                  </button>
-                  <button
-                    type="button"
-                    class="pro-underline-tab"
-                    :class="{ 'is-active': recordFromSubTab === 'codec' }"
-                    @click="switchRecordFromSubTab('codec')"
-                  >
-                    {{ $tp('解释器') }}
-                  </button>
-                  <button
-                    type="button"
-                    class="pro-underline-tab"
-                    :class="{ 'is-active': recordFromSubTab === 'tags' }"
-                    @click="switchRecordFromSubTab('tags')"
-                  >
-                    {{ $tp('协议标签') }}
-                  </button>
-                  <button
-                    type="button"
-                    class="pro-underline-tab"
-                    :class="{ 'is-active': recordFromSubTab === 'lua' }"
-                    @click="switchRecordFromSubTab('lua')"
-                  >
-                    {{ $tp('Lua 可视化编辑器') }}
-                    <span v-if="luaEditorDirty" class="dme-unsaved-dot" :title="$tp('有未保存修改')" />
-                  </button>
+                    {{ $tp('采集连接配置') }}
+                  </el-button>
                 </div>
 
-                <!-- 协议接入配置 (Driven by left protocol tree) -->
-                <IotProtocolConnectionPanel
-                  v-if="recordFromSubTab === 'connect'"
-                  :product-id="activeWorkingProductId"
-                  :canonical-protocol="selectedCanonicalProtocol"
-                  :model-protocol-type="workingProduct.protocolType"
-                  :devices="workingDevices"
-                  :codecs="codecs"
-                  :tsl-properties="tsl.properties || []"
-                  @open-doc="openDocForSelectedProtocol"
-                />
-
                 <!-- 解释器 List -->
-                <div v-else-if="recordFromSubTab === 'codec'">
+                <div v-if="recordFromSubTab === 'codec'">
                   <el-alert v-if="workingLoadErrors.codecs" type="warning" show-icon :closable="false" style="margin-bottom: 10px">
                     <template #title>
                       <div class="dme-load-alert-row">
@@ -1115,9 +1096,17 @@
                     :class="{ 'is-active': Number(codec.enabled) !== 0 }"
                   >
                     <div class="codec-main">
-                      <strong>{{ codec.name }}</strong>
-                      <span class="pro-status-pill is-blue">{{ $tp(formatCodecType(codec.codecType)) }}</span>
-                      <span class="pro-sub-text">{{ $tp(formatCodecDirection(codec.direction)) }} · {{ codec.scriptContent }}</span>
+                      <div class="codec-title-row">
+                        <strong class="codec-name" :title="codec.name">{{ codec.name }}</strong>
+                        <span class="pro-status-pill is-blue">{{ $tp(formatCodecType(codec.codecType)) }}</span>
+                        <span class="pro-status-pill is-gray">{{ $tp(formatCodecDirection(codec.direction)) }}</span>
+                        <span v-if="countCodecLines(codec.scriptContent) > 1" class="codec-line-count">
+                          {{ countCodecLines(codec.scriptContent) }} {{ $tp('行') }}
+                        </span>
+                      </div>
+                      <div class="codec-preview-line" :title="summarizeCodecScript(codec.scriptContent, 260)">
+                        {{ summarizeCodecScript(codec.scriptContent) }}
+                      </div>
                     </div>
                     <div class="codec-actions">
                       <el-button link type="primary" size="small" @click="loadCodecIntoDryRun(codec)">
@@ -1130,7 +1119,7 @@
                         size="small"
                         @click="openCodecInLuaEditor(codec)"
                       >
-                        {{ $tp('Lua 编辑器') }}
+                        {{ $tp('Lua 可视化') }}
                       </el-button>
                       <el-button
                         link
@@ -1156,7 +1145,7 @@
                 </div>
 
                 <!-- 协议标签 Builder (MasterGo Full Tag Token Editor) -->
-                <div v-else-if="recordFromSubTab === 'tags'">
+                <div v-else>
                   <div class="pro-toolbar">
                     <div class="pro-section-title">{{ $tp('编辑协议标签') }}</div>
                     <el-button class="pro-btn-soft" size="small" @click="tagSpecDialogVisible = true">
@@ -1278,20 +1267,8 @@
                   </div>
                 </div>
 
-                <!-- Lua 可视化编辑器 -->
-                <IotLuaVisualEditor
-                  v-else
-                  ref="luaEditorRef"
-                  :product-id="activeWorkingProductId"
-                  :tsl-properties="tsl.properties || []"
-                  :tsl-services="tsl.services || []"
-                  :saving-disabled="savingDraft || publishing || loading || workingSwitching || !canSaveWorkingModel"
-                  @saved="onLuaCodecSaved"
-                  @dirty-change="luaEditorDirty = $event"
-                />
-
                 <!-- Online Codec Dry-Run Card (Visible on 解释器 & 协议标签) -->
-                <div v-if="recordFromSubTab === 'codec' || recordFromSubTab === 'tags'" class="dryrun-panel">
+                <div class="dryrun-panel">
                   <div class="dryrun-header">
                     <div class="pro-section-title">{{ $tp('在线报文试跑') }}</div>
                     <div class="pro-toolbar-right">
@@ -2060,7 +2037,7 @@
                   {{ $tp('警告：当前已开启“写入真实设备”，模拟上报会更新真实设备在线状态、影子、时序并可能触发告警/Webhook/MQ/M2M 联动！') }}
                 </div>
                 <div v-if="isGatewayProtocolModel" class="notice-banner" style="margin-bottom: 12px">
-                  {{ $tp('提示：当前模型为网关/工业协议，此处验证 TSL JSON 语义与触发器；如需验证真实 TCP/HEX/Modbus 原始帧切分与 Lua 解码，请前往「From → 协议接入配置」的在线仿真。') }}
+                  {{ $tp('提示：当前模型为网关/工业协议，此处验证 TSL JSON 语义与触发器；如需验证真实 TCP/HEX/Modbus 原始帧切分与 Lua 解码，请前往「From → 采集连接配置」的在线仿真。') }}
                 </div>
                 <div class="shadow-grid">
                   <div>
@@ -2363,11 +2340,11 @@
                 <div class="pro-toolbar" style="margin-bottom: 12px">
                   <div class="pro-toolbar-left">
                     <div class="pro-section-title">{{ selectedAvMeta.title }}</div>
-                    <span class="pro-status-pill" :class="videoIntegration?.zlmReachable ? 'is-green' : 'is-amber'">
-                      {{ videoIntegration?.zlmReachable ? $tp('流媒体在线') : $tp('流媒体待确认/离线') }}
+                    <span class="pro-status-pill" :class="videoLoading ? 'is-blue' : (videoIntegration?.zlmReachable ? 'is-green' : 'is-amber')">
+                      {{ videoLoading ? $tp('探测中...') : (videoIntegration?.zlmReachable ? $tp('流媒体在线') : $tp('流媒体待确认/离线')) }}
                     </span>
                   </div>
-                  <el-button class="pro-btn-soft" size="small" @click="refreshVideoOverview">{{ $tp('探测状态') }}</el-button>
+                  <el-button class="pro-btn-soft" size="small" :loading="videoLoading" @click="refreshVideoOverview()">{{ $tp('探测状态') }}</el-button>
                 </div>
                 <div class="notice-banner" style="margin-bottom: 14px">
                   {{ selectedAvMeta.desc }}
@@ -3434,70 +3411,186 @@
     </el-dialog>
 
     <!-- Sandbox Codec Dialog -->
-    <el-dialog v-model="codecDialog.visible" :title="codecDialog.form.id ? $tp('编辑解释器') : $tp('新建解释器')"
-      :width="codecDialog.mode === 'plaza' ? 'min(760px, 94vw)' : 'min(620px, 94vw)'" class="pro-dialog" align-center append-to-body>
-      <el-form label-width="100px" style="max-height: calc(94vh - 160px); overflow-y: auto; padding-right: 8px">
-        <el-form-item :label="$tp('解释器名称')" required><el-input v-model="codecDialog.form.name" /></el-form-item>
-        <el-form-item :label="$tp('编解码类型')">
-          <el-select v-model="codecDialog.form.codecType" style="width: 100%">
-            <el-option :label="$tp('JSONPath 映射')" value="JSONPATH" />
-            <el-option :label="$tp('受限沙箱脚本 (Lua/JS)')" value="SANDBOX_SCRIPT" />
-            <el-option :label="$tp('协议标签规则')" value="TAG_RULE" />
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="$tp('编解码方向')">
-          <el-radio-group v-model="codecDialog.form.direction" size="small">
-            <el-radio-button value="UP">{{ $tp('上行') }}</el-radio-button>
-            <el-radio-button value="DOWN">{{ $tp('下行') }}</el-radio-button>
-            <el-radio-button value="BOTH">{{ $tp('双向') }}</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item :label="$tp('编辑模式')">
-          <el-radio-group v-model="codecDialog.mode">
-            <el-radio value="online">{{ $tp('在线编辑') }}</el-radio>
-            <el-radio value="upload">{{ $tp('上传脚本文件') }}</el-radio>
-            <el-radio value="plaza">{{ $tp('开发广场') }}</el-radio>
-          </el-radio-group>
-        </el-form-item>
-        <IotPlazaParserPicker v-if="codecDialog.visible && codecDialog.mode === 'plaza'"
-          :key="workingProduct.id" :prefer-thing-model-uid="workingProduct.sourceDeploymentUid"
-          @select="Object.assign(codecDialog.form, $event)" @busy="codecDialog.selecting = $event" />
-        <el-form-item v-if="codecDialog.mode === 'upload'" :label="$tp('选择文件')">
-          <div class="codec-dropzone" @click="triggerCodecFileUpload">
-            <el-icon :size="24" color="#2468f2"><UploadFilled /></el-icon>
-            <span>{{ $tp('仅支持 UTF-8 文本规则（.json / .js / .lua / .txt），禁止原生驱动') }}</span>
-          </div>
-          <input
-            ref="codecFileInputRef"
-            type="file"
-            accept=".json,.js,.lua,.txt"
-            style="display: none"
-            @change="onCodecFileSelected"
-          />
-        </el-form-item>
-        <el-form-item :label="$tp('脚本 / 映射')">
-          <div class="pro-dark-terminal" style="width: 100%">
-            <el-input
-              v-model="codecDialog.form.scriptContent"
-              type="textarea"
-              :rows="8"
-              placeholder='{"temperature": "$.payload.temp", "humidity": "$.payload.hum"}'
-            />
-          </div>
-        </el-form-item>
-        <el-form-item :label="$tp('字段映射与缩放 JSON')">
+    <el-dialog
+      v-model="codecDialog.visible"
+      :title="codecDialog.form.id ? $tp('编辑解释器') : $tp('新建解释器')"
+      :width="codecDialogWidth"
+      class="pro-dialog dme-codec-dialog"
+      align-center
+      append-to-body
+      :close-on-click-modal="false"
+      destroy-on-close
+    >
+      <el-form label-width="96px" class="dme-codec-form">
+        <el-form-item :label="$tp('解释器名称')" required>
           <el-input
-            v-model="codecDialog.form.mappingJson"
-            type="textarea"
-            :rows="3"
-            placeholder='{"field0":{"identifier":"temperature","scale":0.1},"field1":{"identifier":"humidity","scale":0.1}}'
+            v-model="codecDialog.form.name"
+            :placeholder="$tp('输入解释器名称')"
+            maxlength="128"
+            class="dme-codec-name-input"
           />
+        </el-form-item>
+
+        <el-form-item :label="$tp('解释器')" class="dme-codec-mode-item">
+          <div class="dme-codec-mode-bar">
+            <el-radio-group v-model="codecDialog.mode">
+              <el-radio value="online">{{ $tp('在线编辑') }}</el-radio>
+              <el-radio value="upload">{{ $tp('上传脚本文件') }}</el-radio>
+              <el-radio value="plaza">{{ $tp('开发广场') }}</el-radio>
+            </el-radio-group>
+            <el-button
+              link
+              size="small"
+              class="dme-codec-adv-btn"
+              @click="codecDialog.showAdvanced = !codecDialog.showAdvanced"
+            >
+              {{ codecDialog.showAdvanced ? $tp('收起高级选项') : $tp('高级选项') }} {{ codecDialog.showAdvanced ? '▴' : '▾' }}
+            </el-button>
+          </div>
+
+          <div v-if="codecDialog.showAdvanced" class="dme-codec-advanced-panel">
+            <div class="dme-codec-adv-grid">
+              <div class="dme-codec-adv-field">
+                <span class="dme-codec-adv-label">{{ $tp('编解码方向') }}</span>
+                <el-radio-group v-model="codecDialog.form.direction" size="small">
+                  <el-radio-button value="UPLINK">{{ $tp('上行') }}</el-radio-button>
+                  <el-radio-button value="DOWNLINK">{{ $tp('下行') }}</el-radio-button>
+                  <el-radio-button value="BOTH">{{ $tp('双向') }}</el-radio-button>
+                </el-radio-group>
+              </div>
+              <div class="dme-codec-adv-field">
+                <span class="dme-codec-adv-label">{{ $tp('编解码类型') }}</span>
+                <el-select v-model="codecDialog.form.codecType" size="small" style="width: 220px">
+                  <el-option :label="$tp('Lua 沙箱脚本')" value="SANDBOX_SCRIPT" />
+                  <el-option :label="$tp('JSONPath 映射')" value="JSONPATH" />
+                  <el-option :label="$tp('协议标签规则')" value="TAG_RULE" />
+                </el-select>
+              </div>
+            </div>
+            <div class="dme-codec-adv-mapping">
+              <span class="dme-codec-adv-label">{{ $tp('字段映射与缩放 JSON') }}</span>
+              <el-input
+                v-model="codecDialog.form.mappingJson"
+                type="textarea"
+                :rows="2"
+                placeholder='{"field0":{"identifier":"temperature","scale":0.1},"field1":{"identifier":"humidity","scale":0.1}}'
+              />
+            </div>
+          </div>
+
+          <!-- Strictly mutually exclusive mode bodies -->
+          <div class="dme-codec-stage">
+            <IotLuaVisualEditor
+              v-if="codecDialog.visible && codecDialog.mode === 'online'"
+              embedded
+              v-model="codecDialog.form.scriptContent"
+              v-model:view-mode="codecDialog.editorView"
+              v-model:direction="codecDialog.form.direction"
+              v-model:mapping-json="codecDialog.form.mappingJson"
+              :product-id="activeWorkingProductId"
+              :tsl-properties="tsl.properties || []"
+              :tsl-services="tsl.services || []"
+              :is-starter-script="codecDialog.isStarterScript"
+              :sample-hint="codecDialog.sampleHint"
+              @preset-applied="onCodecDialogPresetApplied"
+            />
+
+            <div
+              v-else-if="codecDialog.mode === 'upload'"
+              class="dme-codec-upload-stage"
+            >
+              <div
+                class="codec-dropzone dme-codec-dropzone-lg"
+                @click="triggerCodecFileUpload"
+                @dragover.prevent
+                @drop.prevent="onCodecFileDropped"
+              >
+                <el-icon :size="30" color="#2468f2"><UploadFilled /></el-icon>
+                <span class="dme-upload-title">{{ $tp('点击选择或拖拽脚本文件到此处') }}</span>
+                <span class="dme-upload-sub">{{ $tp('仅支持 UTF-8 文本规则（.lua / .js / .json / .txt），禁止原生驱动') }}</span>
+              </div>
+              <input
+                ref="codecFileInputRef"
+                type="file"
+                accept=".lua,.js,.json,.txt"
+                style="display: none"
+                @change="onCodecFileSelected"
+              />
+              <div v-if="codecDialog.uploadedFile" class="dme-codec-uploaded-card">
+                <div class="dme-uploaded-info">
+                  <el-icon color="#2468f2"><Document /></el-icon>
+                  <strong>{{ codecDialog.uploadedFile.name }}</strong>
+                  <span class="pro-sub-text">{{ codecDialog.uploadedFile.size }} · {{ codecDialog.uploadedFile.lines }} {{ $tp('行') }}</span>
+                  <span class="pro-status-pill is-green">{{ $tp('已载入') }}</span>
+                </div>
+                <div class="dme-uploaded-ops">
+                  <el-button link type="primary" size="small" @click="triggerCodecFileUpload">
+                    {{ $tp('重新上传') }}
+                  </el-button>
+                  <el-button
+                    link
+                    type="primary"
+                    size="small"
+                    @click="codecDialog.mode = 'online'; codecDialog.editorView = 'code'"
+                  >
+                    {{ $tp('切到在线编辑查看') }}
+                  </el-button>
+                </div>
+              </div>
+            </div>
+
+            <div
+              v-else-if="codecDialog.visible && codecDialog.mode === 'plaza'"
+              class="dme-codec-plaza-stage"
+            >
+              <IotPlazaParserPicker
+                :key="workingProduct.id"
+                :prefer-thing-model-uid="workingProduct.sourceDeploymentUid"
+                @select="onPlazaParserSelected"
+                @busy="codecDialog.selecting = $event"
+              />
+              <div v-if="codecDialog.plazaSelected" class="dme-codec-plaza-footer">
+                <span class="pro-sub-text">
+                  {{ $tp('当前选用') }}：{{ codecDialog.plazaSelected.name }} (v{{ String(codecDialog.plazaSelected.version || '').replace(/^v/i, '') }})
+                </span>
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  @click="codecDialog.mode = 'online'; codecDialog.editorView = 'code'"
+                >
+                  {{ $tp('切到在线编辑微调') }}
+                </el-button>
+              </div>
+            </div>
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button class="pro-btn-cancel" @click="codecDialog.visible = false">{{ $tp('取消') }}</el-button>
-        <el-button class="pro-btn-confirm" :disabled="codecDialog.selecting" @click="submitCodec">{{ $tp('确定') }}</el-button>
+        <el-button class="pro-btn-cancel dme-codec-footer-btn" @click="codecDialog.visible = false">{{ $tp('取消') }}</el-button>
+        <el-button class="pro-btn-confirm dme-codec-footer-btn" :loading="codecDialog.saving" :disabled="codecDialog.selecting" @click="submitCodec">{{ $tp('确定') }}</el-button>
       </template>
+    </el-dialog>
+
+    <!-- Protocol Connection Config Dialog (Modbus/SNMP/TCP/UDP/CoAP only) -->
+    <el-dialog
+      v-model="protocolConnectDialogVisible"
+      :title="$tp('采集连接配置')"
+      width="min(980px, 94vw)"
+      class="pro-dialog"
+      align-center
+      append-to-body
+      destroy-on-close
+    >
+      <IotProtocolConnectionPanel
+        :product-id="activeWorkingProductId"
+        :canonical-protocol="selectedCanonicalProtocol"
+        :model-protocol-type="workingProduct.protocolType"
+        :devices="workingDevices"
+        :codecs="codecs"
+        :tsl-properties="tsl.properties || []"
+        @open-doc="() => { protocolConnectDialogVisible = false; openDocForSelectedProtocol() }"
+      />
     </el-dialog>
 
     <!-- Restream Dialog -->
@@ -4138,7 +4231,12 @@ import {
   resolveSubModelLabel
 } from '@/utils/bizSubModelStrip.mjs'
 import { isSafeCodecText, readCodecText } from '@/utils/iotGateway.mjs'
-import { compileProtoTagsPreviewLua, isLuaCodecScript } from '@/utils/iotLuaBuilder.mjs'
+import {
+  compileProtoTagsPreviewLua,
+  createDefaultLuaBuilderState,
+  generateLuaFromBlocks,
+  isLuaCodecScript
+} from '@/utils/iotLuaBuilder.mjs'
 import {
   analyzeIdentifierReferences,
   buildDefaultDryRunMapping,
@@ -4234,6 +4332,7 @@ import {
   updateIotProduct
 } from '@/api/proIot'
 import {
+  countCodecLines,
   extractRouteTarget,
   formatCallType,
   formatCodecDirection,
@@ -4253,6 +4352,7 @@ import {
   formatTraitLabel,
   getAllowedProtocolOptions,
   getProtocolDownlinkCapabilities,
+  summarizeCodecScript,
   mapCanonicalToSidebarProtocol,
   mapSidebarProtocolToCanonical,
   normalizeProtocolValue
@@ -4337,7 +4437,6 @@ const workingLoadErrors = reactive({
   files: '',
   video: ''
 })
-const luaEditorDirty = ref(false)
 const shadowViewMode = ref('blueprint')
 const shadowLive = reactive({ deviceId: '', loading: false, error: '', data: null })
 const savingDraft = ref(false)
@@ -4352,6 +4451,8 @@ const detailsExpanded = ref(false)
 const traitsExpanded = ref(false)
 const activeSubProductId = ref('')
 const workingSwitching = ref(false)
+const bizBucketsLoading = ref(false)
+const videoLoading = ref(false)
 const subModels = ref([])
 const allProductsForSub = ref([])
 const mainDetailBaseline = ref('')
@@ -4360,7 +4461,8 @@ const bizChannel = ref('record')
 const recordStage = ref('from')
 const fileStage = ref('from')
 const avStage = ref('from')
-const recordFromSubTab = ref('connect')
+const recordFromSubTab = ref('codec')
+const protocolConnectDialogVisible = ref(false)
 const toSubTab = ref('triggers')
 const avToSubTab = ref('cascade')
 const selectedProtocol = ref('mqtt')
@@ -4437,7 +4539,7 @@ const isMainDetailsDirty = computed(() =>
   isMainDetailDirty(mainDetailBaseline.value, mainProduct.value, coverImages.value)
 )
 const hasUnsavedWorkingChanges = computed(() =>
-  isWorkingModelDirty(workingBaseline.value, tsl.value, selectedTraits.value) || luaEditorDirty.value
+  isWorkingModelDirty(workingBaseline.value, tsl.value, selectedTraits.value)
 )
 const editProtocolOptions = computed(() => getAllowedProtocolOptions(mainProduct.value?.nodeType))
 const subProtocolOptions = computed(() => getAllowedProtocolOptions('SUB_DEVICE'))
@@ -4487,6 +4589,9 @@ const filteredAllSubModels = computed(() => {
   })
 })
 const selectedCanonicalProtocol = computed(() => mapSidebarProtocolToCanonical(selectedProtocol.value))
+const selectedProtocolSupportsConnection = computed(() =>
+  ['MODBUS_TCP', 'MODBUS_RTU', 'SNMP', 'TCP', 'TCP_JSON', 'UDP', 'COAP'].includes(selectedCanonicalProtocol.value)
+)
 
 function isModelSidebarProtocol(sidebarKey) {
   const itemCanonical = mapSidebarProtocolToCanonical(sidebarKey)
@@ -4603,7 +4708,6 @@ const northboundCurlPreview = computed(() => {
   ].join('\n')
 })
 const codecs = ref([])
-const luaEditorRef = ref(null)
 const dryRun = reactive({
   codecId: '__TAG_BUILDER__',
   payloadFormat: 'HEX',
@@ -4736,7 +4840,25 @@ const dbSslHintText = computed(() => {
 })
 const webhookDialog = reactive({ visible: false, id: '', name: '', url: '', secret: '', enabled: 1 })
 const ossRouteDialog = reactive({ visible: false, id: '', name: '默认 OSS 文件归档', ossConfigKey: 'default', pathSuffix: 'records', enabled: 1 })
-const codecDialog = reactive({ visible: false, selecting: false, mode: 'online', form: { id: '', name: '', codecType: 'JSONPATH', direction: 'BOTH', enabled: 1, scriptContent: '', mappingJson: '' } })
+const codecDialog = reactive({
+  visible: false,
+  selecting: false,
+  saving: false,
+  mode: 'online',
+  editorView: 'code',
+  showAdvanced: false,
+  isStarterScript: false,
+  uploadedFile: null,
+  plazaSelected: null,
+  sampleHint: null,
+  form: { id: '', name: '', codecType: 'SANDBOX_SCRIPT', direction: 'UPLINK', enabled: 1, scriptContent: '', mappingJson: '{}' }
+})
+const codecDialogWidth = computed(() => {
+  if (codecDialog.mode === 'online' && codecDialog.editorView === 'visual') return 'min(1240px, 95vw)'
+  if (codecDialog.mode === 'online') return 'min(960px, 92vw)'
+  if (codecDialog.mode === 'plaza') return 'min(860px, 94vw)'
+  return 'min(720px, 92vw)'
+})
 const restreamDialog = reactive({ visible: false, saving: false, id: '', name: '', url: '', sourceStreamUrl: '' })
 const restreamBusy = reactive(new Set())
 let videoOverviewSeq = 0
@@ -5131,33 +5253,9 @@ async function confirmReloadWorkingModel() {
   await loadWorkingModel(activeWorkingProductId.value)
 }
 
-async function confirmLeaveLuaIfDirty() {
-  if (recordFromSubTab.value !== 'lua' || !luaEditorDirty.value) return true
-  try {
-    await ElMessageBox.confirm(
-      tp('Lua 编辑器存在未保存的修改，切换后将丢失当前草稿，确定继续吗？'),
-      tp('未保存更改提示'),
-      { type: 'warning', confirmButtonText: tp('放弃修改并切换'), cancelButtonText: tp('取消') }
-    )
-    luaEditorDirty.value = false
-    return true
-  } catch {
-    return false
-  }
-}
-
 async function handleTabClick(tabKey) {
   if (tabKey === activeTab.value) return
-  if (activeTab.value === 'biz' && bizChannel.value === 'record' && recordStage.value === 'from' && !(await confirmLeaveLuaIfDirty())) {
-    return
-  }
   activeTab.value = tabKey
-}
-
-async function switchRecordFromSubTab(subKey) {
-  if (subKey === recordFromSubTab.value) return
-  if (recordFromSubTab.value === 'lua' && !(await confirmLeaveLuaIfDirty())) return
-  recordFromSubTab.value = subKey
 }
 
 function onMainNodeTypeChange(nextNodeType) {
@@ -5220,7 +5318,6 @@ function clearWorkingTransientState() {
   dryRun.codecId = '__TAG_BUILDER__'
   dryRun.mappingJson = JSON.stringify(buildDefaultDryRunMapping(tsl.value?.properties || []), null, 2)
   dryRun.result = null
-  luaEditorDirty.value = false
   shadowLive.deviceId = ''
   shadowLive.data = null
   shadowLive.error = ''
@@ -5274,15 +5371,10 @@ async function requestSwitchDevice(nextSubProductId) {
   return true
 }
 
-async function loadWorkingModel(targetId, preloadedTslData = null) {
-  if (!targetId) return false
-  const seq = ++workingLoadSeq
-  const isSub = targetId !== productId.value
-  workingSwitching.value = true
-  workingLoadError.value = ''
-  clearWorkingTransientState()
+async function loadWorkingBusinessBuckets(targetId, seq) {
+  bizBucketsLoading.value = true
   try {
-    const requests = [
+    const results = await Promise.allSettled([
       listIotDevices({ productId: targetId }),
       listIotCodecs(targetId),
       listIotTriggers(targetId),
@@ -5290,18 +5382,69 @@ async function loadWorkingModel(targetId, preloadedTslData = null) {
       listIotSchedules(targetId),
       listIotRoutes(targetId),
       listOpenApps(),
-      getIotIntegrationDoc(targetId),
-      getIotVideoIntegration(targetId),
-      listNotificationChannels(),
-      listIotProductFilesPage(targetId, { pageNum: 1, pageSize: fileRecordsPageSize.value })
-    ]
-    if (!preloadedTslData) {
-      requests.push(getIotProductTsl(targetId))
+      listNotificationChannels()
+    ])
+    if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return
+    const [devRes, codecRes, trigRes, refTrigRes, schedRes, routeRes, nbRes, notifyRes] = results
+    const bucketErr = (r) => r?.status === 'rejected'
+      ? (r.reason?.response?.data?.msg || r.reason?.message || tp('请求失败'))
+      : ''
+    workingDevices.value = devRes.status === 'fulfilled' ? (devRes.value?.data || []) : []
+    workingLoadErrors.devices = bucketErr(devRes)
+    codecs.value = codecRes.status === 'fulfilled' ? (codecRes.value?.data || []) : []
+    workingLoadErrors.codecs = bucketErr(codecRes)
+    triggers.value = trigRes.status === 'fulfilled' ? (trigRes.value?.data || []) : []
+    workingLoadErrors.triggers = bucketErr(trigRes)
+    referencedTriggers.value = refTrigRes.status === 'fulfilled' && Array.isArray(refTrigRes.value?.data) ? refTrigRes.value.data : []
+    schedules.value = schedRes.status === 'fulfilled' ? (schedRes.value?.data || []) : []
+    workingLoadErrors.schedules = bucketErr(schedRes)
+    routes.value = routeRes.status === 'fulfilled' ? (routeRes.value?.data || []) : []
+    workingLoadErrors.routes = bucketErr(routeRes)
+    northboundApps.value = nbRes.status === 'fulfilled' && Array.isArray(nbRes.value?.data) ? nbRes.value.data : []
+    workingLoadErrors.openApps = bucketErr(nbRes)
+    notificationChannels.value = notifyRes?.status === 'fulfilled' && Array.isArray(notifyRes.value?.data)
+      ? notifyRes.value.data.filter(ch => Number(ch?.enabled) !== 0)
+      : []
+  } finally {
+    if (seq === workingLoadSeq) {
+      bizBucketsLoading.value = false
     }
-    const results = await Promise.allSettled(requests)
+  }
+}
+
+async function loadWorkingModel(targetId, preloadedTslData = null) {
+  if (!targetId) return false
+  const seq = ++workingLoadSeq
+  const isSub = targetId !== productId.value
+  if (!preloadedTslData) {
+    workingSwitching.value = true
+  }
+  workingLoadError.value = ''
+  clearWorkingTransientState()
+  workingDevices.value = []
+  codecs.value = []
+  triggers.value = []
+  referencedTriggers.value = []
+  schedules.value = []
+  routes.value = []
+  northboundApps.value = []
+  notificationChannels.value = []
+  integrationDoc.value = null
+  videoIntegration.value = null
+  fileRecords.value = []
+  fileRecordsTotal.value = 0
+  try {
+    let payload = preloadedTslData
+    let tslErr = null
+    if (!payload) {
+      try {
+        const tslRes = await getIotProductTsl(targetId)
+        payload = tslRes?.data || null
+      } catch (err) {
+        tslErr = err
+      }
+    }
     if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return false
-    const [devRes, codecRes, trigRes, refTrigRes, schedRes, routeRes, nbRes, docRes, avRes, notifyRes, fileRes, tslRes] = results
-    const payload = preloadedTslData || (tslRes?.status === 'fulfilled' ? tslRes.value?.data : null)
     if (payload?.product?.id === targetId && payload?.tsl) {
       const normalizedProduct = {
         ...payload.product,
@@ -5327,56 +5470,23 @@ async function loadWorkingModel(targetId, preloadedTslData = null) {
       selectedTraits.value = []
       loadedWorkingProductId.value = ''
       workingBaseline.value = ''
-      const errReason = tslRes?.status === 'rejected' ? tslRes.reason : null
-      workingLoadError.value = errReason?.response?.data?.msg || errReason?.message || tp('加载设备模型失败，为避免覆盖数据已暂停保存，请重新加载')
-    }
-    const bucketErr = (r) => r?.status === 'rejected'
-      ? (r.reason?.response?.data?.msg || r.reason?.message || tp('请求失败'))
-      : ''
-    workingDevices.value = devRes.status === 'fulfilled' ? (devRes.value?.data || []) : []
-    workingLoadErrors.devices = bucketErr(devRes)
-    codecs.value = codecRes.status === 'fulfilled' ? (codecRes.value?.data || []) : []
-    workingLoadErrors.codecs = bucketErr(codecRes)
-    triggers.value = trigRes.status === 'fulfilled' ? (trigRes.value?.data || []) : []
-    workingLoadErrors.triggers = bucketErr(trigRes)
-    referencedTriggers.value = refTrigRes.status === 'fulfilled' && Array.isArray(refTrigRes.value?.data) ? refTrigRes.value.data : []
-    schedules.value = schedRes.status === 'fulfilled' ? (schedRes.value?.data || []) : []
-    workingLoadErrors.schedules = bucketErr(schedRes)
-    routes.value = routeRes.status === 'fulfilled' ? (routeRes.value?.data || []) : []
-    workingLoadErrors.routes = bucketErr(routeRes)
-    northboundApps.value = nbRes.status === 'fulfilled' && Array.isArray(nbRes.value?.data) ? nbRes.value.data : []
-    workingLoadErrors.openApps = bucketErr(nbRes)
-    if (docRes.status === 'fulfilled') {
-      integrationDoc.value = docRes.value?.data || null
-      docLoadError.value = ''
-    } else {
-      integrationDoc.value = null
-      docLoadError.value = docRes.reason?.response?.data?.msg || docRes.reason?.message || tp('加载对接文档失败')
-    }
-    videoIntegration.value = avRes.status === 'fulfilled' ? (avRes.value?.data || null) : null
-    workingLoadErrors.video = bucketErr(avRes)
-    notificationChannels.value = notifyRes?.status === 'fulfilled' && Array.isArray(notifyRes.value?.data)
-      ? notifyRes.value.data.filter(ch => Number(ch?.enabled) !== 0)
-      : []
-    if (fileRes?.status === 'fulfilled') {
-      const fData = fileRes.value?.data
-      if (Array.isArray(fData)) {
-        fileRecords.value = fData
-        fileRecordsTotal.value = fData.length
-      } else {
-        fileRecords.value = Array.isArray(fData?.rows) ? fData.rows : []
-        fileRecordsTotal.value = Number(fData?.total ?? fileRecords.value.length)
-      }
-      workingLoadErrors.files = ''
-    } else {
-      fileRecords.value = []
-      fileRecordsTotal.value = 0
-      workingLoadErrors.files = bucketErr(fileRes)
+      workingLoadError.value = tslErr?.response?.data?.msg || tslErr?.message || tp('加载设备模型失败，为避免覆盖数据已暂停保存，请重新加载')
     }
     dryRun.mappingJson = JSON.stringify(buildDefaultDryRunMapping(tsl.value?.properties || []), null, 2)
     openAppTestResult.value = null
     lastDetailCommittedText = mainProduct.value?.detailHtml || ''
     rebuildFeedSampleJson()
+
+    void loadWorkingBusinessBuckets(targetId, seq)
+    if (activeTab.value === 'biz' && bizChannel.value === 'record' && recordStage.value === 'doc') {
+      void loadDoc()
+    }
+    if (activeTab.value === 'biz' && bizChannel.value === 'file') {
+      void refreshFileRecords(1)
+    }
+    if (activeTab.value === 'biz' && bizChannel.value === 'av') {
+      void refreshVideoOverview({ silent: true })
+    }
     return loadedWorkingProductId.value === targetId && !workingLoadError.value
   } finally {
     if (seq === workingLoadSeq) {
@@ -5576,7 +5686,6 @@ async function retryWorkingBucket(bucket) {
 
 async function switchBizChannel(ch) {
   if (ch === bizChannel.value) return
-  if (bizChannel.value === 'record' && recordStage.value === 'from' && !(await confirmLeaveLuaIfDirty())) return
   if (ch !== 'record' || recordStage.value !== 'feed') {
     clearFeedTimer()
     feedIntervalSeconds.value = 0
@@ -5594,7 +5703,6 @@ async function switchBizChannel(ch) {
 
 async function selectStage(stage) {
   if (bizChannel.value === 'record') {
-    if (stage !== recordStage.value && recordStage.value === 'from' && !(await confirmLeaveLuaIfDirty())) return
     if (stage !== 'feed') {
       clearFeedTimer()
       feedIntervalSeconds.value = 0
@@ -6459,15 +6567,13 @@ async function openProtoTagsInLuaEditor() {
   const samplePayload = (dryRun.payload?.trim() && dryRun.payloadFormat === sampleFormat)
     ? dryRun.payload
     : (sampleFormat === 'ASCII' ? '#AA,26.5,60\r\n' : '55 00 01 09 02 58 DD 7A')
-  recordFromSubTab.value = 'lua'
-  await nextTick()
-  luaEditorRef.value?.loadCodec({
-    id: '',
-    name: `${tp('协议标签解析规则')} (${selectedProtocol.value})`,
+  openCodecDialog(null, {
+    editorView: 'visual',
+    prefillName: `${tp('协议标签解析规则')} (${selectedProtocol.value})`,
+    prefillScript: luaScript,
     direction: 'UPLINK',
-    scriptContent: luaScript,
-    sampleFormat,
-    samplePayload
+    mappingJson: String(dryRun.mappingJson || '').trim() || '{}',
+    sampleHint: { format: sampleFormat, payload: samplePayload }
   })
 }
 
@@ -6586,8 +6692,8 @@ function resetModelState() {
   aiTslError.value = ''
   aiTslUndoSnapshot.value = null
   aiTslPreviewDialog.visible = false
-  luaEditorDirty.value = false
   routeLogDrawer.visible = false
+  protocolConnectDialogVisible.value = false
   Object.keys(workingLoadErrors).forEach(k => { workingLoadErrors[k] = '' })
   detailViewConfigVisible.value = false
   iconLibraryDialog.visible = false
@@ -6624,10 +6730,9 @@ async function loadAll() {
   loading.value = true
   loadError.value = ''
   try {
-    const [tslRes, traitsRes, allDevRes, subModelRes] = await Promise.allSettled([
+    const [tslRes, traitsRes, subModelRes] = await Promise.allSettled([
       getIotProductTsl(targetId),
       listIotTraits(),
-      listIotDevices(),
       listIotProductSubModels(targetId)
     ])
     if (seq !== loadSeq || targetId !== productId.value) return false
@@ -6652,10 +6757,16 @@ async function loadAll() {
       loadError.value = errReason?.response?.data?.msg || errReason?.message || tp('加载设备模型失败，为避免覆盖数据已暂停保存，请重新加载')
     }
     if (traitsRes.status === 'fulfilled') allTraits.value = traitsRes.value?.data || []
-    if (allDevRes.status === 'fulfilled') allTenantDevices.value = allDevRes.value?.data || []
     if (subModelRes.status === 'fulfilled') {
       subModels.value = Array.isArray(subModelRes.value?.data) ? subModelRes.value.data : []
     }
+    listIotDevices()
+      .then(res => {
+        if (seq === loadSeq && targetId === productId.value) {
+          allTenantDevices.value = res?.data || []
+        }
+      })
+      .catch(() => {})
     if (activeSubProductId.value && !subModels.value.some(item => item.subProductId === activeSubProductId.value)) {
       activeSubProductId.value = ''
     }
@@ -8593,23 +8704,68 @@ async function removeRoute(id) {
   routes.value = routes.value.filter(item => item.id !== id)
 }
 
-function openCodecDialog(row = null) {
-  const isEdit = row && row.id
+function normalizeCodecDirection(raw) {
+  const upper = String(raw || '').toUpperCase()
+  if (upper === 'UP' || upper === 'UPLINK' || upper === 'DECODE') return 'UPLINK'
+  if (upper === 'DOWN' || upper === 'DOWNLINK' || upper === 'ENCODE') return 'DOWNLINK'
+  if (upper === 'BOTH') return 'BOTH'
+  return 'UPLINK'
+}
+
+function openCodecDialog(row = null, opts = {}) {
+  const isEdit = Boolean(row && row.id)
   codecDialog.mode = 'online'
-  codecDialog.form = isEdit
-    ? {
-        id: row.id,
-        name: row.name || '',
-        codecType: row.codecType || 'JSONPATH',
-        direction: row.direction || 'BOTH',
-        sourceParserUid: row.sourceParserUid,
-        sourceParserVersion: row.sourceParserVersion,
-        enabled: row.enabled ?? 1,
-        scriptContent: row.scriptContent || '',
-        mappingJson: row.mappingJson || ''
-      }
-    : { id: '', name: '', codecType: 'JSONPATH', direction: 'BOTH', enabled: 1, scriptContent: '', mappingJson: '' }
+  codecDialog.editorView = opts.editorView || 'code'
+  codecDialog.showAdvanced = false
+  codecDialog.uploadedFile = null
+  codecDialog.plazaSelected = null
+  codecDialog.sampleHint = opts.sampleHint || null
+  codecDialog.selecting = false
+  codecDialog.saving = false
+  if (isEdit) {
+    codecDialog.isStarterScript = false
+    codecDialog.form = {
+      id: row.id,
+      name: row.name || '',
+      codecType: row.codecType || 'SANDBOX_SCRIPT',
+      direction: normalizeCodecDirection(row.direction),
+      sourceParserUid: row.sourceParserUid,
+      sourceParserVersion: row.sourceParserVersion,
+      enabled: row.enabled ?? 1,
+      scriptContent: row.scriptContent || '',
+      mappingJson: row.mappingJson || '{}'
+    }
+  } else if (opts.prefillScript) {
+    codecDialog.isStarterScript = false
+    codecDialog.form = {
+      id: '',
+      name: opts.prefillName || '',
+      codecType: 'SANDBOX_SCRIPT',
+      direction: normalizeCodecDirection(opts.direction || 'UPLINK'),
+      enabled: 1,
+      scriptContent: opts.prefillScript,
+      mappingJson: opts.mappingJson || '{}'
+    }
+  } else {
+    const starterState = createDefaultLuaBuilderState(tsl.value?.properties || [])
+    codecDialog.isStarterScript = true
+    codecDialog.form = {
+      id: '',
+      name: '',
+      codecType: 'SANDBOX_SCRIPT',
+      direction: 'UPLINK',
+      enabled: 1,
+      scriptContent: generateLuaFromBlocks(starterState),
+      mappingJson: '{}'
+    }
+  }
   codecDialog.visible = true
+}
+
+function onCodecDialogPresetApplied({ name }) {
+  if (!String(codecDialog.form.name || '').trim() && name) {
+    codecDialog.form.name = name
+  }
 }
 
 async function toggleCodecEnabled(codec) {
@@ -8641,29 +8797,102 @@ function triggerCodecFileUpload() {
   codecFileInputRef.value?.click()
 }
 
-async function onCodecFileSelected(event) {
-  const file = event.target?.files?.[0]
-  if (event.target) event.target.value = ''
+async function handleCodecFile(file) {
   if (!file) return
   const form = codecDialog.form
   const content = await readCodecText(file)
   if (content == null) return ElMessage.error(tp('仅支持不含原生驱动引用的 UTF-8 文本规则，最多 16384 个字符'))
-  if (codecDialog.visible && codecDialog.form === form) form.scriptContent = content
+  if (!codecDialog.visible || codecDialog.form !== form) return
+  form.scriptContent = content
+  codecDialog.isStarterScript = false
+  if (!String(form.name || '').trim()) {
+    form.name = file.name.replace(/\.[^.]+$/, '')
+  }
+  let detectedType = 'SANDBOX_SCRIPT'
+  if (/\.json$/i.test(file.name) && !/\bfunction\s+/.test(content)) {
+    try {
+      const parsed = JSON.parse(content)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        detectedType = 'JSONPATH'
+      }
+    } catch {
+      detectedType = 'SANDBOX_SCRIPT'
+    }
+  }
+  form.codecType = detectedType
+  codecDialog.uploadedFile = {
+    name: file.name,
+    size: formatFileSize(file.size),
+    lines: content.split(/\r?\n/).length
+  }
+}
+
+async function onCodecFileSelected(event) {
+  const file = event.target?.files?.[0]
+  if (event.target) event.target.value = ''
+  await handleCodecFile(file)
+}
+
+async function onCodecFileDropped(event) {
+  const file = event.dataTransfer?.files?.[0]
+  await handleCodecFile(file)
+}
+
+function onPlazaParserSelected(fields) {
+  const normalized = {
+    ...fields,
+    direction: normalizeCodecDirection(fields?.direction)
+  }
+  Object.assign(codecDialog.form, normalized)
+  codecDialog.isStarterScript = false
+  codecDialog.plazaSelected = {
+    name: fields?.name || '',
+    version: fields?.sourceParserVersion || '1.0.0',
+    codecType: fields?.codecType || ''
+  }
 }
 
 async function submitCodec() {
   const { name, scriptContent, mappingJson } = codecDialog.form
+  if (!String(name || '').trim()) {
+    return ElMessage.warning(tp('请填写解释器名称'))
+  }
+  if (codecDialog.mode === 'upload' && !codecDialog.uploadedFile) {
+    return ElMessage.warning(tp('请先上传脚本文件'))
+  }
+  if (codecDialog.mode === 'plaza' && !codecDialog.plazaSelected) {
+    return ElMessage.warning(tp('请先从开发广场选用一个解析器'))
+  }
+  if (!String(scriptContent || '').trim()) {
+    return ElMessage.warning(tp('请先编写或生成解析脚本'))
+  }
   if (![name, scriptContent, mappingJson].every(s => isSafeCodecText(s || ''))) {
     return ElMessage.error(tp('规则含原生驱动引用、二进制内容或超出长度限制'))
   }
-  await saveIotCodec(activeWorkingProductId.value, {
-    ...codecDialog.form,
-    id: codecDialog.form.id || undefined
-  })
-  ElMessage.success(tp('编解码规则已保存'))
-  codecDialog.visible = false
-  const res = await listIotCodecs(activeWorkingProductId.value)
-  codecs.value = res?.data || []
+  const cleanMapping = String(mappingJson || '').trim() || '{}'
+  try {
+    const parsed = JSON.parse(cleanMapping)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return ElMessage.warning(tp('字段映射 JSON 必须是对象格式'))
+    }
+  } catch {
+    return ElMessage.warning(tp('字段映射 JSON 格式不合法'))
+  }
+  codecDialog.saving = true
+  try {
+    await saveIotCodec(activeWorkingProductId.value, {
+      ...codecDialog.form,
+      id: codecDialog.form.id || undefined,
+      name: name.trim(),
+      mappingJson: cleanMapping
+    })
+    ElMessage.success(tp('解释器已保存'))
+    codecDialog.visible = false
+    const res = await listIotCodecs(activeWorkingProductId.value)
+    codecs.value = res?.data || []
+  } finally {
+    codecDialog.saving = false
+  }
 }
 
 async function removeCodec(id) {
@@ -8679,7 +8908,6 @@ function openDocForSelectedProtocol() {
 }
 
 async function onSelectProtocolItem(key) {
-  if (bizChannel.value === 'record' && recordStage.value === 'from' && !(await confirmLeaveLuaIfDirty())) return
   clearFeedTimer()
   feedIntervalSeconds.value = 0
   selectedProtocol.value = key
@@ -8696,8 +8924,6 @@ async function onSelectProtocolItem(key) {
   }
   if (recordStage.value === 'doc') {
     void loadDoc()
-  } else if (recordStage.value === 'from') {
-    recordFromSubTab.value = 'connect'
   }
 }
 
@@ -8707,9 +8933,12 @@ function canOpenInLuaEditor(codec) {
 }
 
 async function openCodecInLuaEditor(codec) {
-  let targetCodec = codec
   const type = String(codec?.codecType || '').toUpperCase()
-  if (!isLuaCodecScript(codec) && (type === 'TAG_RULE' || type === 'PROTO_TAG' || type === 'JSONPATH')) {
+  if (isLuaCodecScript(codec)) {
+    openCodecDialog(codec, { editorView: 'visual' })
+    return
+  }
+  if (type === 'TAG_RULE' || type === 'PROTO_TAG' || type === 'JSONPATH') {
     const compiledRes = await compileIotCodecToLua(activeWorkingProductId.value, {
       codecType: type,
       scriptContent: codec.scriptContent || '',
@@ -8723,25 +8952,15 @@ async function openCodecInLuaEditor(codec) {
     const samplePayload = sampleFormat === 'JSON'
       ? JSON.stringify({ payload: { temp: 26.5, hum: 60 } }, null, 2)
       : (sampleFormat === 'ASCII' ? '#AA,26.5,60\r\n' : '55 00 01 09 02 58 DD 7A')
-    targetCodec = {
-      ...codec,
-      id: '',
-      name: `${codec.name || tp('解析规则')} (Lua)`,
-      scriptContent: luaScript,
-      sampleFormat,
-      samplePayload
-    }
+    openCodecDialog(null, {
+      editorView: 'visual',
+      prefillName: `${codec.name || tp('解析规则')} (Lua)`,
+      prefillScript: luaScript,
+      direction: 'UPLINK',
+      mappingJson: codec.mappingJson || '{}',
+      sampleHint: { format: sampleFormat, payload: samplePayload }
+    })
   }
-  recordFromSubTab.value = 'lua'
-  await nextTick()
-  luaEditorRef.value?.loadCodec(targetCodec)
-}
-
-async function onLuaCodecSaved() {
-  luaEditorDirty.value = false
-  luaEditorRef.value?.markClean?.()
-  const res = await listIotCodecs(activeWorkingProductId.value)
-  codecs.value = res?.data || []
 }
 
 function loadCodecIntoDryRun(codec) {
@@ -8877,18 +9096,27 @@ async function loadDoc() {
   }
 }
 
-async function refreshVideoOverview() {
+async function refreshVideoOverview(options = {}) {
+  const silent = Boolean(options && typeof options === 'object' && options.silent === true)
   const targetId = activeWorkingProductId.value
   if (!targetId) return
   const seq = workingLoadSeq
   const vSeq = ++videoOverviewSeq
+  videoLoading.value = true
   try {
     const res = await getIotVideoIntegration(targetId)
     if (vSeq !== videoOverviewSeq || seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return
     videoIntegration.value = res?.data || null
+    workingLoadErrors.video = ''
   } catch (err) {
     if (vSeq === videoOverviewSeq && seq === workingLoadSeq) {
-      ElMessage.error(err?.response?.data?.msg || err?.message || tp('探测音视频状态失败'))
+      const msg = err?.response?.data?.msg || err?.message || tp('探测音视频状态失败')
+      workingLoadErrors.video = msg
+      if (!silent) ElMessage.error(msg)
+    }
+  } finally {
+    if (vSeq === videoOverviewSeq && seq === workingLoadSeq) {
+      videoLoading.value = false
     }
   }
 }
@@ -8957,7 +9185,8 @@ function loadCurrentModelRoute() {
     if (!loaded || targetId !== productId.value) return
     if (route.query?.panel === 'lua') {
       activeTab.value = 'biz'
-      recordFromSubTab.value = 'lua'
+      recordFromSubTab.value = 'codec'
+      openCodecDialog(null, { editorView: 'visual' })
     }
     if (autoFromCreate) {
       activeTab.value = 'tsl'
@@ -8972,6 +9201,16 @@ watch(activeTab, tab => {
   if (tab !== 'biz') {
     clearFeedTimer()
     feedIntervalSeconds.value = 0
+  } else {
+    if (bizChannel.value === 'record' && recordStage.value === 'doc' && !integrationDoc.value && !docLoading.value) {
+      void loadDoc()
+    }
+    if (bizChannel.value === 'file' && !fileRecords.value.length && !fileRecordsLoading.value) {
+      void refreshFileRecords(1)
+    }
+    if (bizChannel.value === 'av' && (!videoIntegration.value || videoIntegration.value.productId !== activeWorkingProductId.value) && !videoLoading.value) {
+      void refreshVideoOverview({ silent: true })
+    }
   }
   if (tab === 'tsl') {
     void triggerAutoAiTslIfNeeded(false)
@@ -9301,16 +9540,51 @@ onBeforeUnmount(() => {
 }
 
 .codec-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.codec-title-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
+}
+
+.codec-name {
+  font-size: 13.5px;
+  color: #0f172a;
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codec-line-count {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.codec-preview-line {
+  font-size: 12px;
+  color: #64748b;
+  font-family: Consolas, 'JetBrains Mono', Monaco, monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 .codec-actions {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 12px;
+  white-space: nowrap;
 }
 
 .codec-active-badge {
@@ -10468,6 +10742,165 @@ onBeforeUnmount(() => {
 
 .dme-server-lua-wrap {
   margin-bottom: 12px;
+}
+
+.dme-from-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.dme-codec-form {
+  max-height: calc(100vh - 208px);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.dme-codec-name-input {
+  max-width: 440px;
+}
+
+.dme-codec-mode-item {
+  margin-bottom: 0;
+}
+
+.dme-codec-mode-item :deep(.el-form-item__content) {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.dme-codec-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-height: 32px;
+}
+
+.dme-codec-adv-btn {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.dme-codec-adv-btn:hover {
+  color: #2468f2;
+}
+
+.dme-codec-advanced-panel {
+  margin-top: 8px;
+  padding: 12px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dme-codec-adv-grid {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.dme-codec-adv-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dme-codec-adv-mapping {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dme-codec-adv-label {
+  font-size: 12px;
+  color: #475569;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.dme-codec-stage {
+  width: 100%;
+  margin-top: 10px;
+}
+
+.dme-codec-upload-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dme-codec-dropzone-lg {
+  padding: 46px 24px;
+  gap: 10px;
+}
+
+.dme-upload-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.dme-upload-sub {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.dme-codec-uploaded-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid #dbe3ef;
+  border-radius: 8px;
+  background: #f8fafd;
+}
+
+.dme-uploaded-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: #1e293b;
+  font-size: 13px;
+}
+
+.dme-uploaded-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dme-codec-plaza-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dme-codec-plaza-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background: #f0f6ff;
+  border: 1px solid #dbeafe;
+  border-radius: 8px;
+}
+
+.dme-codec-footer-btn {
+  min-width: 108px;
+  height: 36px;
 }
 
 .dme-server-lua-head {

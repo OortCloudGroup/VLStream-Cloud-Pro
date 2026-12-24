@@ -220,8 +220,25 @@ export function formatCodecDirection(code) {
   return {
     BOTH: '双向',
     UP: '上行',
-    DOWN: '下行'
-  }[code] || (code || '-')
+    UPLINK: '上行',
+    DECODE: '上行',
+    DOWN: '下行',
+    DOWNLINK: '下行',
+    ENCODE: '下行'
+  }[String(code || '').toUpperCase()] || (code || '-')
+}
+
+export function countCodecLines(script) {
+  const text = String(script || '').trim()
+  if (!text) return 0
+  return text.split(/\r?\n/).filter(line => line.trim().length > 0).length
+}
+
+export function summarizeCodecScript(script, maxLen = 110) {
+  const compact = String(script || '').replace(/\s+/g, ' ').trim()
+  if (!compact) return '-'
+  if (compact.length <= maxLen) return compact
+  return `${compact.slice(0, maxLen).trimEnd()}…`
 }
 
 export function formatDispatchStatus(code) {

@@ -32,7 +32,7 @@
     <el-pagination small :current-page="page" :page-size="10" :total="total" :pager-count="5"
       layout="total, prev, pager, next" @current-change="load" />
     <div v-if="selectionError" role="alert" class="error">{{ selectionError }}</div>
-    <div v-if="selected" role="status" class="selected">{{ $tp('已选用开发广场解析器：') }}{{ selected.name }} ({{ selected.version }})，{{ $tp('可在下方预览或按现场需求微调后点击确定保存') }}</div>
+    <div v-if="selected" role="status" class="selected">{{ $tp('已选用开发广场解析器：') }}{{ selected.name }} ({{ selected.version }})，{{ $tp('可直接点击「确定」保存，或切换「在线编辑」按现场需求微调') }}</div>
   </section>
 </template>
 
@@ -107,7 +107,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.parser-picker { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-bottom: 16px; }
+.parser-picker { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-bottom: 0; }
 .picker-tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, 150px) auto auto; gap: 8px; margin-bottom: 10px; }
 .picker-tools .el-button { margin: 0; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

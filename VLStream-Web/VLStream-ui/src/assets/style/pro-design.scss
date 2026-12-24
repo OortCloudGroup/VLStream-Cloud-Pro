@@ -78,6 +78,15 @@
   color: #ffffff;
 }
 
+.pro-btn-primary.el-button.is-disabled,
+.pro-btn-primary.el-button.is-disabled:hover,
+.pro-btn-primary.el-button.is-disabled:focus {
+  background-color: #cbd5e1;
+  border-color: #cbd5e1;
+  color: #ffffff;
+  cursor: not-allowed;
+}
+
 .pro-btn-soft.el-button {
   background-color: #eef4ff;
   border-color: #dbe7ff;
@@ -93,6 +102,15 @@
   background-color: #e0ecff;
   border-color: #bfd6ff;
   color: #1a53e6;
+}
+
+.pro-btn-soft.el-button.is-disabled,
+.pro-btn-soft.el-button.is-disabled:hover,
+.pro-btn-soft.el-button.is-disabled:focus {
+  background-color: #f1f5f9;
+  border-color: #e2e8f0;
+  color: #94a3b8;
+  cursor: not-allowed;
 }
 
 .pro-pill-group {
