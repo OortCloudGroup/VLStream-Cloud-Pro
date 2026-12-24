@@ -2,7 +2,7 @@
   <el-dialog
     v-model="visible"
     :title="dialogTitle"
-    width="min(1100px, 94vw)"
+    width="min(1240px, 94vw)"
     class="pro-dialog"
     align-center
     append-to-body

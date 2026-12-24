@@ -37,24 +37,24 @@ test('product, gateway and graph labels distinguish polling and listening', () =
 
 test('template search sends all active filters and resets page for a new query', () => {
   const filters = { keyword: '  Alpha UPS  ', category: 'UPS', protocolType: 'SNMP' }
-  assert.deepEqual(templatePageParams(filters, 5), { ...filters, source: 'PLAZA', keyword: 'Alpha UPS', pageNum: 5, pageSize: 12 })
+  assert.deepEqual(templatePageParams(filters, 5), { ...filters, source: 'PLAZA', keyword: 'Alpha UPS', pageNum: 5, pageSize: 20 })
   assert.equal(templatePageParams(filters).pageNum, 1)
   assert.equal(templatePageParams({ ...filters, mappedOnly: true }).mappedOnly, true)
-  assert.equal(JSON.stringify(templatePageParams({ keyword: '   ', category: '', protocolType: '' })), '{"source":"PLAZA","pageNum":1,"pageSize":12}')
+  assert.equal(JSON.stringify(templatePageParams({ keyword: '   ', category: '', protocolType: '' })), '{"source":"PLAZA","pageNum":1,"pageSize":20}')
   assert.deepEqual(templatePageParams(filters, 2, 'SUB_DEVICE'), {
     ...filters,
     source: 'PLAZA',
     keyword: 'Alpha UPS',
     nodeScope: 'SUB_DEVICE',
     pageNum: 2,
-    pageSize: 12
+    pageSize: 20
   })
   assert.equal(templatePageParams({ keyword: '', category: '', protocolType: '' }, 1, 'MAIN').nodeScope, 'MAIN')
 })
 
 test('capabilities require real point sets or parsers, not protocol labels', () => {
   assert.deepEqual(templateCapabilities({ protocolType: 'SNMP', endpointCount: 1 }), [])
-  assert.deepEqual(templateCapabilities({ hasModbus: true, hasSnmp: true, codecCount: 1 }), ['寄存器映射', 'OID 映射', '解析规则'])
+  assert.deepEqual(templateCapabilities({ hasModbus: true, hasSnmp: true, codecCount: 1 }), ['寄存器映射', 'OID 映射'])
 })
 
 const oid = '1.3.6.1.2.1.33.1.2.4.0'

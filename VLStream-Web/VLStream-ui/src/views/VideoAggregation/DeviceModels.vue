@@ -176,20 +176,45 @@
       </div>
     </div>
 
-    <!-- Create Product Dialog (Option A: MasterGo Minimalist 2-field default + collapsible Advanced) -->
+    <!-- Create Product Dialog (Option A: MasterGo Minimalist 2-field default + collapsible Advanced + Template Library mode) -->
     <el-dialog
       v-model="createDialog.visible"
       :title="$tp('新建模型')"
-      width="min(560px, 92vw)"
+      :width="createDialog.mode === 'template' ? 'min(1060px, 94vw)' : 'min(560px, 92vw)'"
       class="pro-dialog"
+      align-center
       append-to-body
       destroy-on-close
-      :close-on-click-modal="!createDialog.saving"
-      :close-on-press-escape="!createDialog.saving"
-      :show-close="!createDialog.saving"
+      :close-on-click-modal="!createDialogBusy"
+      :close-on-press-escape="!createDialogBusy"
+      :show-close="!createDialogBusy"
       @close="onCreateDialogClose"
     >
-      <el-form label-width="110px">
+      <div class="create-model-mode-bar">
+        <div class="pro-pill-group">
+          <button
+            type="button"
+            class="pro-pill-item"
+            :class="{ 'is-active-filter': createDialog.mode === 'blank' }"
+            :disabled="createDialogBusy"
+            @click="switchCreateDialogMode('blank')"
+          >
+            {{ $tp('空白新建') }}
+          </button>
+          <span class="pro-pill-divider" />
+          <button
+            type="button"
+            class="pro-pill-item"
+            :class="{ 'is-active-filter': createDialog.mode === 'template' }"
+            :disabled="createDialogBusy"
+            @click="switchCreateDialogMode('template')"
+          >
+            {{ $tp('基于已有模板创建') }}
+          </button>
+        </div>
+      </div>
+
+      <el-form v-if="createDialog.mode === 'blank'" label-width="110px">
         <el-form-item :label="$tp('模型名称')" required>
           <el-input v-model="createDialog.form.name" :placeholder="$tp('请输入设备模型名称')" />
         </el-form-item>
@@ -264,9 +289,27 @@
           </el-form-item>
         </div>
       </el-form>
+      <IotTemplateLibraryPanel
+        v-else
+        ref="createTemplatePanelRef"
+        node-scope="MAIN"
+        compact
+        @created="onCreateDialogTemplateCreated"
+        @busy-change="createDialog.templateBusy = $event"
+      />
       <template #footer>
-        <el-button class="pro-btn-cancel" :disabled="createDialog.saving" @click="createDialog.visible = false">{{ $tp('取消') }}</el-button>
-        <el-button class="pro-btn-confirm" :loading="createDialog.saving" :disabled="createDialog.saving" @click="submitCreate">{{ $tp('确定') }}</el-button>
+        <el-button class="pro-btn-cancel" :disabled="createDialogBusy" @click="createDialog.visible = false">
+          {{ createDialog.mode === 'template' ? $tp('关闭') : $tp('取消') }}
+        </el-button>
+        <el-button
+          v-if="createDialog.mode === 'blank'"
+          class="pro-btn-confirm"
+          :loading="createDialog.saving"
+          :disabled="createDialogBusy"
+          @click="submitCreate"
+        >
+          {{ $tp('确定') }}
+        </el-button>
       </template>
     </el-dialog>
 
@@ -647,6 +690,7 @@ import {
 import CommonExpressions from '@/components/commonExpressions.vue'
 import SubDeviceManagerDrawer from '@/components/SubDeviceManagerDrawer.vue'
 import IotTemplateLibrary from './IotTemplateLibrary.vue'
+import IotTemplateLibraryPanel from './IotTemplateLibraryPanel.vue'
 import { translatePhrase as tp } from '@/i18n'
 
 defineOptions({ name: 'DeviceModelsCatalog' })
@@ -770,7 +814,9 @@ function resolveModelIcon(product) {
 
 const createDialog = reactive({
   visible: false,
+  mode: 'blank',
   saving: false,
+  templateBusy: false,
   showAdvanced: false,
   aiGenerating: false,
   selectedTraits: ['basic_hardware'],
@@ -781,6 +827,8 @@ const createDialog = reactive({
     description: ''
   }
 })
+const createDialogBusy = computed(() => createDialog.saving || createDialog.templateBusy)
+const createTemplatePanelRef = ref(null)
 
 const nodeGuidance = {
     DIRECT: '联网主设备可直接通过 MQTT / 国标 / RTSP 等协议直连云端，且同样可下挂智能开关、传感器等子设备。',
@@ -1091,9 +1139,11 @@ async function loadProducts() {
 }
 
 function openCreateDialog() {
-  if (createDialog.saving) return
+  if (createDialogBusy.value) return
   createDialogSessionId += 1
   createAiGuard.invalidate()
+  createDialog.mode = 'blank'
+  createDialog.templateBusy = false
   createDialog.form = { name: '', nodeType: 'DIRECT', protocolType: 'VLS_MQTT_V3', description: '' }
   createDialog.selectedTraits = ['basic_hardware']
   createDialog.showAdvanced = false
@@ -1102,10 +1152,31 @@ function openCreateDialog() {
   createDialog.visible = true
 }
 
+async function switchCreateDialogMode(nextMode) {
+  if (createDialogBusy.value || createDialog.mode === nextMode) return
+  createDialog.mode = nextMode
+  if (nextMode === 'template') {
+    await nextTick()
+    createTemplatePanelRef.value?.resetAndLoad()
+  } else {
+    createTemplatePanelRef.value?.cancelPending()
+  }
+}
+
+function onCreateDialogTemplateCreated(id) {
+  createDialog.visible = false
+  createDialog.templateBusy = false
+  void loadProducts()
+  if (id) goEditor(id)
+}
+
 function onCreateDialogClose() {
   createDialogSessionId += 1
   createAiGuard.invalidate()
+  createTemplatePanelRef.value?.cancelPending()
   createDialog.aiGenerating = false
+  createDialog.templateBusy = false
+  createDialog.mode = 'blank'
 }
 
 async function handleGenerateCreateDescription() {
@@ -1633,6 +1704,13 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 145px;
+}
+
+.create-model-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin-bottom: 16px;
 }
 
 .sub-device-entry-hint {

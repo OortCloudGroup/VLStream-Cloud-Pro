@@ -80,7 +80,10 @@
       </el-table-column>
       <el-table-column :label="$tp('预置能力')" width="148">
         <template #default="{ row }">
-          <span v-if="!row.capabilities.length" class="pro-status-pill is-amber">{{ $tp('待配点表') }}</span>
+          <el-tooltip v-if="referenceOnly(row)" :content="$tp('预置参考解析模板，接入真机前请核对点位/报文')">
+            <span class="pro-status-pill is-amber">{{ $tp('参考模板') }}</span>
+          </el-tooltip>
+          <span v-else-if="!row.capabilities.length" class="pro-status-pill is-amber">{{ $tp('待配点表') }}</span>
           <div v-for="label in row.capabilities" :key="label" class="library-ready">
             <el-icon><CircleCheckFilled /></el-icon>{{ $tp(label) }}
           </div>
@@ -106,13 +109,15 @@
     <div class="pro-pagination">
       <span class="pro-pagination-total">{{ $tp('共') }} {{ total }} {{ $tp('条') }}</span>
       <el-pagination
-        :current-page="page"
-        :page-size="TEMPLATE_PAGE_SIZE"
+        v-model:current-page="page"
+        v-model:page-size="pageSize"
+        :page-sizes="PLAZA_PAGE_SIZES"
         :total="total"
         :disabled="loading"
         background
-        layout="prev, pager, next"
+        layout="sizes, prev, pager, next"
         @current-change="load"
+        @size-change="onPageSizeChange"
       />
     </div>
   </div>
@@ -123,7 +128,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { CircleCheckFilled, Search } from '@element-plus/icons-vue'
 import { cloneIotTemplate, cloneSubModelTemplateAndAttach, pageIotTemplates } from '@/api/proIot'
-import { TEMPLATE_PAGE_SIZE, templateCapabilities, templatePageParams } from '@/utils/iotTemplateLibrary.mjs'
+import { PLAZA_PAGE_SIZES, TEMPLATE_PAGE_SIZE, referenceOnly, templateCapabilities, templatePageParams } from '@/utils/iotTemplateLibrary.mjs'
 import { formatNodeType, formatProtocol } from '@/utils/proLabels'
 import { translatePhrase as tp } from '@/i18n'
 
@@ -151,6 +156,7 @@ const cloning = ref('')
 const items = ref([])
 const total = ref(0)
 const page = ref(1)
+const pageSize = ref(TEMPLATE_PAGE_SIZE)
 const categories = ref([])
 const protocols = ref([])
 const defaults = { keyword: '', category: '', protocolType: '', mappedOnly: false }
@@ -181,6 +187,10 @@ function reset() {
   void load()
 }
 
+function onPageSizeChange() {
+  void load(1)
+}
+
 async function load(pageNum = 1) {
   cancelPending()
   const current = requestId
@@ -188,7 +198,7 @@ async function load(pageNum = 1) {
   failed.value = ''
   page.value = pageNum
   try {
-    const { data } = await pageIotTemplates(templatePageParams(filters, pageNum, props.nodeScope))
+    const { data } = await pageIotTemplates(templatePageParams(filters, pageNum, props.nodeScope, pageSize.value))
     if (current !== requestId) return
     items.value = (data?.rows || []).map(row => ({ ...row, capabilities: templateCapabilities(row) }))
     categories.value = Array.isArray(data?.categories) ? data.categories : []
@@ -261,12 +271,8 @@ onBeforeUnmount(cancelPending)
   grid-template-columns: minmax(170px, 1fr) minmax(140px, 196px) minmax(120px, 160px) auto auto;
 }
 
-.library-table { --library-height: min(440px, 58vh); }
-.library-panel.is-compact .library-table { --library-height: min(370px, 46vh); }
-@media (min-height: 860px) {
-  .library-table { --library-height: 540px; }
-  .library-panel.is-compact .library-table { --library-height: 440px; }
-}
+.library-table { --library-height: clamp(380px, 56vh, 580px); }
+.library-panel.is-compact .library-table { --library-height: clamp(340px, 50vh, 520px); }
 
 .library-title {
   min-width: 0;
