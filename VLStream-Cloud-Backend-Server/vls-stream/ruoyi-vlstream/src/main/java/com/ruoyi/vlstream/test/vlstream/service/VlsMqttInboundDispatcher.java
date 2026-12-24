@@ -60,16 +60,11 @@ public class VlsMqttInboundDispatcher {
 			for (VlsMqttMessageHandler handler : messageHandlers) {
 				if (handler.supports(mainBizType, subBizType)) {
 					JSONObject result = handler.handle(envelope, rawPayload);
-					if (v2CompatBridge != null) {
-						try {
-							v2CompatBridge.bridgeInbound(envelope, rawPayload);
-						} catch (Exception bridgeEx) {
-							log.warn("v2.2 compat bridge failed quietly: {}", bridgeEx.getMessage());
-						}
-					}
+					bridgeToProQuietly(envelope, rawPayload);
 					return result;
 				}
 			}
+			bridgeToProQuietly(envelope, rawPayload);
 			log.debug("No VLS MQTT handler registered: mainBizType={}, subBizType={}",
 				mainBizType, subBizType);
 			record(DeviceEventFlowDiagnostics.Counter.MQTT_UNSUPPORTED);
@@ -78,6 +73,15 @@ public class VlsMqttInboundDispatcher {
 			record(DeviceEventFlowDiagnostics.Counter.MQTT_DISPATCH_ERROR);
 			log.error("Failed to dispatch VLS MQTT message: topic={}", topic, ex);
 			return null;
+		}
+	}
+
+	private void bridgeToProQuietly(JSONObject envelope, String rawPayload) {
+		if (v2CompatBridge == null) return;
+		try {
+			v2CompatBridge.bridgeInbound(envelope, rawPayload);
+		} catch (Exception bridgeEx) {
+			log.warn("v2.2 compat bridge failed quietly: {}", bridgeEx.getMessage());
 		}
 	}
 

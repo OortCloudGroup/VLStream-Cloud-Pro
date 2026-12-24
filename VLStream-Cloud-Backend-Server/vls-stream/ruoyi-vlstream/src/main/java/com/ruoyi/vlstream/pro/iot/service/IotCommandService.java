@@ -16,6 +16,7 @@ import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceCommandLogMapper;
 import com.ruoyi.vlstream.pro.iot.mapper.IotGatewayEndpointMapper;
 import com.ruoyi.vlstream.pro.iot.mqtt.VlsMqttV3Protocol;
 import com.ruoyi.vlstream.test.vlstream.service.VlsMqttBusService;
+import com.ruoyi.vlstream.test.vlstream.service.VlsMqttProtocol;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -26,6 +27,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.HashSet;
@@ -50,6 +53,8 @@ import java.util.concurrent.TimeoutException;
 @RequiredArgsConstructor
 public class IotCommandService {
 
+    private static final DateTimeFormatter V2_TIME_FMT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.of("Asia/Shanghai"));
     private static final Set<String> MODBUS_PROTOCOLS = new HashSet<String>(
             Arrays.asList("MODBUS", "MODBUS_TCP", "MODBUS_RTU"));
     private static final Set<String> MQTT_PROTOCOLS = new HashSet<String>(
@@ -224,7 +229,8 @@ public class IotCommandService {
             throw new ServiceException("服务标识不能为空", 400);
         }
         IotDevice device = deviceService.requireOwnedDevice(deviceId, tenantId);
-        String protocol = resolveProtocolType(device.getProductId(), tenantId);
+        IotProduct product = resolveOwnedProductQuietly(device.getProductId(), tenantId);
+        String protocol = product == null ? "" : StringUtils.upperCase(StringUtils.trimToEmpty(product.getProtocolType()), Locale.ROOT);
         if (MODBUS_PROTOCOLS.contains(protocol)) {
             throw new ServiceException("Modbus 协议设备仅支持已授权可写寄存器的属性下发，不支持服务调用", 400);
         }
@@ -247,10 +253,11 @@ public class IotCommandService {
             return existing;
         }
 
+        V2CameraCommand v2Cmd = resolveV2CameraCommand(product, device, cleanServiceId, params);
         JSONObject payload = new JSONObject();
         payload.set("serviceIdentifier", cleanServiceId);
         payload.set("params", params == null ? new JSONObject() : new JSONObject(params));
-        if (payloadCodecDecoder != null) {
+        if (v2Cmd == null && payloadCodecDecoder != null) {
             java.util.Map<String, Object> encodeInput = new java.util.LinkedHashMap<String, Object>();
             encodeInput.put("action", "service.invoke");
             encodeInput.put("deviceId", deviceId);
@@ -288,7 +295,9 @@ public class IotCommandService {
             syncFuture = new CompletableFuture<IotDeviceCommandLog>();
             pendingSyncReplies.put(waitKey, syncFuture);
         }
-        boolean dispatched = dispatchV3Envelope(device, "service.invoke", msgId, payload);
+        boolean dispatched = v2Cmd != null
+                ? dispatchV2BusEnvelope(device, msgId, v2Cmd.mainBizType, v2Cmd.subBizType, v2Cmd.payload)
+                : dispatchV3Envelope(device, "service.invoke", msgId, payload);
         if (dispatched) {
             cmd.setStatus("DISPATCHED");
             commandLogMapper.insert(cmd);
@@ -339,6 +348,7 @@ public class IotCommandService {
         } catch (Exception ignored) {
             return 0;
         }
+        IotProduct product = resolveOwnedProductQuietly(device.getProductId(), tenantId);
         long expireCutoff = System.currentTimeMillis() - 24L * 3600L * 1000L;
         int replayed = 0;
         for (IotDeviceCommandLog cmd : pending) {
@@ -348,11 +358,19 @@ public class IotCommandService {
                 commandLogMapper.updateById(cmd);
                 continue;
             }
-            String action = "SERVICE_INVOKE".equalsIgnoreCase(cmd.getCommandType()) ? "service.invoke" : "property.set";
+            boolean isService = "SERVICE_INVOKE".equalsIgnoreCase(cmd.getCommandType());
+            String action = isService ? "service.invoke" : "property.set";
             JSONObject payload = StringUtils.isBlank(cmd.getRequestPayloadJson())
                     ? new JSONObject()
                     : JSONUtil.parseObj(cmd.getRequestPayloadJson());
-            if (dispatchV3Envelope(device, action, cmd.getMessageId(), payload)) {
+            V2CameraCommand v2Cmd = isService
+                    ? resolveV2CameraCommand(product, device, cmd.getIdentifier(),
+                        payload.getJSONObject("params"))
+                    : null;
+            boolean sent = v2Cmd != null
+                    ? dispatchV2BusEnvelope(device, cmd.getMessageId(), v2Cmd.mainBizType, v2Cmd.subBizType, v2Cmd.payload)
+                    : dispatchV3Envelope(device, action, cmd.getMessageId(), payload);
+            if (sent) {
                 cmd.setStatus("DISPATCHED");
                 cmd.setErrorMessage(null);
                 commandLogMapper.updateById(cmd);
@@ -362,12 +380,104 @@ public class IotCommandService {
         return replayed;
     }
 
-    private String resolveProtocolType(String productId, String tenantId) {
+    private IotProduct resolveOwnedProductQuietly(String productId, String tenantId) {
         try {
-            IotProduct product = productService.requireOwnedProduct(productId, tenantId);
-            return StringUtils.upperCase(StringUtils.trimToEmpty(product.getProtocolType()), Locale.ROOT);
+            return productService.requireOwnedProduct(productId, tenantId);
         } catch (Exception ignored) {
-            return "";
+            return null;
+        }
+    }
+
+    private String resolveProtocolType(String productId, String tenantId) {
+        IotProduct product = resolveOwnedProductQuietly(productId, tenantId);
+        return product == null ? "" : StringUtils.upperCase(StringUtils.trimToEmpty(product.getProtocolType()), Locale.ROOT);
+    }
+
+    private static final class V2CameraCommand {
+        final String mainBizType;
+        final String subBizType;
+        final JSONObject payload;
+
+        V2CameraCommand(String mainBizType, String subBizType, JSONObject payload) {
+            this.mainBizType = mainBizType;
+            this.subBizType = subBizType;
+            this.payload = payload;
+        }
+    }
+
+    private V2CameraCommand resolveV2CameraCommand(IotProduct product, IotDevice device,
+                                                   String serviceIdentifier, Map<String, Object> params) {
+        if (product == null || device == null || StringUtils.isNotBlank(device.getParentGatewayDeviceId())) {
+            return null;
+        }
+        String protocol = StringUtils.upperCase(StringUtils.trimToEmpty(product.getProtocolType()), Locale.ROOT);
+        String traits = StringUtils.defaultString(product.getTraitCodesJson());
+        boolean isVlsCamera = "VLS_MQTT_V2".equals(protocol)
+                || ("VLS_MQTT_V3".equals(protocol) && traits.contains("\"video_stream\""));
+        if (!isVlsCamera) {
+            return null;
+        }
+        String svc = StringUtils.trimToEmpty(serviceIdentifier);
+        Map<String, Object> safeParams = params == null ? java.util.Collections.<String, Object>emptyMap() : params;
+        if ("reboot".equals(svc)) {
+            return new V2CameraCommand(VlsMqttProtocol.DEVICE_BIZ, "ctrl",
+                    new JSONObject().set("ctrlAction", "reboot").set("param", new JSONObject()));
+        }
+        if ("record_start".equals(svc) || "start_record".equals(svc)) {
+            return new V2CameraCommand(VlsMqttProtocol.DEVICE_BIZ, "ctrl",
+                    new JSONObject().set("ctrlAction", "recordStart").set("param", new JSONObject()));
+        }
+        if ("record_stop".equals(svc) || "stop_record".equals(svc)) {
+            return new V2CameraCommand(VlsMqttProtocol.DEVICE_BIZ, "ctrl",
+                    new JSONObject().set("ctrlAction", "recordStop").set("param", new JSONObject()));
+        }
+        if ("snapshot".equals(svc) || "capture_snapshot".equals(svc)) {
+            int snapChannel = 1;
+            Object rawCh = safeParams.get("snapChannel") != null ? safeParams.get("snapChannel") : safeParams.get("channel_id");
+            if (rawCh instanceof Number) {
+                snapChannel = ((Number) rawCh).intValue();
+            } else if (rawCh != null) {
+                try { snapChannel = Integer.parseInt(String.valueOf(rawCh).trim()); } catch (NumberFormatException ignored) {}
+            }
+            return new V2CameraCommand(VlsMqttProtocol.DEVICE_BIZ, "snapshot",
+                    new JSONObject().set("ctrlAction", "SnapShot").set("type", "Directly").set("snapChannel", snapChannel));
+        }
+        if ("time_sync".equals(svc)) {
+            Object rawTime = safeParams.get("time");
+            String timeStr = rawTime == null || StringUtils.isBlank(String.valueOf(rawTime))
+                    ? V2_TIME_FMT.format(Instant.now())
+                    : String.valueOf(rawTime).trim();
+            return new V2CameraCommand(VlsMqttProtocol.DEVICE_BIZ, "time",
+                    new JSONObject().set("time", timeStr));
+        }
+        if ("query_models".equals(svc)) {
+            return new V2CameraCommand(VlsMqttProtocol.AI_BIZ, "modelQuery", new JSONObject());
+        }
+        return null;
+    }
+
+    private boolean dispatchV2BusEnvelope(IotDevice device, String messageId,
+                                          String mainBizType, String subBizType, JSONObject payload) {
+        if (mqttBusService == null) {
+            return false;
+        }
+        try {
+            JSONObject envelope = new JSONObject();
+            envelope.set("protocolVersion", VlsMqttProtocol.VERSION);
+            envelope.set("messageId", messageId);
+            envelope.set("deviceId", device.getDeviceId());
+            envelope.set("sentAt", Instant.now().toString());
+            envelope.set("msgDir", VlsMqttProtocol.PLATFORM_TO_DEVICE);
+            envelope.set("mainBizType", mainBizType);
+            envelope.set("subBizType", subBizType);
+            envelope.set("payload", payload == null ? new JSONObject() : payload);
+            envelope.set("extend", new JSONObject());
+            mqttBusService.publish(VlsMqttProtocol.deviceBusTopic(device.getDeviceId()), envelope);
+            return true;
+        } catch (Exception ex) {
+            log.warn("MQTT v2.2 camera bus dispatch deferred to PENDING: deviceId={}, subBiz={}, reason={}",
+                    device.getDeviceId(), subBizType, ex.getMessage());
+            return false;
         }
     }
 

@@ -909,13 +909,41 @@ public class IotProductService {
             details.add(docRow("向下兼容 Topic (v2.2)", "vlstream/v2.2/dev/{deviceId}/bus", true));
             details.add(docRow("设备认证方式", "注册设备时一次性发放的 deviceSecret / tenantBindingProof（非 ProductKey）", false));
             details.add(docRow("原始报文与文件上报", "action 支持 raw.report（Lua 解码）及 file.report / event.post(attachments) 图片附件入库", false));
+            boolean hasVideoTrait = StringUtils.defaultString(product.getTraitCodesJson()).contains("\"video_stream\"")
+                    || "VLS_MQTT_V2".equals(protocol);
+            if (hasVideoTrait) {
+                details.add(docRow("VLStream 摄像机原生总线", "vlstream/v2.2/dev/{deviceId}/bus（双向：心跳/AI/Smart 上报，及重启/抓拍/校时/录像/查询模型指令下发）", true));
+            }
             doc.put("upTopic", "vlstream/v3.0/dev/{deviceId}/up");
             doc.put("downTopic", "vlstream/v3.0/dev/{deviceId}/down");
             md.append("- 上行 Topic：`vlstream/v3.0/dev/{deviceId}/up`\n");
             md.append("- 下行 Topic：`vlstream/v3.0/dev/{deviceId}/down`\n");
+            if (hasVideoTrait) {
+                md.append("- VLStream 摄像机原生总线：`vlstream/v2.2/dev/{deviceId}/bus`（板端直接走 VLS-Protocol v2.2/v1.14 双向协议，平台自动桥接心跳遥测、Smart 规则摘要、OTA 进度与控制指令回执）\n");
+            }
             md.append("- 认证说明：请使用注册设备时一次性发放的 `tenantBindingProof` / `deviceSecret`（`ProductKey` 仅作模型标识）\n\n");
             md.append("## 上报报文示例（property.report）\n\n```json\n")
                     .append(JSONUtil.toJsonPrettyStr(sampleEnvelope)).append("\n```\n");
+            if (hasVideoTrait) {
+                JSONObject v2StateSample = new JSONObject()
+                        .set("protocolVersion", "2.2")
+                        .set("messageId", "up-heartbeat-001")
+                        .set("deviceId", "<your-device-id>")
+                        .set("sentAt", nowIso)
+                        .set("msgDir", "dev2platform")
+                        .set("mainBizType", "device")
+                        .set("subBizType", "state")
+                        .set("payload", new JSONObject()
+                                .set("online", true)
+                                .set("heartbeatIndex", 1)
+                                .set("version", "1.0.2.86")
+                                .set("telemetry", new JSONObject().set("cpu", 32).set("mem", 45).set("diskUsed", 60).set("temp", 48))
+                                .set("serviceStatus", new JSONObject().set("rtsp", true).set("gb28181", false).set("aiInfer", true))
+                                .set("streams", new JSONArray()));
+                doc.put("v2BusSamplePayload", v2StateSample);
+                md.append("\n## VLStream 摄像机原生心跳示例（VLS-Protocol v2.2 §3.6）\n\n```json\n")
+                        .append(JSONUtil.toJsonPrettyStr(v2StateSample)).append("\n```\n");
+            }
             md.append("\n## 原始报文示例（raw.report · Lua 解码）\n\n```json\n")
                     .append(JSONUtil.toJsonPrettyStr(rawSampleEnvelope)).append("\n```\n");
         }
