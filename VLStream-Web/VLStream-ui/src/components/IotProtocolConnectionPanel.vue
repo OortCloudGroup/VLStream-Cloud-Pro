@@ -193,8 +193,9 @@
     <el-dialog
       v-model="editor.visible"
       :title="editor.form.id ? $tp('编辑协议接入配置') : createBtnLabel"
-      width="min(780px, 95vw)"
+      :width="isPolling ? 'min(1080px, 95vw)' : 'min(860px, 95vw)'"
       class="pro-dialog"
+      align-center
       append-to-body
       :close-on-click-modal="false"
     >
@@ -246,6 +247,10 @@
             </el-form-item>
           </template>
 
+          <div class="point-map-tools">
+            <el-button type="primary" plain size="small" @click="pickerOpen = true">{{ $tp('从开发广场选用点表') }}</el-button>
+            <el-alert v-if="mapNotice" :type="mapNotice.type" :title="mapNotice.title" show-icon :closable="false" />
+          </div>
           <IotPointMappings
             v-model="editor.form.registerMappingJson"
             :properties="tslProperties"
@@ -281,6 +286,12 @@
         <el-button class="pro-btn-cancel" @click="editor.visible = false">{{ $tp('取消') }}</el-button>
         <el-button class="pro-btn-confirm" :loading="editor.saving" @click="saveEditor">{{ $tp('保存配置') }}</el-button>
       </template>
+    </el-dialog>
+
+    <el-dialog v-model="pickerOpen" :title="`${$tp('从开发广场选用点表')} · ${pointProtocol}`"
+      width="min(1220px, 94vw)" class="pro-dialog" append-to-body align-center destroy-on-close>
+      <IotPlazaParserPicker v-if="pickerOpen" :point-protocol="pointProtocol" :prefer-thing-model-uid="preferThingModelUid"
+        @select="applyPointMap" />
     </el-dialog>
 
     <!-- Protocol Simulation Dialog -->
@@ -346,10 +357,13 @@ import {
   simulateIotGateway
 } from '@/api/proIot'
 import IotPointMappings from '@/views/VideoAggregation/IotPointMappings.vue'
+import IotPlazaParserPicker from '@/views/VideoAggregation/IotPlazaParserPicker.vue'
+import { pointMapFields } from '@/utils/iotTemplateLibrary.mjs'
 import IotModbusWriteDialog from '@/views/VideoAggregation/IotModbusWriteDialog.vue'
 import { translatePhrase as tp } from '@/i18n'
 
 const props = defineProps({
+  preferThingModelUid: String,
   productId: { type: String, required: true },
   canonicalProtocol: { type: String, required: true },
   modelProtocolType: { type: String, default: '' },
@@ -484,7 +498,26 @@ async function loadEndpoints() {
   }
 }
 
+const pickerOpen = ref(false)
+const mapNotice = ref(null)
+const pointProtocol = computed(() => isSnmp.value ? 'SNMP' : 'MODBUS')
+
+function applyPointMap(detail) {
+  const patch = pointMapFields(editor.form, detail, pointProtocol.value)
+  if (!patch) return ElMessage.warning(tp('点表与当前协议不匹配'))
+  Object.assign(editor.form, patch)
+  const source = detail.sourceReference || detail.name
+  const verified = detail.verifyStatus === 'VERIFIED'
+  const label = verified ? '已核实' : detail.verifyStatus === 'TEMPLATE' ? '参考模板' : '自定义'
+  mapNotice.value = {
+    type: verified ? 'success' : label === '参考模板' ? 'warning' : 'info',
+    title: `${tp('已选用')}${tp(label)}${tp('点表')}（${tp('来源')}：${source}）${verified ? '' : tp('，接入真机前请核对实际 OID / 寄存器地址与倍率。')}`
+  }
+  pickerOpen.value = false
+}
+
 function openEditor(row = null) {
+  mapNotice.value = null
   const defaultPort = isSnmp.value ? 161 : (isModbus.value ? 502 : (props.canonicalProtocol === 'COAP' ? 5683 : 0))
   editor.form = row
     ? {
@@ -694,6 +727,7 @@ watch(() => props.canonicalProtocol, () => {
 </script>
 
 <style scoped>
+.point-map-tools { display: grid; justify-items: start; gap: 8px; margin-bottom: 10px; overflow-wrap: anywhere; grid-template-columns: minmax(0, 1fr); }
 .pcp-wrap {
   display: flex;
   flex-direction: column;

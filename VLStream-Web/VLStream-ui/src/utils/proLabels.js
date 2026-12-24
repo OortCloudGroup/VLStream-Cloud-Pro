@@ -212,7 +212,8 @@ export function formatCodecType(code) {
   return {
     JSONPATH: '字段映射',
     SANDBOX_SCRIPT: '脚本解析',
-    TAG_RULE: '协议标签规则'
+    TAG_RULE: '协议标签规则',
+    PROTO_TAG: '协议标签规则'
   }[code] || (code || '-')
 }
 

@@ -212,10 +212,7 @@ function applyPoint() {
 </script>
 
 <style scoped>
-.point-mapping { --point-table-height: 264px; border-top: 1px solid #e2e8f0; padding-top: 12px; }
-@media (min-height: 880px) {
-  .point-mapping { --point-table-height: 374px; }
-}
+.point-mapping { --point-table-height: clamp(260px, 34vh, 420px); border-top: 1px solid #e2e8f0; padding-top: 12px; }
 .point-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
 .point-sub,
 .point-mapping .pro-sub-text { color: #64748b; font-size: 12px; line-height: 1.5; }

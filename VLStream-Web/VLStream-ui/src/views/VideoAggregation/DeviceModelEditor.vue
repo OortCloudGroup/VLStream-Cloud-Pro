@@ -406,7 +406,27 @@
 
       <!-- TAB 1: 创建主表 (Schema 驱动物模型 TSL + 视图卡片) -->
       <div v-show="activeTab === 'tsl'" class="tab-panel">
-        <div class="pro-section-title" style="margin-bottom: 12px">{{ $tp('主表') }}</div>
+        <div class="dme-table-section-head">
+          <div class="dme-table-section-title-group">
+            <div class="pro-section-title">{{ $tp('主表') }}</div>
+            <span class="dme-table-count-pill">
+              <template v-if="propKeyword.trim()">
+                {{ $tp('匹配') }} {{ filteredProperties.length }} / {{ (tsl.properties || []).length }}
+              </template>
+              <template v-else>{{ (tsl.properties || []).length }}</template>
+            </span>
+          </div>
+          <button
+            v-if="propertiesTableView.canCollapse && !propertiesTableView.forceExpand"
+            type="button"
+            class="dme-expand-btn"
+            :aria-expanded="propertiesTableView.isExpanded"
+            @click="propsTableExpanded = !propsTableExpanded"
+          >
+            <span>{{ propertiesTableView.isExpanded ? $tp('收起') : $tp('展开全部') }}</span>
+            <el-icon class="dme-expand-icon" :class="{ 'is-open': propertiesTableView.isExpanded }"><ArrowDown /></el-icon>
+          </button>
+        </div>
 
         <div class="pro-toolbar">
           <div class="pro-toolbar-left">
@@ -604,8 +624,10 @@
         </el-alert>
 
         <el-table
-          :data="filteredProperties"
+          :data="propertiesTableView.visibleItems"
+          row-key="identifier"
           class="pro-table"
+          :class="{ 'has-fold-bar': propertiesTableView.canCollapse && !propertiesTableView.forceExpand }"
           @selection-change="onPropSelectionChange"
         >
           <el-table-column type="selection" width="46" />
@@ -645,16 +667,52 @@
             </template>
           </el-table-column>
         </el-table>
-
-        <div class="pro-toolbar" style="margin-top: 22px">
-          <div class="pro-section-title">{{ $tp('事件定义') }}</div>
-          <el-button class="pro-btn-soft" size="small" @click="openEventDialog()">
-            <el-icon><Plus /></el-icon>
-            <span>{{ $tp('新增事件') }}</span>
-          </el-button>
+        <div v-if="propertiesTableView.canCollapse && !propertiesTableView.forceExpand" class="dme-table-fold-bar">
+          <button
+            type="button"
+            class="dme-table-fold-btn"
+            :aria-expanded="propertiesTableView.isExpanded"
+            @click="propsTableExpanded = !propsTableExpanded"
+          >
+            <template v-if="propertiesTableView.isExpanded">
+              <span>{{ $tp('收起字段列表') }} · {{ $tp('仅显示前') }} {{ propertiesTableView.limit }} {{ $tp('项') }}</span>
+            </template>
+            <template v-else>
+              <span>{{ $tp('展开剩余') }} {{ propertiesTableView.hiddenCount }} {{ $tp('个字段') }} · {{ $tp('共') }} {{ propertiesTableView.total }}</span>
+            </template>
+            <el-icon class="dme-expand-icon" :class="{ 'is-open': propertiesTableView.isExpanded }"><ArrowDown /></el-icon>
+          </button>
         </div>
 
-        <el-table :data="tsl.events" class="pro-table">
+        <div class="pro-toolbar" style="margin-top: 22px">
+          <div class="dme-table-section-title-group">
+            <div class="pro-section-title">{{ $tp('事件定义') }}</div>
+            <span class="dme-table-count-pill">{{ (tsl.events || []).length }}</span>
+          </div>
+          <div class="pro-toolbar-right">
+            <button
+              v-if="eventsTableView.canCollapse"
+              type="button"
+              class="dme-expand-btn"
+              :aria-expanded="eventsTableView.isExpanded"
+              @click="eventsTableExpanded = !eventsTableExpanded"
+            >
+              <span>{{ eventsTableView.isExpanded ? $tp('收起') : $tp('展开全部') }}</span>
+              <el-icon class="dme-expand-icon" :class="{ 'is-open': eventsTableView.isExpanded }"><ArrowDown /></el-icon>
+            </button>
+            <el-button class="pro-btn-soft" size="small" @click="openEventDialog()">
+              <el-icon><Plus /></el-icon>
+              <span>{{ $tp('新增事件') }}</span>
+            </el-button>
+          </div>
+        </div>
+
+        <el-table
+          :data="eventsTableView.visibleItems"
+          row-key="identifier"
+          class="pro-table"
+          :class="{ 'has-fold-bar': eventsTableView.canCollapse }"
+        >
           <el-table-column type="index" :label="$tp('序号')" width="68" />
           <el-table-column prop="identifier" :label="$tp('标识符')" min-width="150" show-overflow-tooltip />
           <el-table-column prop="name" :label="$tp('事件名称')" min-width="160" show-overflow-tooltip />
@@ -683,6 +741,22 @@
             </template>
           </el-table-column>
         </el-table>
+        <div v-if="eventsTableView.canCollapse" class="dme-table-fold-bar">
+          <button
+            type="button"
+            class="dme-table-fold-btn"
+            :aria-expanded="eventsTableView.isExpanded"
+            @click="eventsTableExpanded = !eventsTableExpanded"
+          >
+            <template v-if="eventsTableView.isExpanded">
+              <span>{{ $tp('收起事件列表') }} · {{ $tp('仅显示前') }} {{ eventsTableView.limit }} {{ $tp('项') }}</span>
+            </template>
+            <template v-else>
+              <span>{{ $tp('展开剩余') }} {{ eventsTableView.hiddenCount }} {{ $tp('个事件') }} · {{ $tp('共') }} {{ eventsTableView.total }}</span>
+            </template>
+            <el-icon class="dme-expand-icon" :class="{ 'is-open': eventsTableView.isExpanded }"><ArrowDown /></el-icon>
+          </button>
+        </div>
 
         <!-- MasterGo 界面 Section (Schema-Driven Views) -->
         <div class="views-section-head">
@@ -821,8 +895,28 @@
           </div>
           <div class="shadow-grid">
             <div>
-              <div class="pro-section-title" style="margin-bottom: 12px">{{ $tp('状态字段映射') }}</div>
-              <el-table :data="tsl.properties" class="pro-table">
+              <div class="dme-table-section-head">
+                <div class="dme-table-section-title-group">
+                  <div class="pro-section-title">{{ $tp('状态字段映射') }}</div>
+                  <span class="dme-table-count-pill">{{ (tsl.properties || []).length }}</span>
+                </div>
+                <button
+                  v-if="shadowPropertiesTableView.canCollapse"
+                  type="button"
+                  class="dme-expand-btn"
+                  :aria-expanded="shadowPropertiesTableView.isExpanded"
+                  @click="shadowPropsExpanded = !shadowPropsExpanded"
+                >
+                  <span>{{ shadowPropertiesTableView.isExpanded ? $tp('收起') : $tp('展开全部') }}</span>
+                  <el-icon class="dme-expand-icon" :class="{ 'is-open': shadowPropertiesTableView.isExpanded }"><ArrowDown /></el-icon>
+                </button>
+              </div>
+              <el-table
+                :data="shadowPropertiesTableView.visibleItems"
+                row-key="identifier"
+                class="pro-table"
+                :class="{ 'has-fold-bar': shadowPropertiesTableView.canCollapse }"
+              >
                 <el-table-column prop="identifier" :label="$tp('属性标识')" min-width="140" />
                 <el-table-column prop="name" :label="$tp('名称')" min-width="140" />
                 <el-table-column :label="$tp('状态同步方式')" min-width="170">
@@ -833,6 +927,22 @@
                   </template>
                 </el-table-column>
               </el-table>
+              <div v-if="shadowPropertiesTableView.canCollapse" class="dme-table-fold-bar">
+                <button
+                  type="button"
+                  class="dme-table-fold-btn"
+                  :aria-expanded="shadowPropertiesTableView.isExpanded"
+                  @click="shadowPropsExpanded = !shadowPropsExpanded"
+                >
+                  <template v-if="shadowPropertiesTableView.isExpanded">
+                    <span>{{ $tp('收起字段列表') }} · {{ $tp('仅显示前') }} {{ shadowPropertiesTableView.limit }} {{ $tp('项') }}</span>
+                  </template>
+                  <template v-else>
+                    <span>{{ $tp('展开剩余') }} {{ shadowPropertiesTableView.hiddenCount }} {{ $tp('个字段') }} · {{ $tp('共') }} {{ shadowPropertiesTableView.total }}</span>
+                  </template>
+                  <el-icon class="dme-expand-icon" :class="{ 'is-open': shadowPropertiesTableView.isExpanded }"><ArrowDown /></el-icon>
+                </button>
+              </div>
             </div>
             <div>
               <div class="pro-toolbar">
@@ -878,14 +988,34 @@
       <!-- TAB 4: 控制面板 -->
       <div v-show="activeTab === 'control'" class="tab-panel">
         <div class="pro-toolbar">
-          <div class="pro-section-title">{{ $tp('控制指令定义') }}</div>
-          <el-button class="pro-btn-primary" @click="openServiceDialog()">
-            <el-icon><Plus /></el-icon>
-            <span>{{ $tp('新增指令') }}</span>
-          </el-button>
+          <div class="dme-table-section-title-group">
+            <div class="pro-section-title">{{ $tp('控制指令定义') }}</div>
+            <span class="dme-table-count-pill">{{ (tsl.services || []).length }}</span>
+          </div>
+          <div class="pro-toolbar-right">
+            <button
+              v-if="servicesTableView.canCollapse"
+              type="button"
+              class="dme-expand-btn"
+              :aria-expanded="servicesTableView.isExpanded"
+              @click="servicesTableExpanded = !servicesTableExpanded"
+            >
+              <span>{{ servicesTableView.isExpanded ? $tp('收起') : $tp('展开全部') }}</span>
+              <el-icon class="dme-expand-icon" :class="{ 'is-open': servicesTableView.isExpanded }"><ArrowDown /></el-icon>
+            </button>
+            <el-button class="pro-btn-primary" @click="openServiceDialog()">
+              <el-icon><Plus /></el-icon>
+              <span>{{ $tp('新增指令') }}</span>
+            </el-button>
+          </div>
         </div>
 
-        <el-table :data="tsl.services" class="pro-table">
+        <el-table
+          :data="servicesTableView.visibleItems"
+          row-key="identifier"
+          class="pro-table"
+          :class="{ 'has-fold-bar': servicesTableView.canCollapse }"
+        >
           <el-table-column prop="identifier" :label="$tp('指令标识')" min-width="150" show-overflow-tooltip />
           <el-table-column prop="name" :label="$tp('指令名称')" min-width="160" show-overflow-tooltip />
           <el-table-column prop="callType" :label="$tp('调用方式')" width="120">
@@ -916,6 +1046,22 @@
             </template>
           </el-table-column>
         </el-table>
+        <div v-if="servicesTableView.canCollapse" class="dme-table-fold-bar">
+          <button
+            type="button"
+            class="dme-table-fold-btn"
+            :aria-expanded="servicesTableView.isExpanded"
+            @click="servicesTableExpanded = !servicesTableExpanded"
+          >
+            <template v-if="servicesTableView.isExpanded">
+              <span>{{ $tp('收起指令列表') }} · {{ $tp('仅显示前') }} {{ servicesTableView.limit }} {{ $tp('项') }}</span>
+            </template>
+            <template v-else>
+              <span>{{ $tp('展开剩余') }} {{ servicesTableView.hiddenCount }} {{ $tp('条指令') }} · {{ $tp('共') }} {{ servicesTableView.total }}</span>
+            </template>
+            <el-icon class="dme-expand-icon" :class="{ 'is-open': servicesTableView.isExpanded }"><ArrowDown /></el-icon>
+          </button>
+        </div>
 
         <div class="pro-toolbar" style="margin: 22px 0 10px">
           <div class="pro-toolbar-left" style="gap: 10px">
@@ -1050,7 +1196,8 @@
                       :class="{ 'is-active': recordFromSubTab === 'codec' }"
                       @click="recordFromSubTab = 'codec'"
                     >
-                      {{ $tp('解释器') }}
+                      <span>{{ $tp('解释器') }}</span>
+                      <span v-if="codecs.length" class="dme-subtab-badge">{{ codecs.length }}</span>
                     </button>
                     <button
                       type="button"
@@ -1058,7 +1205,8 @@
                       :class="{ 'is-active': recordFromSubTab === 'tags' }"
                       @click="recordFromSubTab = 'tags'"
                     >
-                      {{ $tp('协议标签') }}
+                      <span>{{ $tp('协议标签') }}</span>
+                      <span v-if="savedTagRuleCodecs.length" class="dme-subtab-badge">{{ savedTagRuleCodecs.length }}</span>
                     </button>
                   </div>
                   <el-button
@@ -1109,6 +1257,15 @@
                       </div>
                     </div>
                     <div class="codec-actions">
+                      <el-button
+                        v-if="isTagRuleCodec(codec)"
+                        link
+                        type="primary"
+                        size="small"
+                        @click="openSavedTagCodecInBuilder(codec)"
+                      >
+                        {{ $tp('编辑标签') }}
+                      </el-button>
                       <el-button link type="primary" size="small" @click="loadCodecIntoDryRun(codec)">
                         {{ $tp('试跑') }}
                       </el-button>
@@ -1146,6 +1303,75 @@
 
                 <!-- 协议标签 Builder (MasterGo Full Tag Token Editor) -->
                 <div v-else>
+                  <div class="dme-saved-tag-panel">
+                    <div class="dme-saved-tag-head">
+                      <div class="dme-table-section-title-group">
+                        <div class="pro-section-title">{{ $tp('已保存的协议标签规则') }}</div>
+                        <span class="dme-table-count-pill">{{ savedTagRuleCodecs.length }}</span>
+                        <span class="hint-caption">{{ $tp('仅展示协议标签类型，手写 Lua / 字段映射请在「解释器」管理') }}</span>
+                      </div>
+                      <el-button
+                        v-if="editingTagCodecId || protoTags.length"
+                        class="pro-btn-soft"
+                        size="small"
+                        @click="startNewProtoTagRule"
+                      >
+                        <el-icon><Plus /></el-icon>
+                        <span>{{ $tp('新建标签规则') }}</span>
+                      </el-button>
+                    </div>
+                    <div v-if="savedTagRuleCodecs.length" class="dme-saved-tag-list">
+                      <div
+                        v-for="codec in savedTagRuleCodecs"
+                        :key="codec.id"
+                        class="dme-saved-tag-row"
+                        :class="{
+                          'is-editing': codec.id === editingTagCodecId,
+                          'is-active': Number(codec.enabled) !== 0
+                        }"
+                        @click="loadSavedTagCodec(codec)"
+                      >
+                        <div class="dme-saved-tag-main">
+                          <div class="codec-title-row">
+                            <strong class="codec-name" :title="codec.name">{{ codec.name }}</strong>
+                            <span class="pro-status-pill" :class="Number(codec.enabled) !== 0 ? 'is-green' : 'is-gray'">
+                              {{ Number(codec.enabled) !== 0 ? $tp('当前生效') : $tp('备选') }}
+                            </span>
+                            <span v-if="codec.id === editingTagCodecId" class="pro-status-pill is-blue">
+                              {{ $tp('编辑中') }}
+                            </span>
+                          </div>
+                          <div class="dme-saved-tag-rule" :title="unwrapTagRuleScript(codec.scriptContent)">
+                            {{ summarizeCodecScript(unwrapTagRuleScript(codec.scriptContent), 96) }}
+                          </div>
+                        </div>
+                        <div class="codec-actions" @click.stop>
+                          <el-button link type="primary" size="small" @click="loadSavedTagCodec(codec)">
+                            {{ $tp('回填编辑') }}
+                          </el-button>
+                          <el-button link type="primary" size="small" @click="loadCodecIntoDryRun(codec)">
+                            {{ $tp('试跑') }}
+                          </el-button>
+                          <el-button
+                            link
+                            type="primary"
+                            size="small"
+                            :class="{ 'codec-active-badge': Number(codec.enabled) !== 0 }"
+                            @click="toggleCodecEnabled(codec)"
+                          >
+                            {{ Number(codec.enabled) !== 0 ? $tp('停用') : $tp('设为生效') }}
+                          </el-button>
+                          <el-button link type="danger" :title="$tp('删除')" @click="removeCodec(codec.id)">
+                            <el-icon><Delete /></el-icon>
+                          </el-button>
+                        </div>
+                      </div>
+                    </div>
+                    <div v-else class="dme-saved-tag-empty">
+                      {{ $tp('暂无已保存的协议标签规则，可在下方拼装积木或从开发广场引入后保存。') }}
+                    </div>
+                  </div>
+
                   <div class="pro-toolbar">
                     <div class="pro-section-title">{{ $tp('编辑协议标签') }}</div>
                     <el-button class="pro-btn-soft" size="small" @click="tagSpecDialogVisible = true">
@@ -1208,27 +1434,133 @@
                     </div>
                   </div>
 
-                  <div class="proto-action-bar">
-                    <el-select
-                      v-model="presetProtoKey"
+                  <div class="proto-save-meta-bar">
+                    <span class="pro-status-pill" :class="editingTagCodec ? 'is-blue' : 'is-gray'">
+                      {{ editingTagCodec ? $tp('编辑中') : $tp('新建规则') }}
+                    </span>
+                    <el-input
+                      v-model="protoTagName"
+                      class="proto-save-name-input"
+                      size="small"
                       clearable
-                      :placeholder="$tp('引入已有协议')"
-                      style="width: 220px"
-                      @change="applyPresetProtocol"
+                      maxlength="80"
+                      :placeholder="$tp('协议标签规则名称（如：电表 TCP 定长帧）')"
+                    />
+                    <el-checkbox v-model="protoTagEnableOnSave" class="proto-enable-checkbox">
+                      {{ $tp('保存后立即生效') }}
+                    </el-checkbox>
+                    <span
+                      v-if="protoTagEnableOnSave && overlappingActiveUplinkCodec"
+                      class="proto-save-warn-hint"
                     >
-                      <el-option :label="$tp('ASCII 十进制报文 ([H:#AA])')" value="ASCII_DEC" />
-                      <el-option :label="$tp('16 进制整形字符串 ([H:+NVn:])')" value="HEX_STR" />
-                      <el-option :label="$tp('16 进制整形 + CRC16 ([HE:5500])')" value="HEX_CRC16" />
-                    </el-select>
+                      {{ $tp('启用后将自动停用') }}「{{ overlappingActiveUplinkCodec.name }}」
+                    </span>
+                  </div>
+
+                  <div class="proto-action-bar">
+                    <div class="proto-action-left">
+                      <el-select
+                        v-model="presetProtoKey"
+                        clearable
+                        filterable
+                        :loading="plazaPresetState.loading || plazaPresetState.applying"
+                        :placeholder="$tp('引入已有协议')"
+                        class="proto-preset-select"
+                        popper-class="proto-preset-select-popper"
+                        @visible-change="onProtoPresetDropdownVisible"
+                        @change="applyPresetProtocol"
+                      >
+                        <el-option-group
+                          v-if="plazaTagRuleParsers.length"
+                          :label="$tp('开发广场 · 协议标签（直接回填积木）')"
+                        >
+                          <el-option
+                            v-for="item in plazaTagRuleParsers"
+                            :key="`plaza-tag-${item.uid}`"
+                            :label="formatPlazaPresetLabel(item)"
+                            :value="`plaza:${item.uid}`"
+                          >
+                            <div class="proto-preset-opt-row">
+                              <span class="proto-preset-opt-name" :title="item.name">{{ item.name }}</span>
+                              <span class="proto-preset-opt-meta">
+                                <span class="pro-status-pill is-blue">{{ item.protocol || 'TAG' }}</span>
+                                <span v-if="item.version" class="proto-preset-ver">v{{ String(item.version).replace(/^v/i, '') }}</span>
+                              </span>
+                            </div>
+                          </el-option>
+                        </el-option-group>
+                        <el-option-group
+                          v-if="plazaScriptParsers.length"
+                          :label="$tp('开发广场 · 解释器脚本（转入解释器保存）')"
+                        >
+                          <el-option
+                            v-for="item in plazaScriptParsers"
+                            :key="`plaza-script-${item.uid}`"
+                            :label="formatPlazaPresetLabel(item)"
+                            :value="`plaza:${item.uid}`"
+                          >
+                            <div class="proto-preset-opt-row">
+                              <span class="proto-preset-opt-name" :title="item.name">{{ item.name }}</span>
+                              <span class="proto-preset-opt-meta">
+                                <span class="pro-status-pill is-gray">{{ item.protocol || item.codecType }}</span>
+                                <span class="proto-preset-ver">{{ formatPlazaScriptKind(item) }}</span>
+                              </span>
+                            </div>
+                          </el-option>
+                        </el-option-group>
+                        <el-option-group :label="$tp('内置快捷示例')">
+                          <el-option :label="$tp('ASCII 十进制报文 ([H:#AA])')" value="ASCII_DEC" />
+                          <el-option :label="$tp('16 进制整形字符串 ([H:+NVn:])')" value="HEX_STR" />
+                          <el-option :label="$tp('16 进制整形 + CRC16 ([HE:5500])')" value="HEX_CRC16" />
+                        </el-option-group>
+                      </el-select>
+                      <el-button
+                        class="pro-btn-soft"
+                        size="small"
+                        :disabled="plazaPresetState.applying"
+                        @click="openPlazaProtoPickerDialog"
+                      >
+                        {{ $tp('浏览开发广场') }}
+                      </el-button>
+                    </div>
                     <div class="pro-pill-group">
-                      <button type="button" class="pro-pill-item" @click="saveProtoTagsAsCodec">
-                        {{ $tp('保存为 Lua 规则') }}
+                      <button
+                        type="button"
+                        class="pro-pill-item"
+                        :disabled="savingProtoTag"
+                        @click="saveProtoTagsAsCodec({ saveAsNew: false })"
+                      >
+                        {{ editingTagCodecId ? $tp('更新协议标签规则') : $tp('保存协议标签规则') }}
                       </button>
+                      <template v-if="editingTagCodecId">
+                        <span class="pro-pill-divider" />
+                        <button
+                          type="button"
+                          class="pro-pill-item"
+                          :disabled="savingProtoTag"
+                          @click="saveProtoTagsAsCodec({ saveAsNew: true })"
+                        >
+                          {{ $tp('另存为新规则') }}
+                        </button>
+                      </template>
                       <span class="pro-pill-divider" />
                       <button type="button" class="pro-pill-item" @click="clearProtoTags">
                         {{ $tp('清空标签') }}
                       </button>
                     </div>
+                  </div>
+                  <div v-if="plazaPresetState.error" class="proto-plaza-error-bar" role="alert">
+                    <span>{{ $tp('开发广场解析器加载失败') }}：{{ plazaPresetState.error }}</span>
+                    <el-button link type="primary" size="small" @click="loadPlazaProtoPresets(true)">
+                      {{ $tp('重试') }}
+                    </el-button>
+                  </div>
+                  <div v-if="selectedPlazaTagSource" class="proto-plaza-status-bar" role="status">
+                    <span>
+                      {{ $tp('已从开发广场引入协议标签') }}：<strong>{{ selectedPlazaTagSource.name }}</strong>
+                      <template v-if="selectedPlazaTagSource.version"> (v{{ String(selectedPlazaTagSource.version).replace(/^v/i, '') }})</template>
+                      ，{{ $tp('可按需微调积木后点击「保存协议标签规则」') }}
+                    </span>
                   </div>
 
                   <div class="pro-section-title" style="margin: 14px 0 10px">{{ $tp('添加协议标签') }}</div>
@@ -3422,6 +3754,8 @@
       destroy-on-close
     >
       <el-form label-width="96px" class="dme-codec-form">
+        <el-alert v-if="codecDialog.plazaSelected?.verifyStatus === 'TEMPLATE'" type="warning" show-icon :closable="false"
+          :title="$tp('参考模板脚本：请根据真机协议帧调整后再启用')" />
         <el-form-item :label="$tp('解释器名称')" required>
           <el-input
             v-model="codecDialog.form.name"
@@ -3545,6 +3879,7 @@
             >
               <IotPlazaParserPicker
                 :key="workingProduct.id"
+                embedded
                 :prefer-thing-model-uid="workingProduct.sourceDeploymentUid"
                 @select="onPlazaParserSelected"
                 @busy="codecDialog.selecting = $event"
@@ -3572,6 +3907,36 @@
       </template>
     </el-dialog>
 
+    <!-- Development Plaza Protocol Parser Picker Dialog (from Protocol Tags tab) -->
+    <el-dialog
+      v-model="plazaProtoPickerDialog.visible"
+      :title="$tp('从开发广场引入协议解析器')"
+      width="min(1220px, 94vw)"
+      class="pro-dialog"
+      align-center
+      append-to-body
+      destroy-on-close
+      :close-on-click-modal="!plazaProtoPickerDialog.busy"
+      :close-on-press-escape="!plazaProtoPickerDialog.busy"
+      :show-close="!plazaProtoPickerDialog.busy"
+    >
+      <IotPlazaParserPicker
+        :key="workingProduct.id"
+        :prefer-thing-model-uid="workingProduct.sourceDeploymentUid"
+        @select="onProtoTagPlazaPickerSelect"
+        @busy="plazaProtoPickerDialog.busy = $event"
+      />
+      <template #footer>
+        <el-button
+          class="pro-btn-cancel"
+          :disabled="plazaProtoPickerDialog.busy"
+          @click="plazaProtoPickerDialog.visible = false"
+        >
+          {{ $tp('关闭') }}
+        </el-button>
+      </template>
+    </el-dialog>
+
     <!-- Protocol Connection Config Dialog (Modbus/SNMP/TCP/UDP/CoAP only) -->
     <el-dialog
       v-model="protocolConnectDialogVisible"
@@ -3583,6 +3948,7 @@
       destroy-on-close
     >
       <IotProtocolConnectionPanel
+        :prefer-thing-model-uid="workingProduct.sourceDeploymentUid || workingProduct.sourceTemplateUid"
         :product-id="activeWorkingProductId"
         :canonical-protocol="selectedCanonicalProtocol"
         :model-protocol-type="workingProduct.protocolType"
@@ -3999,7 +4365,7 @@
     <el-dialog
       v-model="addSubModelDialog.visible"
       :title="addSubModelDialog.mode === 'template' ? $tp('开发广场子设备库') : $tp('添加子设备')"
-      :width="addSubModelDialog.mode === 'template' ? 'min(1060px, 94vw)' : 'min(540px, 92vw)'"
+      :width="addSubModelDialog.mode === 'template' ? 'min(1240px, 94vw)' : 'min(540px, 92vw)'"
       class="pro-dialog"
       align-center
       append-to-body
@@ -4296,6 +4662,7 @@ import {
   getIotDeviceShadow,
   getIotProductTsl,
   getIotVideoIntegration,
+  getPlazaParserDetail,
   listIotAlarmLogs,
   listIotCodecs,
   listIotDevices,
@@ -4307,6 +4674,7 @@ import {
   listIotRoutes,
   listNotificationChannels,
   listOpenApps,
+  listPlazaParsers,
   recommendIotProductIconWithOortCloud,
   retryIotRouteLog,
   rotateOpenAppSecret,
@@ -4366,7 +4734,19 @@ import {
 import CommonExpressions from '@/components/commonExpressions.vue'
 import IotTemplateLibraryPanel from './IotTemplateLibraryPanel.vue'
 import IotPlazaParserPicker from './IotPlazaParserPicker.vue'
+import { matchesPlazaKind } from '@/utils/iotTemplateLibrary.mjs'
 import { translatePhrase as tp } from '@/i18n'
+import {
+  buildTagRuleCodecPayload,
+  classifyPlazaParserImport,
+  filterSavedTagRuleCodecs,
+  findOverlappingActiveUplinkCodec,
+  hydrateSavedTagRuleCodec,
+  isTagRuleCodec,
+  partitionPlazaParsers,
+  unwrapTagRuleScript
+} from '@/utils/iotProtoTagRule.mjs'
+import { DEFAULT_COLLAPSE_LIMITS, computeCollapsibleSlice } from '@/utils/iotTableCollapse.mjs'
 
 defineOptions({ name: 'DeviceModelEditor' })
 
@@ -4449,6 +4829,10 @@ let aiOpSeq = 0
 const activeTab = ref('tsl')
 const detailsExpanded = ref(false)
 const traitsExpanded = ref(false)
+const propsTableExpanded = ref(false)
+const eventsTableExpanded = ref(false)
+const shadowPropsExpanded = ref(false)
+const servicesTableExpanded = ref(false)
 const activeSubProductId = ref('')
 const workingSwitching = ref(false)
 const bizBucketsLoading = ref(false)
@@ -4732,7 +5116,32 @@ const integrationDoc = ref(null)
 const videoIntegration = ref(null)
 const feedResult = ref(null)
 const protoTags = ref([])
+const editingTagCodecId = ref('')
+const protoTagName = ref('')
+const protoTagEnableOnSave = ref(false)
+const savingProtoTag = ref(false)
 const presetProtoKey = ref('')
+const selectedPlazaTagSource = ref(null)
+const savedTagRuleCodecs = computed(() => filterSavedTagRuleCodecs(codecs.value || []))
+const editingTagCodec = computed(() => savedTagRuleCodecs.value.find(c => c.id === editingTagCodecId.value) || null)
+const overlappingActiveUplinkCodec = computed(() => findOverlappingActiveUplinkCodec(codecs.value || [], editingTagCodecId.value))
+const plazaPresetState = reactive({
+  loading: false,
+  applying: false,
+  loaded: false,
+  loadedForUid: null,
+  error: '',
+  rows: []
+})
+const plazaProtoPickerDialog = reactive({
+  visible: false,
+  busy: false
+})
+let plazaPresetLoadSeq = 0
+let plazaPresetApplySeq = 0
+const partitionedPlazaParsers = computed(() => partitionPlazaParsers(plazaPresetState.rows))
+const plazaTagRuleParsers = computed(() => partitionedPlazaParsers.value.tagRuleParsers)
+const plazaScriptParsers = computed(() => partitionedPlazaParsers.value.scriptParsers)
 const showProtoTagLuaPreview = ref(false)
 const protoTagServerLua = reactive({ loading: false, source: 'local', script: '' })
 let protoTagPreviewTimer = null
@@ -4856,7 +5265,7 @@ const codecDialog = reactive({
 const codecDialogWidth = computed(() => {
   if (codecDialog.mode === 'online' && codecDialog.editorView === 'visual') return 'min(1240px, 95vw)'
   if (codecDialog.mode === 'online') return 'min(960px, 92vw)'
-  if (codecDialog.mode === 'plaza') return 'min(860px, 94vw)'
+  if (codecDialog.mode === 'plaza') return 'min(1220px, 95vw)'
   return 'min(720px, 92vw)'
 })
 const restreamDialog = reactive({ visible: false, saving: false, id: '', name: '', url: '', sourceStreamUrl: '' })
@@ -4986,6 +5395,35 @@ const filteredProperties = computed(() => {
     String(p.name || '').toLowerCase().includes(kw)
   )
 })
+
+const propertiesTableView = computed(() =>
+  computeCollapsibleSlice(filteredProperties.value, {
+    limit: DEFAULT_COLLAPSE_LIMITS.properties,
+    expanded: propsTableExpanded.value,
+    forceExpand: Boolean(propKeyword.value.trim())
+  })
+)
+
+const eventsTableView = computed(() =>
+  computeCollapsibleSlice(tsl.value.events || [], {
+    limit: DEFAULT_COLLAPSE_LIMITS.events,
+    expanded: eventsTableExpanded.value
+  })
+)
+
+const shadowPropertiesTableView = computed(() =>
+  computeCollapsibleSlice(tsl.value.properties || [], {
+    limit: DEFAULT_COLLAPSE_LIMITS.shadowProperties,
+    expanded: shadowPropsExpanded.value
+  })
+)
+
+const servicesTableView = computed(() =>
+  computeCollapsibleSlice(tsl.value.services || [], {
+    limit: DEFAULT_COLLAPSE_LIMITS.services,
+    expanded: servicesTableExpanded.value
+  })
+)
 
 const writableProperties = computed(() => (tsl.value.properties || []).filter(p => p.accessMode === 'rw'))
 
@@ -5328,10 +5766,28 @@ function clearWorkingTransientState() {
   Object.keys(workingLoadErrors).forEach(k => { workingLoadErrors[k] = '' })
   propKeyword.value = ''
   selectedPropRows.value = []
+  propsTableExpanded.value = false
+  eventsTableExpanded.value = false
+  shadowPropsExpanded.value = false
+  servicesTableExpanded.value = false
   selectedTriggerRows.value = []
   selectedScheduleRows.value = []
   protoTags.value = []
+  editingTagCodecId.value = ''
+  protoTagName.value = ''
+  protoTagEnableOnSave.value = false
+  savingProtoTag.value = false
   presetProtoKey.value = ''
+  selectedPlazaTagSource.value = null
+  plazaPresetLoadSeq += 1
+  plazaPresetApplySeq += 1
+  plazaPresetState.loading = false
+  plazaPresetState.applying = false
+  plazaPresetState.loaded = false
+  plazaPresetState.loadedForUid = null
+  plazaPresetState.error = ''
+  plazaProtoPickerDialog.visible = false
+  plazaProtoPickerDialog.busy = false
   aiTslFeedback.value = null
   aiTslError.value = ''
   aiTslUndoSnapshot.value = null
@@ -6156,6 +6612,9 @@ function duplicateSelectedProps() {
     })
     count++
   }
+  if (count > 0 && (tsl.value.properties || []).length > DEFAULT_COLLAPSE_LIMITS.properties) {
+    propsTableExpanded.value = true
+  }
   ElMessage.success(`${tp('已复制')} ${count} ${tp('个属性字段')}`)
   rebuildFeedSampleJson()
 }
@@ -6441,9 +6900,142 @@ function removeProtoTagAt(idx) {
 function clearProtoTags() {
   protoTags.value = []
   presetProtoKey.value = ''
+  selectedPlazaTagSource.value = null
 }
 
-function applyPresetProtocol(key) {
+function formatPlazaPresetLabel(item) {
+  if (!item) return ''
+  const proto = item.protocol || item.codecType || ''
+  return proto ? `${item.name} (${proto})` : String(item.name || '')
+}
+
+function formatPlazaScriptKind(item) {
+  const ct = String(item?.codecType || '').toUpperCase()
+  if (ct === 'JSONPATH') return 'JSONPath'
+  if (item?.language) return String(item.language)
+  return formatCodecType(ct)
+}
+
+async function loadPlazaProtoPresets(force = false) {
+  const preferUid = String(workingProduct.value?.sourceDeploymentUid || '').trim()
+  if (!force && plazaPresetState.loaded && plazaPresetState.loadedForUid === preferUid && !plazaPresetState.error) {
+    return
+  }
+  const reqSeq = ++plazaPresetLoadSeq
+  plazaPresetState.loading = true
+  plazaPresetState.error = ''
+  try {
+    const res = await listPlazaParsers({
+      parserKind: 'SCRIPT',
+      preferThingModelUid: preferUid || undefined,
+      pageNum: 1,
+      pageSize: 100
+    })
+    if (reqSeq !== plazaPresetLoadSeq) return
+    plazaPresetState.rows = Array.isArray(res?.data?.rows) ? res.data.rows.filter(row => matchesPlazaKind(row.codecType)) : []
+    plazaPresetState.loaded = true
+    plazaPresetState.loadedForUid = preferUid
+  } catch (err) {
+    if (reqSeq !== plazaPresetLoadSeq) return
+    plazaPresetState.error = err?.response?.data?.msg || err?.msg || err?.message || tp('开发广场服务暂不可用，请稍后重试')
+  } finally {
+    if (reqSeq === plazaPresetLoadSeq) plazaPresetState.loading = false
+  }
+}
+
+function onProtoPresetDropdownVisible(visible) {
+  if (visible) {
+    void loadPlazaProtoPresets(false)
+  }
+}
+
+function openPlazaProtoPickerDialog() {
+  plazaProtoPickerDialog.busy = false
+  plazaProtoPickerDialog.visible = true
+}
+
+function applyClassifiedPlazaParser(parserData) {
+  if (!matchesPlazaKind(parserData?.codecType)) return ElMessage.warning(tp('解析器类型不匹配，请刷新后重试'))
+  const routed = classifyPlazaParserImport(parserData)
+  if (routed.action === 'LOAD_TAGS') {
+    editingTagCodecId.value = ''
+    protoTagName.value = routed.source.name || ''
+    protoTagEnableOnSave.value = !findOverlappingActiveUplinkCodec(codecs.value || [])
+    protoTags.value = routed.tokens.map(tok =>
+      buildProtoToken(tok.kind, tok.prefix, tok.suffix, tok.value, tok.editable)
+    )
+    dryRun.codecId = '__TAG_BUILDER__'
+    dryRun.payloadFormat = routed.payloadFormat
+    if (routed.mappingJson) {
+      dryRun.mappingJson = routed.mappingJson
+      dryRun.showMapping = true
+    }
+    selectedPlazaTagSource.value = routed.source
+    if (showProtoTagLuaPreview.value) {
+      void refreshProtoTagServerLua()
+    }
+    ElMessage.success(`${tp('已从开发广场引入协议标签')}「${routed.source.name}」`)
+    return
+  }
+  presetProtoKey.value = ''
+  openCodecDialog(null, {
+    editorView: 'code',
+    prefillName: routed.fields.name,
+    prefillScript: routed.fields.scriptContent,
+    codecType: routed.fields.codecType,
+    direction: routed.fields.direction,
+    mappingJson: routed.fields.mappingJson || '{}',
+    sourceParserUid: routed.fields.sourceParserUid,
+    sourceParserVersion: routed.fields.sourceParserVersion,
+    showAdvanced: routed.showAdvanced,
+    plazaSelected: {
+      verifyStatus: parserData.verifyStatus,
+      name: routed.fields.name,
+      version: routed.fields.sourceParserVersion || '1.0.0',
+      codecType: routed.fields.codecType
+    }
+  })
+  ElMessage.info(`${tp('已带入解释器编辑器')}：「${routed.fields.name}」，${tp('确认后即可保存')}`)
+}
+
+function onProtoTagPlazaPickerSelect(fields, verifyStatus) {
+  plazaProtoPickerDialog.visible = false
+  if (String(fields?.codecType || '').toUpperCase() === 'TAG_RULE' && fields?.sourceParserUid) {
+    presetProtoKey.value = `plaza:${fields.sourceParserUid}`
+  }
+  applyClassifiedPlazaParser({ ...fields, verifyStatus })
+}
+
+async function applyPresetProtocol(key) {
+  if (!key) {
+    selectedPlazaTagSource.value = null
+    return
+  }
+  const keyStr = String(key)
+  if (keyStr.startsWith('plaza:')) {
+    const uid = keyStr.slice(6).trim()
+    if (!uid) return
+    const reqSeq = ++plazaPresetApplySeq
+    const targetId = activeWorkingProductId.value
+    plazaPresetState.applying = true
+    try {
+      const res = await getPlazaParserDetail(uid)
+      if (reqSeq !== plazaPresetApplySeq || targetId !== activeWorkingProductId.value) return
+      if (!res?.data) throw new Error(tp('未获取到解析器详情'))
+      applyClassifiedPlazaParser(res.data)
+    } catch (err) {
+      if (reqSeq !== plazaPresetApplySeq) return
+      presetProtoKey.value = ''
+      ElMessage.error(err?.response?.data?.msg || err?.msg || err?.message || tp('解析器加载失败，请重试'))
+    } finally {
+      if (reqSeq === plazaPresetApplySeq) plazaPresetState.applying = false
+    }
+    return
+  }
+  selectedPlazaTagSource.value = null
+  if (!editingTagCodecId.value) {
+    protoTagEnableOnSave.value = !findOverlappingActiveUplinkCodec(codecs.value || [])
+  }
   if (key === 'ASCII_DEC') {
     protoTags.value = [
       buildProtoToken('head', 'H:', '', '#AA', true),
@@ -6466,6 +7058,59 @@ function applyPresetProtocol(key) {
       buildProtoToken('tail', 'CRC16', '', '', false)
     ]
   }
+}
+
+watch(recordFromSubTab, nextTab => {
+  if (nextTab === 'tags') {
+    if (!editingTagCodecId.value) {
+      protoTagEnableOnSave.value = !findOverlappingActiveUplinkCodec(codecs.value || [])
+    }
+    void loadPlazaProtoPresets(false)
+  }
+})
+
+function startNewProtoTagRule() {
+  editingTagCodecId.value = ''
+  protoTagName.value = ''
+  protoTagEnableOnSave.value = !findOverlappingActiveUplinkCodec(codecs.value || [])
+  protoTags.value = []
+  presetProtoKey.value = ''
+  selectedPlazaTagSource.value = null
+  dryRun.codecId = '__TAG_BUILDER__'
+  dryRun.mappingJson = ''
+  dryRun.result = null
+}
+
+function loadSavedTagCodec(codec, { switchTab = false } = {}) {
+  const hydrated = hydrateSavedTagRuleCodec(codec)
+  if (!hydrated.ok) {
+    ElMessage.warning(`${tp('该协议标签规则格式无法拆解为积木')}：${hydrated.error}`)
+    return false
+  }
+  editingTagCodecId.value = hydrated.id
+  protoTagName.value = hydrated.name
+  protoTagEnableOnSave.value = hydrated.enabled
+  protoTags.value = hydrated.tokens.map(tok =>
+    buildProtoToken(tok.kind, tok.prefix, tok.suffix, tok.value, tok.editable)
+  )
+  presetProtoKey.value = ''
+  selectedPlazaTagSource.value = hydrated.source
+  dryRun.codecId = '__TAG_BUILDER__'
+  dryRun.payloadFormat = hydrated.payloadFormat
+  dryRun.mappingJson = hydrated.mappingJson
+  dryRun.showMapping = Boolean(hydrated.mappingJson)
+  dryRun.result = null
+  if (showProtoTagLuaPreview.value) {
+    void refreshProtoTagServerLua()
+  }
+  if (switchTab) {
+    recordFromSubTab.value = 'tags'
+  }
+  return true
+}
+
+function openSavedTagCodecInBuilder(codec) {
+  loadSavedTagCodec(codec, { switchTab: true })
 }
 
 function toggleProtoTagLuaPreview() {
@@ -6520,38 +7165,47 @@ watch([compiledProtoTagString, () => dryRun.mappingJson], () => {
   }, 350)
 })
 
-async function saveProtoTagsAsCodec() {
-  const compiled = compiledProtoTagString.value.trim()
-  if (!compiled) {
-    ElMessage.warning(tp('请先添加协议标签序列'))
+async function saveProtoTagsAsCodec(options = {}) {
+  const saveAsNew = Boolean(options && options.saveAsNew === true)
+  const targetCodecId = saveAsNew ? '' : editingTagCodecId.value
+  const built = buildTagRuleCodecPayload({
+    id: targetCodecId,
+    name: protoTagName.value,
+    fallbackName: `${tp('协议标签解析规则')} (${selectedProtocol.value})`,
+    rule: compiledProtoTagString.value,
+    mappingJson: dryRun.mappingJson,
+    enabled: protoTagEnableOnSave.value,
+    source: selectedPlazaTagSource.value
+  })
+  if (!built.ok) {
+    ElMessage.warning(tp(built.error))
+    return
+  }
+  if (![built.payload.name, built.payload.scriptContent, built.payload.mappingJson].every(s => isSafeCodecText(s || ''))) {
+    ElMessage.error(tp('规则含原生驱动引用、二进制内容或超出长度限制'))
     return
   }
   const targetId = activeWorkingProductId.value
   const seq = workingLoadSeq
-  const compiledRes = await compileIotCodecToLua(targetId, {
-    codecType: 'TAG_RULE',
-    scriptContent: compiled,
-    mappingJson: String(dryRun.mappingJson || '').trim() || '{}'
-  })
-  if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return
-  const luaScript = compiledRes?.data?.luaScript
-  if (!luaScript) {
-    ElMessage.error(tp('协议标签编译 Lua 失败'))
-    return
+  savingProtoTag.value = true
+  try {
+    const savedRes = await saveIotCodec(targetId, built.payload)
+    if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return
+    const saved = savedRes?.data
+    const res = await listIotCodecs(targetId)
+    if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return
+    codecs.value = res?.data || []
+    const nextId = saved?.id || targetCodecId
+    const nextEnabled = Number(saved?.enabled ?? built.payload.enabled) !== 0
+    editingTagCodecId.value = nextId
+    protoTagName.value = saved?.name || built.payload.name
+    protoTagEnableOnSave.value = nextEnabled
+    const baseMsg = targetCodecId ? tp('已更新协议标签规则') : tp('已保存协议标签规则')
+    const stateMsg = nextEnabled ? tp('（当前已生效）') : tp('（已保存为备选，未影响当前生效解释器）')
+    ElMessage.success(`${baseMsg}${stateMsg}`)
+  } finally {
+    savingProtoTag.value = false
   }
-  await saveIotCodec(targetId, {
-    name: `${tp('协议标签解析规则')} (${selectedProtocol.value})`,
-    codecType: 'SANDBOX_SCRIPT',
-    direction: 'UPLINK',
-    enabled: 1,
-    scriptContent: luaScript,
-    mappingJson: '{}'
-  })
-  if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return
-  ElMessage.success(tp('已编译为 Lua 规则并保存到解释器'))
-  const res = await listIotCodecs(targetId)
-  if (seq !== workingLoadSeq || targetId !== activeWorkingProductId.value) return
-  codecs.value = res?.data || []
 }
 
 async function openProtoTagsInLuaEditor() {
@@ -6567,12 +7221,15 @@ async function openProtoTagsInLuaEditor() {
   const samplePayload = (dryRun.payload?.trim() && dryRun.payloadFormat === sampleFormat)
     ? dryRun.payload
     : (sampleFormat === 'ASCII' ? '#AA,26.5,60\r\n' : '55 00 01 09 02 58 DD 7A')
+  const plazaSrc = selectedPlazaTagSource.value
   openCodecDialog(null, {
     editorView: 'visual',
-    prefillName: `${tp('协议标签解析规则')} (${selectedProtocol.value})`,
+    prefillName: plazaSrc?.name || `${tp('协议标签解析规则')} (${selectedProtocol.value})`,
     prefillScript: luaScript,
     direction: 'UPLINK',
     mappingJson: String(dryRun.mappingJson || '').trim() || '{}',
+    sourceParserUid: plazaSrc?.uid,
+    sourceParserVersion: plazaSrc?.version,
     sampleHint: { format: sampleFormat, payload: samplePayload }
   })
 }
@@ -6648,6 +7305,10 @@ function resetModelState() {
   savingInfo.value = false
   detailsExpanded.value = false
   traitsExpanded.value = false
+  propsTableExpanded.value = false
+  eventsTableExpanded.value = false
+  shadowPropsExpanded.value = false
+  servicesTableExpanded.value = false
   mainProduct.value = {}
   workingProduct.value = {}
   mainDetailBaseline.value = ''
@@ -6681,7 +7342,12 @@ function resetModelState() {
   feedForm.jsonText = '{}'
   feedResult.value = null
   protoTags.value = []
+  editingTagCodecId.value = ''
+  protoTagName.value = ''
+  protoTagEnableOnSave.value = false
+  savingProtoTag.value = false
   presetProtoKey.value = ''
+  selectedPlazaTagSource.value = null
   dryRun.codecId = '__TAG_BUILDER__'
   dryRun.payload = ''
   dryRun.result = null
@@ -7032,6 +7698,15 @@ async function confirmApplyAiTslPreview() {
     aiTslUndoSnapshot.value = previousSnapshot
     tsl.value = candidateTsl
     defaultViewKeys.value = getEditorDefaultViewKeys(tsl.value.viewConfig)
+    if (Number(counts?.addedProperties || 0) > 0 && (candidateTsl?.properties || []).length > DEFAULT_COLLAPSE_LIMITS.properties) {
+      propsTableExpanded.value = true
+    }
+    if (Number(counts?.addedEvents || 0) > 0 && (candidateTsl?.events || []).length > DEFAULT_COLLAPSE_LIMITS.events) {
+      eventsTableExpanded.value = true
+    }
+    if (Number(counts?.addedServices || 0) > 0 && (candidateTsl?.services || []).length > DEFAULT_COLLAPSE_LIMITS.services) {
+      servicesTableExpanded.value = true
+    }
     workingBaseline.value = buildWorkingModelSnapshot(tsl.value, selectedTraits.value)
     rebuildFeedSampleJson()
     applyPersistResponse(saveRes?.data, 'DRAFT')
@@ -7303,6 +7978,9 @@ async function savePropDialog() {
     }
   } else {
     tsl.value.properties.push(item)
+    if (tsl.value.properties.length > DEFAULT_COLLAPSE_LIMITS.properties) {
+      propsTableExpanded.value = true
+    }
   }
   rebuildFeedSampleJson()
   propDialog.visible = false
@@ -7436,7 +8114,12 @@ function saveEventDialog() {
     outputParams: parsedOutput.params
   }
   if (isEdit) tsl.value.events.splice(eventDialog.editIndex, 1, item)
-  else tsl.value.events.push(item)
+  else {
+    tsl.value.events.push(item)
+    if (tsl.value.events.length > DEFAULT_COLLAPSE_LIMITS.events) {
+      eventsTableExpanded.value = true
+    }
+  }
   eventDialog.visible = false
 }
 
@@ -7539,6 +8222,9 @@ async function saveServiceDialog() {
     }
   } else {
     tsl.value.services.push(item)
+    if (tsl.value.services.length > DEFAULT_COLLAPSE_LIMITS.services) {
+      servicesTableExpanded.value = true
+    }
   }
   serviceDialog.visible = false
 }
@@ -8736,12 +9422,17 @@ function openCodecDialog(row = null, opts = {}) {
       mappingJson: row.mappingJson || '{}'
     }
   } else if (opts.prefillScript) {
+    const nextCodecType = opts.codecType || 'SANDBOX_SCRIPT'
     codecDialog.isStarterScript = false
+    codecDialog.plazaSelected = opts.plazaSelected || null
+    codecDialog.showAdvanced = Boolean(opts.showAdvanced) || nextCodecType !== 'SANDBOX_SCRIPT'
     codecDialog.form = {
       id: '',
       name: opts.prefillName || '',
-      codecType: 'SANDBOX_SCRIPT',
+      codecType: nextCodecType,
       direction: normalizeCodecDirection(opts.direction || 'UPLINK'),
+      sourceParserUid: opts.sourceParserUid,
+      sourceParserVersion: opts.sourceParserVersion,
       enabled: 1,
       scriptContent: opts.prefillScript,
       mappingJson: opts.mappingJson || '{}'
@@ -8776,6 +9467,11 @@ async function toggleCodecEnabled(codec) {
   })
   const res = await listIotCodecs(activeWorkingProductId.value)
   codecs.value = res?.data || []
+  if (editingTagCodecId.value === codec.id) {
+    protoTagEnableOnSave.value = Number(next) === 1
+  } else if (!editingTagCodecId.value) {
+    protoTagEnableOnSave.value = !findOverlappingActiveUplinkCodec(codecs.value)
+  }
   ElMessage.success(next === 1 ? tp('解释器已启用') : tp('解释器已停用'))
 }
 
@@ -8838,7 +9534,7 @@ async function onCodecFileDropped(event) {
   await handleCodecFile(file)
 }
 
-function onPlazaParserSelected(fields) {
+function onPlazaParserSelected(fields, verifyStatus) {
   const normalized = {
     ...fields,
     direction: normalizeCodecDirection(fields?.direction)
@@ -8846,6 +9542,7 @@ function onPlazaParserSelected(fields) {
   Object.assign(codecDialog.form, normalized)
   codecDialog.isStarterScript = false
   codecDialog.plazaSelected = {
+    verifyStatus,
     name: fields?.name || '',
     version: fields?.sourceParserVersion || '1.0.0',
     codecType: fields?.codecType || ''
@@ -8890,6 +9587,27 @@ async function submitCodec() {
     codecDialog.visible = false
     const res = await listIotCodecs(activeWorkingProductId.value)
     codecs.value = res?.data || []
+    if (editingTagCodecId.value) {
+      const refreshed = codecs.value.find(c => c.id === editingTagCodecId.value)
+      if (!refreshed || !isTagRuleCodec(refreshed)) {
+        editingTagCodecId.value = ''
+        protoTagEnableOnSave.value = !findOverlappingActiveUplinkCodec(codecs.value)
+      } else {
+        protoTagName.value = refreshed.name || ''
+        protoTagEnableOnSave.value = Number(refreshed.enabled) !== 0
+        const hydrated = hydrateSavedTagRuleCodec(refreshed)
+        if (hydrated.ok) {
+          protoTags.value = hydrated.tokens.map(tok =>
+            buildProtoToken(tok.kind, tok.prefix, tok.suffix, tok.value, tok.editable)
+          )
+          dryRun.payloadFormat = hydrated.payloadFormat
+          dryRun.mappingJson = hydrated.mappingJson
+          dryRun.showMapping = Boolean(hydrated.mappingJson)
+        }
+      }
+    } else {
+      protoTagEnableOnSave.value = !findOverlappingActiveUplinkCodec(codecs.value)
+    }
   } finally {
     codecDialog.saving = false
   }
@@ -8898,6 +9616,16 @@ async function submitCodec() {
 async function removeCodec(id) {
   await deleteIotCodec(activeWorkingProductId.value, id)
   codecs.value = codecs.value.filter(item => item.id !== id)
+  if (dryRun.codecId === id) {
+    dryRun.codecId = '__TAG_BUILDER__'
+    dryRun.result = null
+  }
+  if (editingTagCodecId.value === id) {
+    editingTagCodecId.value = ''
+  }
+  if (!editingTagCodecId.value) {
+    protoTagEnableOnSave.value = !findOverlappingActiveUplinkCodec(codecs.value)
+  }
 }
 
 function openDocForSelectedProtocol() {
@@ -9843,6 +10571,200 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
+.dme-subtab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #eef4ff;
+  color: #2468f2;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.dme-saved-tag-panel {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafd;
+}
+
+.dme-saved-tag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.dme-saved-tag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dme-saved-tag-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.dme-saved-tag-row:hover {
+  border-color: #93c5fd;
+  background: #f8fbff;
+}
+
+.dme-saved-tag-row.is-active {
+  border-color: #bbf7d0;
+  background: #f6fef9;
+}
+
+.dme-saved-tag-row.is-editing {
+  border-color: #2468f2;
+  box-shadow: 0 0 0 2px rgba(36, 104, 242, 0.1);
+}
+
+.dme-saved-tag-main {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dme-saved-tag-rule {
+  font-family: Consolas, Menlo, monospace;
+  font-size: 12px;
+  color: #475569;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dme-saved-tag-empty {
+  padding: 8px 10px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.proto-save-meta-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.proto-save-name-input {
+  width: min(300px, 100%);
+}
+
+.proto-enable-checkbox {
+  margin-right: 0;
+  height: auto;
+}
+
+.proto-save-warn-hint {
+  font-size: 12px;
+  color: #b45309;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+  padding: 2px 8px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.proto-action-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.proto-preset-select {
+  width: min(340px, 100%);
+}
+
+.proto-preset-opt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.proto-preset-opt-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.proto-preset-opt-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.proto-preset-ver {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.proto-plaza-status-bar,
+.proto-plaza-error-bar {
+  margin-top: 8px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.proto-plaza-status-bar {
+  background: #eef4ff;
+  border: 1px solid #dbeafe;
+  color: #1856ab;
+}
+
+.proto-plaza-error-bar {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b42318;
+}
+
 .tag-palette-inline {
   display: flex;
   flex-wrap: wrap;
@@ -10311,6 +11233,69 @@ onBeforeUnmount(() => {
 
 .dme-expand-icon.is-open {
   transform: rotate(180deg);
+}
+
+.dme-table-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.dme-table-section-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dme-table-count-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #eef4ff;
+  color: #2468f2;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.pro-table.has-fold-bar {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.dme-table-fold-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+  background: linear-gradient(180deg, #f8fbff 0%, #f1f6ff 100%);
+  border: 1px solid #e2e8f0;
+  border-top: none;
+  border-radius: 0 0 8px 8px;
+}
+
+.dme-table-fold-btn {
+  border: none;
+  background: transparent;
+  color: #2468f2;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 4px 14px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.dme-table-fold-btn:hover {
+  background: #e2ecff;
+  color: #1d4ed8;
 }
 
 .dme-detail-body {
