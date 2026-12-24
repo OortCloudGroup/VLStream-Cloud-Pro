@@ -250,7 +250,7 @@
                   </span>
                   <strong class="model-exec-name">{{ visibleDeploymentCard.modelName }}</strong>
                   <span v-if="visibleDeploymentCard.updatedAt" class="model-exec-time">{{ formatDeviceTime(visibleDeploymentCard.updatedAt) }}</span>
-                  <el-button v-if="!visibleDeploymentCard.active" class="model-exec-close" link size="small" :aria-label="$tp('关闭提示')" @click="dismissedTaskId = visibleDeploymentCard.requestId">×</el-button>
+                  <el-button v-if="!visibleDeploymentCard.active" class="model-exec-close" link size="small" :aria-label="$tp('关闭提示')" @click="dismissDeploymentCard(visibleDeploymentCard)">×</el-button>
                 </div>
                 <div v-if="visibleDeploymentCard.active" class="model-stepper" role="list" :aria-label="$tp('模型部署进度')">
                   <div v-for="(step, idx) in DEPLOYMENT_STEPS" :key="step.key" role="listitem" class="model-step"
@@ -579,8 +579,9 @@ import { capabilityText, deviceBootTimeText, deviceOnlineDurationText, deviceLoc
 import { parseCameraRtcConfig } from '@/utils/oplayer'
 import { queryDeviceModels, deleteDeviceModel } from '@/api/deviceModels'
 import { getDeviceModelTasks } from '@/api/deviceModelCatalog'
+import { authManager } from '@/utils/auth'
 import { captureComputeIdentity } from '@/utils/computeIdentityRequest'
-import { DEPLOYMENT_STEPS, deviceLatestDeployment } from '@/utils/deviceModelDeployment.mjs'
+import { DEPLOYMENT_STEPS, deploymentCardDismissKey, deviceLatestDeployment, isDeploymentCardFresh, persistDismissedDeploymentKey, readDismissedDeploymentKeys } from '@/utils/deviceModelDeployment.mjs'
 import { createDeviceDetailViewController, resolveDeviceDetailView } from '@/utils/deviceDetailView.mjs'
 import { partitionDetailBaseFields } from '@/utils/deviceRuntimeDetail.mjs'
 import {
@@ -759,16 +760,31 @@ let modelSession = 0
 let modelPollTimer, detailIdentity
 const modelTasks = ref([])
 const modelTasksError = ref('')
-const dismissedTaskId = ref('')
+const dismissedDeployKeys = ref(readDismissedDeploymentKeys())
 const lastNotifiedTerminalTaskId = ref('')
 const deletingModelName = ref('')
 let tasksRefreshing = false
 let snapshotRefreshing = false
 let remoteStatusRequest = 0
 const deletingModelId = computed(() => modelBusy.value.startsWith('delete:') ? modelBusy.value.slice(7) : '')
+const currentTenantScope = () => authManager.getIdentitySnapshot()?.tenantId || 'default'
+function dismissDeploymentCard(card) {
+  if (!card || card.active) return
+  const key = deploymentCardDismissKey(detailDevice.value?.deviceId, card, currentTenantScope())
+  if (!key) return
+  const persisted = persistDismissedDeploymentKey(key)
+  dismissedDeployKeys.value = new Set([...dismissedDeployKeys.value, ...persisted, key])
+}
 const latestDeployment = computed(() => deviceLatestDeployment(modelTasks.value, detailDevice.value?.deviceId, detailClock.value))
 const activeDeployment = computed(() => latestDeployment.value?.active ? latestDeployment.value : null)
-const visibleDeploymentCard = computed(() => activeDeployment.value || (latestDeployment.value && latestDeployment.value.requestId !== dismissedTaskId.value ? latestDeployment.value : null))
+const visibleDeploymentCard = computed(() => {
+  const card = latestDeployment.value
+  if (!card) return null
+  if (card.active) return card
+  if (!isDeploymentCardFresh(card, detailClock.value)) return null
+  const key = deploymentCardDismissKey(detailDevice.value?.deviceId, card, currentTenantScope())
+  return key && dismissedDeployKeys.value.has(key) ? null : card
+})
 const isModelMutationLocked = computed(() => Boolean(modelBusy.value) || Boolean(activeDeployment.value))
 const deployButtonLabel = computed(() => {
   if (activeDeployment.value) return uiText(activeDeployment.value.label)
@@ -827,24 +843,22 @@ watch(detailVisible, visible => {
     advancedDrawerVisible.value = false
     detailActiveTab.value = 'main'
     modelTasks.value = []
-    dismissedTaskId.value = ''
     lastNotifiedTerminalTaskId.value = ''
     deletingModelName.value = ''
     detailViewController.reset()
   } else {
+    dismissedDeployKeys.value = new Set([...dismissedDeployKeys.value, ...readDismissedDeploymentKeys()])
     modelPollTimer = setInterval(() => refreshModelSection(), 5000)
   }
 })
 
 watch(() => detailDevice.value?.deviceId, () => {
-  dismissedTaskId.value = ''
   lastNotifiedTerminalTaskId.value = ''
   deletingModelName.value = ''
 })
 
 watch(latestDeployment, (next, prev) => {
   if (!detailVisible.value || !prev?.active || !next || next.active || next.requestId !== prev.requestId) return
-  dismissedTaskId.value = ''
   refreshModelSnapshot().finally(() => {
     if (detailVisible.value && detailDevice.value?.online && !modelDeployVisible.value && !modelBusy.value) {
       refreshModels()

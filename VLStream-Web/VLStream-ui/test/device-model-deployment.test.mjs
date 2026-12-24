@@ -1,6 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DEPLOYMENT_STEPS, deploymentStageInfo, deviceDeploymentRows, deviceLatestDeployment, hasInFlightDeployment } from '../src/utils/deviceModelDeployment.mjs'
+import {
+  DEPLOYMENT_RESULT_TTL_MS,
+  DEPLOYMENT_STEPS,
+  DISMISSED_DEPLOY_STORAGE_KEY,
+  deploymentCardDismissKey,
+  deploymentStageInfo,
+  deviceDeploymentRows,
+  deviceLatestDeployment,
+  hasInFlightDeployment,
+  isDeploymentCardFresh,
+  persistDismissedDeploymentKey,
+  readDismissedDeploymentKeys
+} from '../src/utils/deviceModelDeployment.mjs'
 import { deploymentStatus, deploymentTag } from '../src/utils/modelDispatchBatch.mjs'
 
 test('device deployment status is scoped to the selected device and expires to unknown', () => {
@@ -65,4 +77,71 @@ test('hasInFlightDeployment and deviceLatestDeployment prefer active tasks and r
   assert.equal(expired.active, false)
   assert.equal(expired.state, 'UNKNOWN')
   assert.equal(expired.tone, 'warning')
+  assert.equal(expired.expiresAtMs, (sec - 10) * 1000)
+})
+
+test('isDeploymentCardFresh keeps active cards visible and hides stale terminal results', () => {
+  const now = 1_800_000_000_000
+  const sec = Math.floor(now / 1000)
+  assert.equal(DEPLOYMENT_RESULT_TTL_MS.SUCCESS, 5 * 60 * 1000)
+  assert.equal(DEPLOYMENT_RESULT_TTL_MS.FAILED, 30 * 60 * 1000)
+  assert.equal(DEPLOYMENT_RESULT_TTL_MS.UNKNOWN, 30 * 60 * 1000)
+
+  assert.equal(isDeploymentCardFresh({ active: true, state: 'DOWNLOADING', createdAt: now - 24 * 60 * 60 * 1000 }, now), true)
+  assert.equal(isDeploymentCardFresh({ active: false, state: 'SUCCESS', updatedAt: now - (4 * 60 + 59) * 1000 }, now), true)
+  assert.equal(isDeploymentCardFresh({ active: false, state: 'SUCCESS', updatedAt: now - (5 * 60 + 1) * 1000 }, now), false)
+  assert.equal(isDeploymentCardFresh({ active: false, state: 'SUCCESS', updatedAt: String(now - 60 * 1000) }, now), true)
+  assert.equal(isDeploymentCardFresh({ active: false, state: 'FAILED', updatedAt: now - (29 * 60 + 59) * 1000 }, now), true)
+  assert.equal(isDeploymentCardFresh({ active: false, state: 'FAILED', updatedAt: now - (30 * 60 + 1) * 1000 }, now), false)
+
+  const unknownCard = deviceLatestDeployment([
+    { requestId: 'expired-dl', deviceId: 'CAM-1', fileName: 'helmet.om', dispatchStatus: 'DOWNLOADED', createTime: now - 35 * 60 * 1000, downloadExpiresAt: sec - 5 * 60 }
+  ], 'CAM-1', now)
+  assert.equal(unknownCard.state, 'UNKNOWN')
+  assert.equal(isDeploymentCardFresh(unknownCard, unknownCard.expiresAtMs + (29 * 60 + 59) * 1000), true)
+  assert.equal(isDeploymentCardFresh(unknownCard, unknownCard.expiresAtMs + (30 * 60 + 1) * 1000), false)
+  assert.equal(isDeploymentCardFresh({ active: false, state: 'SUCCESS', updatedAt: null, createdAt: null }, now), false)
+})
+
+test('persistent dismissal helpers scope keys, tolerate storage errors, and prune old or excess entries', () => {
+  const now = 1_800_000_000_000
+  const data = new Map()
+  const mockStorage = {
+    getItem: key => (data.has(key) ? data.get(key) : null),
+    setItem: (key, val) => { data.set(key, val) }
+  }
+
+  const keyA = deploymentCardDismissKey('CAM-1', { requestId: 'req-1' }, '000000')
+  const keyB = deploymentCardDismissKey('CAM-1', { requestId: 'req-1' }, 'tenant-2')
+  const keyC = deploymentCardDismissKey('CAM-2', { requestId: 'req-1' }, '000000')
+  assert.notEqual(keyA, keyB)
+  assert.notEqual(keyA, keyC)
+  assert.equal(keyA, '000000::CAM-1::req-1')
+
+  const saved = persistDismissedDeploymentKey(keyA, mockStorage, now)
+  assert.equal(saved.has(keyA), true)
+  assert.equal(readDismissedDeploymentKeys(mockStorage, now).has(keyA), true)
+  assert.equal(readDismissedDeploymentKeys(mockStorage, now).has(keyB), false)
+
+  const corruptStorage = {
+    getItem: () => '{not-json',
+    setItem: () => { throw new Error('quota') }
+  }
+  assert.equal(readDismissedDeploymentKeys(corruptStorage, now).size, 0)
+  const fallback = persistDismissedDeploymentKey(keyA, corruptStorage, now)
+  assert.equal(fallback.has(keyA), true)
+
+  const staleEntries = {
+    stale: now - 31 * 24 * 60 * 60 * 1000
+  }
+  for (let i = 0; i < 205; i++) staleEntries[`k-${i}`] = now - (205 - i) * 1000
+  data.set(DISMISSED_DEPLOY_STORAGE_KEY, JSON.stringify(staleEntries))
+  const afterPersist = persistDismissedDeploymentKey('newest-key', mockStorage, now)
+  assert.equal(afterPersist.has('stale'), false)
+  assert.equal(afterPersist.has('newest-key'), true)
+  assert.equal(afterPersist.size, 200)
+  const storedObj = JSON.parse(data.get(DISMISSED_DEPLOY_STORAGE_KEY))
+  assert.equal(Object.keys(storedObj).length, 200)
+  assert.equal('k-0' in storedObj, false)
+  assert.equal('k-6' in storedObj, true)
 })

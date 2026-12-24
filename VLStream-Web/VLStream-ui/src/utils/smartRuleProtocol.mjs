@@ -1158,3 +1158,25 @@ export function buildSmartCatalogCards(config) {
     }
   })
 }
+
+export function buildQuickFullGeometry(eventType, countingMode = null, flowShape = null) {
+  if (isAudioType(eventType)) return { points: [] }
+  const isLineMode = eventType === 'line_crossing'
+    || (eventType === 'passenger_flow' && (!countingMode || (countingMode === 'directional' && flowShape !== 'polygon')))
+  if (isLineMode) {
+    return {
+      points: [
+        { x: 0.15, y: 0.5 },
+        { x: 0.85, y: 0.5 }
+      ]
+    }
+  }
+  return {
+    points: [
+      { x: 0.02, y: 0.025 },
+      { x: 0.98, y: 0.025 },
+      { x: 0.98, y: 0.975 },
+      { x: 0.02, y: 0.975 }
+    ]
+  }
+}

@@ -11,7 +11,7 @@
     :before-close="handleBeforeClose"
     @update:model-value="val => { if (!val) closeDialog() }"
   >
-    <div class="sre-shell">
+    <div class="sre-shell" :class="{ 'is-video-fit': isVideoFitLayout }">
       <!-- Top Bar 1: Command & Status Header (NO bottom footer!) -->
       <header class="sre-topbar">
         <div class="sre-topbar-left">
@@ -447,6 +447,7 @@
             </div>
 
             <!-- Right Fixed Parameter Inspector -->
+            <div class="sre-inspector-col">
             <aside class="sre-inspector">
               <div class="sre-switch-row">
                 <div>
@@ -733,6 +734,7 @@
                 </el-popover>
               </div>
             </aside>
+            </div>
           </div>
         </template>
 
@@ -1006,7 +1008,7 @@ const maxModels = computed(() => Number(capabilities.value?.max_concurrent_model
 const headerTitle = computed(() => {
   if (props.filterEventType && scopeFiltered.value) return eventLabel(props.filterEventType)
   if (activeRule.value) return eventLabel(activeRule.value.event_type)
-  return 'Smart 规则工作台'
+  return '全部已配规则'
 })
 
 const groupedOptions = computed(() => SMART_EVENT_CATEGORIES
@@ -1030,6 +1032,7 @@ const isActiveSaved = computed(() => Boolean(savedActiveRule.value))
 const activeMeta = computed(() => (activeRule.value ? SMART_EVENT_MAP.get(activeRule.value.event_type) : null))
 const activeRuntime = computed(() => runtimeList.value.find(rt => rt.id === activeRuleId.value) || null)
 const isFaceRule = computed(() => activeRule.value?.event_type === 'face_detection')
+const isVideoFitLayout = computed(() => Boolean(activeRule.value) && activeTab.value === 'detect' && !activeMeta.value?.audio)
 const linkageLockedAll = computed(() => Boolean(activeMeta.value?.audio || activeMeta.value?.draftOnly))
 const isFlowDirectionShape = computed(() => activeRule.value?.event_type === 'passenger_flow' && activeRule.value?.parameters?.counting_mode === 'directional')
 const durationMax = computed(() => (['motion_detection', 'video_occlusion'].includes(activeRule.value?.event_type) ? 60 : 3600))
@@ -1651,10 +1654,15 @@ watch(() => activeRule.value?.event_type, () => {
 .sre-shell {
   display: flex;
   flex-direction: column;
-  height: min(860px, 92vh);
+  height: min(760px, 88vh);
   background: #f5f7fa;
   color: #172b4d;
   overflow: hidden;
+}
+
+.sre-shell.is-video-fit {
+  height: auto;
+  max-height: min(860px, 94vh);
 }
 
 /* Row 1: Top Command Bar */
@@ -1663,8 +1671,8 @@ watch(() => activeRule.value?.event_type, () => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 52px;
-  padding: 8px 18px;
+  min-height: 50px;
+  padding: 7px 18px;
   background: #ffffff;
   border-bottom: 1px solid #e5ebf5;
   flex-shrink: 0;
@@ -1857,8 +1865,8 @@ watch(() => activeRule.value?.event_type, () => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 44px;
-  padding: 6px 18px;
+  min-height: 42px;
+  padding: 5px 18px;
   background: #fafcff;
   border-bottom: 1px solid #e5ebf5;
   flex-shrink: 0;
@@ -2067,7 +2075,7 @@ watch(() => activeRule.value?.event_type, () => {
 .sre-body {
   flex: 1;
   min-height: 0;
-  padding: 12px 16px;
+  padding: 10px 14px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -2090,6 +2098,7 @@ watch(() => activeRule.value?.event_type, () => {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 356px;
   gap: 14px;
+  align-items: stretch;
 }
 
 .sre-stage-col {
@@ -2146,6 +2155,17 @@ watch(() => activeRule.value?.event_type, () => {
 }
 
 /* Right Parameter Inspector */
+.sre-inspector-col {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+
+.sre-inspector-col > .sre-inspector {
+  position: absolute;
+  inset: 0;
+}
+
 .sre-inspector {
   display: flex;
   flex-direction: column;
@@ -2433,6 +2453,12 @@ watch(() => activeRule.value?.event_type, () => {
   font-weight: 500;
 }
 
+@media (max-width: 1400px) {
+  .sre-video-layout {
+    grid-template-columns: minmax(0, 1fr) 340px;
+  }
+}
+
 @media (max-width: 1220px) {
   .sre-video-layout {
     grid-template-columns: minmax(0, 1fr) 320px;
@@ -2451,6 +2477,9 @@ watch(() => activeRule.value?.event_type, () => {
   .sre-audio-layout,
   .sre-sched-link-layout {
     grid-template-columns: 1fr;
+  }
+  .sre-inspector-col > .sre-inspector {
+    position: static;
   }
   .sre-topbar {
     flex-wrap: wrap;

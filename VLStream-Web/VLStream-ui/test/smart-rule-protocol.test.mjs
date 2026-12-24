@@ -5,6 +5,7 @@ import {
   SMART_EVENT_CATEGORIES,
   SMART_PRESET_EVENT_CATALOG,
   buildNewSmartRule,
+  buildQuickFullGeometry,
   buildSmartCatalogCards,
   eventMatchesCategory,
   testInstructionForEvent,
@@ -147,4 +148,35 @@ test('enforces audio constraints, schedules, whitelists, and catalog cards', () 
   const intrusion = cards.find(c => c.id === 'region_intrusion')
   assert.equal(intrusion.canQuickToggle, true)
   assert.equal(intrusion.rules.length, 1)
+})
+
+test('buildQuickFullGeometry produces valid full-frame rect, centered line, or empty audio geometry', () => {
+  for (const [type, mode, shape, expectedLen] of [
+    ['face_detection', null, null, 4],
+    ['region_intrusion', null, null, 4],
+    ['motion_detection', null, null, 4],
+    ['object_left', null, null, 4],
+    ['line_crossing', null, null, 2],
+    ['passenger_flow', null, null, 2],
+    ['passenger_flow', 'region', null, 4],
+    ['passenger_flow', 'directional', 'line', 2],
+    ['passenger_flow', 'directional', 'polygon', 4],
+    ['audio_anomaly_detection', null, null, 0]
+  ]) {
+    const geom = buildQuickFullGeometry(type, mode, shape)
+    assert.equal(geom.points.length, expectedLen, `${type}/${mode}/${shape}`)
+    assert.doesNotThrow(() => validateSmartGeometry(geom, type, mode, shape), `${type}/${mode}/${shape}`)
+  }
+  const rect = buildQuickFullGeometry('face_detection')
+  assert.deepEqual(rect.points, [
+    { x: 0.02, y: 0.025 },
+    { x: 0.98, y: 0.025 },
+    { x: 0.98, y: 0.975 },
+    { x: 0.02, y: 0.975 }
+  ])
+  const line = buildQuickFullGeometry('line_crossing')
+  assert.deepEqual(line.points, [
+    { x: 0.15, y: 0.5 },
+    { x: 0.85, y: 0.5 }
+  ])
 })

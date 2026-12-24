@@ -8,12 +8,80 @@ export const DEPLOYMENT_STEPS = [
   { key: 'done', label: '部署完成' }
 ]
 
+export const DEPLOYMENT_RESULT_TTL_MS = Object.freeze({
+  SUCCESS: 5 * 60 * 1000,
+  FAILED: 30 * 60 * 1000,
+  UNKNOWN: 30 * 60 * 1000
+})
+export const DISMISSED_DEPLOY_STORAGE_KEY = 'vls:dismissed-model-deploy-cards'
+
+const DISMISSED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+const DISMISSED_MAX_ENTRIES = 200
 const ACTIVE_STATES = new Set(['QUEUED', 'CHECKING', 'CREATED', 'PENDING', 'PUBLISHED', 'RECEIVED', 'DOWNLOADING', 'DOWNLOADED', 'VERIFYING', 'DEPLOYING'])
 
 function taskTimestamp(value) {
   if (value == null || value === '') return 0
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) return Number(value.trim())
   const parsed = new Date(typeof value === 'string' ? value.replace(' ', 'T') : value).getTime()
   return Number.isFinite(parsed) ? parsed : 0
+}
+
+function defaultStorage() {
+  try { return globalThis?.localStorage || null } catch { return null }
+}
+
+function readDismissedMap(storage, now) {
+  if (!storage || typeof storage.getItem !== 'function') return {}
+  try {
+    const raw = storage.getItem(DISMISSED_DEPLOY_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const result = {}
+    for (const [key, ts] of Object.entries(parsed)) {
+      if (key && typeof ts === 'number' && Number.isFinite(ts) && (now - ts) <= DISMISSED_RETENTION_MS) {
+        result[key] = ts
+      }
+    }
+    return result
+  } catch { return {} }
+}
+
+export function deploymentCardDismissKey(deviceId, deployment, tenantId = '') {
+  const tenant = String(tenantId || 'default').trim() || 'default'
+  const dev = String(deviceId || '').trim()
+  const taskKey = String(deployment?.requestId || deployment?.updatedAt || deployment?.createdAt || deployment?.modelName || '').trim()
+  return !dev || !taskKey ? '' : `${tenant}::${dev}::${taskKey}`
+}
+
+export function readDismissedDeploymentKeys(storage = defaultStorage(), now = Date.now()) {
+  return new Set(Object.keys(readDismissedMap(storage, now)))
+}
+
+export function persistDismissedDeploymentKey(key, storage = defaultStorage(), now = Date.now()) {
+  if (!key) return readDismissedDeploymentKeys(storage, now)
+  const map = readDismissedMap(storage, now)
+  map[key] = now
+  const prunedEntries = Object.entries(map)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, DISMISSED_MAX_ENTRIES)
+  const pruned = Object.fromEntries(prunedEntries)
+  if (storage && typeof storage.setItem === 'function') {
+    try { storage.setItem(DISMISSED_DEPLOY_STORAGE_KEY, JSON.stringify(pruned)) } catch { /* Ignore storage quota/access errors; still return in-memory key. */ }
+  }
+  return new Set(Object.keys(pruned))
+}
+
+export function isDeploymentCardFresh(deployment, now = Date.now()) {
+  if (!deployment) return false
+  if (deployment.active) return true
+  const state = String(deployment.state || 'UNKNOWN').toUpperCase()
+  const ttl = DEPLOYMENT_RESULT_TTL_MS[state] ?? DEPLOYMENT_RESULT_TTL_MS.UNKNOWN
+  const baseTs = taskTimestamp(deployment.updatedAt || deployment.createdAt)
+  const expiresAtMs = Number(deployment.expiresAtMs) > 0 ? Number(deployment.expiresAtMs) : 0
+  const refTs = state === 'UNKNOWN' && expiresAtMs > 0 ? Math.max(baseTs, expiresAtMs) : baseTs
+  if (refTs <= 0) return false
+  return (now - refTs) <= ttl
 }
 
 function isExpired(task, now) {
@@ -102,6 +170,7 @@ export function deviceLatestDeployment(tasks, deviceId, now = Date.now()) {
     modelName: picked.fileName || picked.trainingId || picked.algorithmId || '-',
     ...stage,
     reason,
+    expiresAtMs: Number(picked.downloadExpiresAt) > 0 ? Number(picked.downloadExpiresAt) * 1000 : 0,
     updatedAt: picked.lastReplyAt || picked.deployedAt || picked.createTime || null,
     createdAt: picked.createTime || null
   }

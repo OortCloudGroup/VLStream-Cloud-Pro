@@ -29,10 +29,11 @@
           type="button"
           class="src-btn-primary"
           :disabled="!configData || loading || Boolean(togglingType)"
+          :title="configData ? `集中查看与管理当前摄像机全部 ${totalRulesCount} 条已配置规则` : '设备上线并读取配置后可管理全部规则'"
           @click="openEditor('')"
         >
           <SlidersHorizontal :size="14" />
-          <span>进入规则工作台</span>
+          <span>{{ configData ? `全部已配规则 (${totalRulesCount})` : '全部已配规则' }}</span>
         </button>
       </div>
     </header>

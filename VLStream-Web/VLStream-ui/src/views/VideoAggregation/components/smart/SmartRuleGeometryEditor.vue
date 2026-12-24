@@ -1,5 +1,5 @@
 <template>
-  <div ref="cardRef" class="srg-card" :class="{ 'is-fullscreen': isFullscreen }" :style="{ '--srg-ratio': String(videoRatio) }">
+  <div ref="cardRef" class="srg-card" :class="{ 'is-fullscreen': isFullscreen, 'has-above-video': Boolean($slots['above-video']) }" :style="{ '--srg-ratio': String(videoRatio) }">
     <!-- Top Stage Header + Drawing Toolbar -->
     <header class="srg-toolbar">
       <div class="srg-toolbar-left">
@@ -63,6 +63,18 @@
             @click="cancelPolygon"
           >
             取消绘制
+          </button>
+          <button
+            v-if="!polyDrawingOpen"
+            type="button"
+            class="srg-tool-btn is-accent"
+            :disabled="disabled"
+            :title="isQuickLineMode ? '一键在画面中央生成标准警戒线' : '一键生成铺满整个画面的检测框（四周微留边距便于拖拽微调）'"
+            @click="quickDrawFull"
+          >
+            <MoveHorizontal v-if="isQuickLineMode" :size="13" />
+            <Scan v-else :size="13" />
+            <span>{{ isQuickLineMode ? '一键画线' : '一键画框' }}</span>
           </button>
           <button
             v-if="isLineAllowed && displayPoints.length === 2 && !polyDrawingOpen"
@@ -291,9 +303,9 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { VideoCamera } from '@element-plus/icons-vue'
-import { Grid3X3, Maximize2, Minimize2, RefreshCw, Video } from 'lucide-vue-next'
+import { Grid3X3, Maximize2, Minimize2, MoveHorizontal, RefreshCw, Scan, Video } from 'lucide-vue-next'
 import VlsDevicePlayer from '@/components/VlsDevicePlayer.vue'
-import { MODEL_FREE_VIDEO_TYPES, STATIC_OBJECT_TYPES, validateSmartGeometry } from '@/utils/smartRuleProtocol.mjs'
+import { MODEL_FREE_VIDEO_TYPES, STATIC_OBJECT_TYPES, buildQuickFullGeometry, validateSmartGeometry } from '@/utils/smartRuleProtocol.mjs'
 
 const props = defineProps({
   modelValue: { type: Object, default: () => ({ points: [] }) },
@@ -347,6 +359,7 @@ const isLineOnly = computed(() => props.eventType === 'line_crossing' || (isFlow
 const isLineAllowed = computed(() => isLineOnly.value || (isFlow.value && props.countingMode === 'directional' && props.flowShape !== 'polygon'))
 const isRectAllowed = computed(() => !isLineOnly.value && !(isFlow.value && props.countingMode === 'directional' && props.flowShape === 'line'))
 const isPolygonAllowed = computed(() => isRectAllowed.value && !isModelFreeRectOnly.value)
+const isQuickLineMode = computed(() => isLineOnly.value || (isFlow.value && props.countingMode === 'directional' && props.flowShape !== 'polygon'))
 const isDirectionalPolygon = computed(() => isFlow.value && props.countingMode === 'directional' && (props.flowShape === 'polygon' || displayPoints.value.length >= 3))
 
 const stageHeading = computed(() => (
@@ -613,6 +626,18 @@ function clearAll() {
   emitPoints([])
 }
 
+function quickDrawFull() {
+  if (props.disabled) return
+  cancelDrag()
+  draftPoly.value = []
+  polyDrawingOpen.value = false
+  cursorPoint.value = null
+  drawError.value = ''
+  activeTool.value = isQuickLineMode.value ? 'line' : 'rect'
+  const next = buildQuickFullGeometry(props.eventType, props.countingMode || null, props.flowShape || null)
+  emitPoints(next.points)
+}
+
 function cancelDrag() {
   dragOrigin.value = null
   dragTarget.value = null
@@ -704,7 +729,7 @@ function onSurfaceUp(event) {
 .srg-card {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  height: auto;
   min-height: 0;
   min-width: 0;
   border-radius: 12px;
@@ -790,6 +815,18 @@ function onSurfaceUp(event) {
   background: #f8fafc;
 }
 
+.srg-tool-btn.is-accent {
+  border-color: #bfd6ff;
+  background: #eff5ff;
+  color: #1d4ed8;
+}
+
+.srg-tool-btn.is-accent:hover:not(:disabled) {
+  background: #dbeafe;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
 .srg-tool-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -803,31 +840,38 @@ function onSurfaceUp(event) {
 }
 
 .srg-stage-well {
-  flex: 1;
-  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 12px;
-  background: #0f172a;
+  padding: 0;
+  background: #0b1220;
+  overflow: hidden;
 }
 
 .srg-card.is-fullscreen .srg-stage-well {
+  flex: 1;
+  min-height: 0;
   padding: 10px 16px;
+  background: #0f172a;
 }
 
 .srg-stage {
   position: relative;
-  width: min(100%, calc((min(92vh, 860px) - 210px) * var(--srg-ratio, 1.77778)));
-  max-height: 100%;
+  width: 100%;
+  max-width: calc((min(94vh, 860px) - 202px) * var(--srg-ratio, 1.77778));
   aspect-ratio: var(--srg-ratio, 1.77778);
-  border-radius: 6px;
+  border-radius: 0;
   overflow: visible;
   background: #0b1220;
 }
 
+.srg-card.has-above-video .srg-stage {
+  max-width: calc((min(94vh, 860px) - 246px) * var(--srg-ratio, 1.77778));
+}
+
 .srg-card.is-fullscreen .srg-stage {
   width: min(100vw, calc((100dvh - 104px) * var(--srg-ratio, 1.77778)));
+  max-width: 100vw;
 }
 
 .srg-stage.is-grid-bg {
@@ -841,7 +885,7 @@ function onSurfaceUp(event) {
 .srg-player-layer {
   position: absolute;
   inset: 0;
-  border-radius: 6px;
+  border-radius: 0;
   overflow: hidden;
   pointer-events: none;
 }
