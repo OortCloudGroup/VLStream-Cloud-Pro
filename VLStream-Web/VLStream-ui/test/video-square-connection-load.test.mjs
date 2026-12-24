@@ -109,7 +109,7 @@ test('VLStream checks active preview status without reopening the same source on
         for (let round = 0; round < 5; round++) await nextTick()
     }
     try {
-        scope.run(() => component.setup(props, { expose() {} }))
+        scope.run(() => component.setup(props, { expose() {}, emit() {} }))
         await settle()
         assert.deepEqual(calls, [['status', 1], ['streams', 1], ['preview', 1], ['monitor']])
         props.device = { id: 1, online: true }

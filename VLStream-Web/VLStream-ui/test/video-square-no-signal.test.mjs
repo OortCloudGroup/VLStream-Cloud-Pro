@@ -423,7 +423,7 @@ test('actual native-control templates opt out only for compact square display', 
   const rtcTemplate = parse(readFileSync(new URL('../src/components/rtcPlayer/index.vue', import.meta.url), 'utf8')).descriptor.template.content
   const rtcRender = compile(rtcTemplate)
   for (const compactStatus of [undefined, false, true]) {
-    const html = await renderToString(createSSRApp({ render: () => rtcRender({ compactStatus }, []) }))
+    const html = await renderToString(createSSRApp({ render: () => rtcRender({ compactStatus, hideControls: false, emitVideoSize: () => {} }, []) }))
     assert.equal(hasNativeControls(html), !compactStatus)
   }
   const camera = harness('components/CameraRtcPlayer.vue', { deviceId: 'controlled', socketUrl: 'ws://fixture', compactStatus: true }, { CameraRtcSession: class {}, parseCameraRtcTurnUrls: () => [] })

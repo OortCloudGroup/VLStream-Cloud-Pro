@@ -7,7 +7,7 @@
 
 <template>
   <div id="rtcPlayer">
-    <video id='webRtcPlayerBox' ref="videoElement" :controls="!compactStatus" autoplay style="text-align:left;">
+    <video id='webRtcPlayerBox' ref="videoElement" :controls="!compactStatus && !hideControls" autoplay style="text-align:left;" @loadedmetadata="emitVideoSize" @resize="emitVideoSize">
       Your browser is too old which doesn't support HTML5 video.
     </video>
   </div>
@@ -19,14 +19,14 @@ import { resolveZlmPlaybackUrl } from '@/utils/zlmPlaybackUrl';
 
 export default {
   name: 'rtcPlayer',
-  emits: ['status-change'],
+  emits: ['status-change', 'video-size'],
   data() {
     return {
       timer: null,
       webrtcPlayer: null
     };
   },
-  props: ['videoUrl', 'error', 'hasaudio', 'compactStatus'],
+  props: ['videoUrl', 'error', 'hasaudio', 'compactStatus', 'hideControls'],
   mounted () {
     let paramUrl = decodeURIComponent(this.$route.params.url)
     this.$nextTick(() =>{
@@ -95,6 +95,12 @@ export default {
         this.webrtcPlayer = null;
       }
 
+    },
+    emitVideoSize: function () {
+      const el = this.$refs.videoElement;
+      if (el && el.videoWidth > 0 && el.videoHeight > 0) {
+        this.$emit('video-size', { width: el.videoWidth, height: el.videoHeight });
+      }
     },
     eventcallbacK: function(type, message) {
       console.log("player 事件回调")

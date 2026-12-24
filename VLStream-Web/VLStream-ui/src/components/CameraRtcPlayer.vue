@@ -6,15 +6,15 @@
 -->
 
 <template>
-  <div ref="playerElement" class="camera-rtc-player" :class="{ 'is-compact-status': compactStatus }">
-    <video ref="videoElement" class="camera-rtc-video" :controls="false" autoplay muted playsinline @play="updateControls" @pause="updateControls" @volumechange="updateControls" />
+  <div ref="playerElement" class="camera-rtc-player" :class="{ 'is-compact-status': compactStatus, 'is-hide-controls': hideControls }">
+    <video ref="videoElement" class="camera-rtc-video" :controls="false" autoplay muted playsinline @play="updateControls" @pause="updateControls" @volumechange="updateControls" @loadedmetadata="emitVideoSize" @resize="emitVideoSize" />
     <div v-if="status.state !== 'playing'" class="camera-rtc-status" :class="`is-${status.state}`">
       <span v-if="compactStatus ? isConnecting : isPending" class="camera-rtc-spinner" />
       <span class="camera-rtc-message">{{ displayStatus }}</span>
       <el-button v-if="status.state === 'awaiting-playback' && !compactStatus" type="primary" size="small" @click="togglePlayback">{{ $tp('播放') }}</el-button>
       <el-button v-if="status.state === 'failed' && !compactStatus" type="primary" size="small" @click="retryNow"> {{ $tp('重新连接') }} </el-button>
     </div>
-    <div v-if="status.state === 'playing' && !compactStatus" class="camera-rtc-controls" role="group" :aria-label="$tp('播放控制')">
+    <div v-if="status.state === 'playing' && !compactStatus && !hideControls" class="camera-rtc-controls" role="group" :aria-label="$tp('播放控制')">
       <el-button size="small" @click="togglePlayback">{{ $tp(paused ? '播放' : '暂停') }}</el-button>
       <el-button size="small" @click="toggleMute">{{ $tp(muted ? '取消静音' : '静音') }}</el-button>
       <input class="camera-rtc-volume" type="range" min="0" max="1" step="0.05" :value="volume" :aria-label="$tp('音量')" @input="setVolume" />
@@ -34,9 +34,10 @@ const props = defineProps({
   disconnectGraceMs: { type: Number, default: 8000 },
   maxRetries: { type: Number, default: -1 },
   compactStatus: { type: Boolean, default: false },
+  hideControls: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['status-change', 'diagnostic'])
+const emit = defineEmits(['status-change', 'diagnostic', 'video-size'])
 const videoElement = ref(null)
 const playerElement = ref(null)
 const paused = ref(true)
@@ -62,6 +63,13 @@ function updateControls() {
   paused.value = videoElement.value.paused
   muted.value = videoElement.value.muted
   volume.value = videoElement.value.volume
+}
+
+function emitVideoSize() {
+  const el = videoElement.value
+  if (el && el.videoWidth > 0 && el.videoHeight > 0) {
+    emit('video-size', { width: el.videoWidth, height: el.videoHeight })
+  }
 }
 
 async function togglePlayback() {
@@ -159,7 +167,8 @@ onBeforeUnmount(() => {
   overflow: hidden;
   background: #000;
 }
-.camera-rtc-player.is-compact-status { min-height: 0; }
+.camera-rtc-player.is-compact-status,
+.camera-rtc-player.is-hide-controls { min-height: 0; }
 .is-compact-status .camera-rtc-status.is-failed { color: #fff; }
 
 .camera-rtc-video {

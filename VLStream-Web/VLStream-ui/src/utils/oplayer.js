@@ -9,8 +9,17 @@ import { cameraRtcIdFromUrl } from './squareCameraRtc.mjs'
 
 const OPLAYER_SCRIPT_URL = `${import.meta.env.BASE_URL}OPlayer.min.js`
 
-const cameraRtcSocketProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-export const CAMERA_RTC_SOCKET_URL = `${cameraRtcSocketProtocol}//vlstream.oortcloudsmart.com:2443/bus/camera-rtc`
+export const DEFAULT_CAMERA_RTC_SOCKET_URL = 'wss://vlstream.oortcloudsmart.com:2443/bus/camera-rtc'
+
+/** Resolve the CameraRTC signaling WebSocket endpoint, defaulting to TLS wss:// on port 2443. */
+export const resolveCameraRtcSocketUrl = (configuredUrl = '') => {
+  const candidate = String(configuredUrl || '').trim()
+  return candidate || DEFAULT_CAMERA_RTC_SOCKET_URL
+}
+
+export const CAMERA_RTC_SOCKET_URL = resolveCameraRtcSocketUrl(
+  import.meta.env?.VITE_CAMERA_RTC_SOCKET_URL
+)
 
 let oplayerScriptLoader = null
 
