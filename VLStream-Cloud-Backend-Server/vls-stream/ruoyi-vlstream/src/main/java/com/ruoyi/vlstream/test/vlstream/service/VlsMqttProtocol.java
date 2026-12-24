@@ -25,8 +25,12 @@ public final class VlsMqttProtocol {
 	public static final String FIRMWARE_DEPLOY = "firmwareDeploy";
 	public static final String AI_BIZ = "aiBiz";
 	public static final String MODEL_DEPLOY = "modelDeploy";
+	public static final String SMART_RULE = "smartRule";
 	public static final String FACE_EVENT = "faceEvent";
 	public static final String STRUCT_EVENT = "struct";
+
+	public static final int SMART_RULE_MAX_ENVELOPE_BYTES = 131072;
+	public static final int SMART_RULE_MAX_RULES_BYTES = 36000;
 
 	private static final String BUS_TOPIC_PREFIX = "vlstream/v2.2/dev/";
 	private static final String BUS_TOPIC_SUFFIX = "/bus";
