@@ -8,11 +8,18 @@
 
 package com.ruoyi.vlstream.test.vlstream.mapper;
 
+import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.ModelDispatchTask;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 /**
  * Model dispatch task mapper.
  */
 public interface VlsModelDispatchTaskMapper extends BaseMapper<ModelDispatchTask> {
+
+	@InterceptorIgnore(tenantLine = "true")
+	@Select("SELECT * FROM vls_model_dispatch_task WHERE request_id = #{requestId} AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1")
+	ModelDispatchTask selectByRequestIdIgnoreTenant(@Param("requestId") String requestId);
 }

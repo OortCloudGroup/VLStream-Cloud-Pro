@@ -11,6 +11,7 @@ package com.ruoyi.vlstream.test.vlstream.controller;
 import cn.dev33.satoken.annotation.SaIgnore;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
+import com.ruoyi.common.helper.TenantContextHolder;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.ModelDispatchTask;
 import com.ruoyi.vlstream.test.vlstream.service.ModelDispatchTaskService;
 import com.ruoyi.vlstream.test.vlstream.service.ModelDownloadSignatureService;
@@ -164,7 +165,7 @@ public class VlsModelDispatchController extends BladeController {
 		@RequestParam long expires,
 		@RequestParam String signature,
 		HttpServletResponse response) {
-		ModelDispatchTask task = taskService.getByRequestId(requestId);
+		ModelDispatchTask task = taskService.getByRequestIdCrossTenant(requestId);
 		if (task == null) {
 			writeError(response, HttpServletResponse.SC_NOT_FOUND, "Dispatch task not found");
 			return;
@@ -179,7 +180,11 @@ public class VlsModelDispatchController extends BladeController {
 			return;
 		}
 
+		String previousTenant = TenantContextHolder.getTenantId();
 		try {
+			if (StringUtils.isNotBlank(task.getTenantId())) {
+				TenantContextHolder.setTenantId(task.getTenantId());
+			}
 			taskService.markDownloadStarted(requestId);
 			String encodedFileName = URLEncoder.encode(task.getFileName(), "UTF-8").replace("+", "%20");
 			response.setStatus(HttpServletResponse.SC_OK);
@@ -197,6 +202,8 @@ public class VlsModelDispatchController extends BladeController {
 			if (!response.isCommitted()) {
 				writeError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Model download failed");
 			}
+		} finally {
+			TenantContextHolder.setTenantId(previousTenant);
 		}
 	}
 
@@ -206,7 +213,7 @@ public class VlsModelDispatchController extends BladeController {
 	public void downloadClasses(@PathVariable String requestId,
 		@RequestParam long expires, @RequestParam String signature,
 		HttpServletResponse response) {
-		ModelDispatchTask task = taskService.getByRequestId(requestId);
+		ModelDispatchTask task = taskService.getByRequestIdCrossTenant(requestId);
 		if (task == null) {
 			writeError(response, HttpServletResponse.SC_NOT_FOUND, "Dispatch task not found");
 			return;

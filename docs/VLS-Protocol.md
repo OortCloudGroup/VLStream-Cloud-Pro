@@ -1636,7 +1636,7 @@ modelDeploy表示模型文件及配套类别的部署与推理实例切换，不
 
 保存模型链路逐组合核验可信租户、模型及训练访问权、沿当前VLS联邦身份访问WVP设备详情的权限与在线状态，并要求所选保存模型具有原始PT和OM产物及配套类别文件；不扩展其他格式或协议设备支持。该链路保持设备详情既有兼容规则，尚无完整硬件、算法类型及后处理能力矩阵，不能据可提交推断实机兼容。旧单模型批次API的detect、aiInfer及Hi3519DV500/OM严格门禁仍保留，但不作为当前保存模型多选入口的新规则。完整跨芯片、运行时和算法类型矩阵及真实兼容性仍须板端联调。
 
-MQTT发布成功仅记PUBLISHED；RECEIVED仅表示设备已接收；平台完成模型HTTP传输记DOWNLOADED，均不计部署成功。回执必须匹配sourceMsgId、requestId和deviceId；只有code=200、errCode缺省或为0、status=SUCCESS且fileSha256和classFileSha256均与任务匹配才记SUCCESS。终态及进度采用条件更新，迟到发布/下载记录、乱序进度与重复终态不得回退已确认状态。单独传输异常、发布异常或下载有效期结束不证明设备失败，平台展示UNKNOWN/结果未确认，并保留原任务等待后续有效回执。
+MQTT发布成功仅记PUBLISHED；RECEIVED仅表示设备已接收；平台完成模型HTTP传输记DOWNLOADED，均不计部署成功。进度状态（RECEIVED/DOWNLOADING/DOWNLOADED/VERIFYING/DEPLOYING）允许非终态 `code=102/202`（兼容部分固件在 `102` 进度包携带非零 `errCode`）或无错误 `code=200`；`code` 缺失或 `>=400` 一律判 `FAILED`。回执必须匹配sourceMsgId、requestId和deviceId；只有code=200、errCode缺省或为0（极窄兼容 `1.0.2.85` 固件在 `errDetail` 为空时携带 `errCode=50003`，其他非零 `errCode` 仍判失败）、status=SUCCESS且fileSha256和classFileSha256均与任务匹配才记SUCCESS。终态及进度采用条件更新，迟到发布/下载记录、乱序进度与重复终态不得回退已确认状态。单独传输异常、发布异常或下载有效期结束不证明设备失败，平台展示UNKNOWN/结果未确认，并保留原任务等待后续有效回执。
 
 平台逐组合返回requestId、state、message和retryable，部分成功不计为全部成功。任务在MQTT发布前持久化；任务已存在时的异常、发布结果未确认或过期均不得自动重发。明确FAILED组合可由用户显式重试并使用新operationId；其余组合保持原任务。核实未知提交结果复用原operationId，不改为新的下发尝试。每次提交、恢复和查询重新校验模型及设备访问权；按设备锁串行发布，允许所选多个模型各建独立任务，不以另一模型尚未完成阻止后续发布。抽屉提交期间禁止关闭；提交前取消不写入，提交后关闭不撤销设备任务。同一页面重新打开相同设备可保留当前结果并只读刷新；刷新浏览器后的选择恢复未实现，可在设备详情核实持久任务。旧批次API的操作范围、重试次数和恢复规则不变。
 

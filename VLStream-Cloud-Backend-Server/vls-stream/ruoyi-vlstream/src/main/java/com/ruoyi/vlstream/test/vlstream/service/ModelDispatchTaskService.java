@@ -10,6 +10,7 @@ package com.ruoyi.vlstream.test.vlstream.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.ruoyi.common.helper.TenantContextHolder;
 import com.ruoyi.vlstream.test.vlstream.mapper.VlsModelDispatchTaskMapper;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.ModelDispatchTask;
 import org.apache.commons.lang3.StringUtils;
@@ -40,6 +41,13 @@ public class ModelDispatchTaskService {
 		return taskMapper.selectOne(new LambdaQueryWrapper<ModelDispatchTask>()
 			.eq(ModelDispatchTask::getRequestId, requestId)
 			.last("limit 1"));
+	}
+
+	public ModelDispatchTask getByRequestIdCrossTenant(String requestId) {
+		if (StringUtils.isBlank(requestId)) {
+			return null;
+		}
+		return taskMapper.selectByRequestIdIgnoreTenant(requestId);
 	}
 
 	public List<ModelDispatchTask> listRecent(String deviceId, String dispatchStatus, int limit) {
@@ -127,52 +135,66 @@ public class ModelDispatchTaskService {
 
 	public boolean applyHardwareReply(String sourceMsgId, String requestId, String deviceId,
 		String status, String fileSha256, String classFileSha256, String message, String rawPayload) {
-		ModelDispatchTask task = getByRequestId(requestId);
-		if (task == null
-			|| !StringUtils.equals(task.getMqttMessageId(), sourceMsgId)
-			|| !StringUtils.equals(task.getDeviceId(), deviceId)) {
-			return false;
-		}
+		for (int attempt = 0; attempt < 3; attempt++) {
+			ModelDispatchTask task = getByRequestIdCrossTenant(requestId);
+			if (task == null
+				|| !StringUtils.equals(task.getMqttMessageId(), sourceMsgId)
+				|| !StringUtils.equals(task.getDeviceId(), deviceId)) {
+				return false;
+			}
 
-		String normalizedStatus = normalizeHardwareStatus(status);
-		if (normalizedStatus == null) {
-			return false;
+			String effectiveStatus = normalizeHardwareStatus(status);
+			if (effectiveStatus == null) {
+				return false;
+			}
+			String effectiveMessage = message;
+			if ("SUCCESS".equals(effectiveStatus)
+				&& !StringUtils.equalsIgnoreCase(task.getSha256(), StringUtils.trimToEmpty(fileSha256))) {
+				effectiveStatus = "FAILED";
+				effectiveMessage = "Device model SHA-256 mismatch: expected=" + task.getSha256()
+					+ ", actual=" + StringUtils.defaultIfBlank(fileSha256, "empty");
+			}
+			if ("SUCCESS".equals(effectiveStatus) && StringUtils.isNotBlank(task.getClassFileSha256())
+				&& !StringUtils.equalsIgnoreCase(task.getClassFileSha256(), StringUtils.trimToEmpty(classFileSha256))) {
+				effectiveStatus = "FAILED";
+				effectiveMessage = "Device class file SHA-256 mismatch or missing";
+			}
+			if (!canApplyHardwareStatus(task.getDispatchStatus(), effectiveStatus)) {
+				return true;
+			}
+			if ("SUCCESS".equals(task.getDispatchStatus()) || "FAILED".equals(task.getDispatchStatus())) return true;
+			Date now = new Date();
+			LambdaUpdateWrapper<ModelDispatchTask> update = new LambdaUpdateWrapper<ModelDispatchTask>()
+				.eq(ModelDispatchTask::getRequestId, requestId)
+				.eq(ModelDispatchTask::getDispatchStatus, task.getDispatchStatus())
+				.set(ModelDispatchTask::getDispatchStatus, effectiveStatus)
+				.set(ModelDispatchTask::getLastReplyAt, now)
+				.set(ModelDispatchTask::getReplyPayload, StringUtils.abbreviate(rawPayload, 8000))
+				.set(ModelDispatchTask::getFailureReason,
+					"FAILED".equals(effectiveStatus) ? StringUtils.abbreviate(effectiveMessage, 2000) : null);
+			if ("FAILED".equals(effectiveStatus)) {
+				update.ne(ModelDispatchTask::getDispatchStatus, "SUCCESS");
+			} else if ("SUCCESS".equals(effectiveStatus)) {
+				update.ne(ModelDispatchTask::getDispatchStatus, "FAILED");
+			} else {
+				update.notIn(ModelDispatchTask::getDispatchStatus, "SUCCESS", "FAILED");
+			}
+			if ("SUCCESS".equals(effectiveStatus)) {
+				update.set(ModelDispatchTask::getDeployedAt, now);
+			}
+			String previousTenant = TenantContextHolder.getTenantId();
+			try {
+				if (StringUtils.isNotBlank(task.getTenantId())) {
+					TenantContextHolder.setTenantId(task.getTenantId());
+				}
+				if (taskMapper.update(null, update) > 0) {
+					return true;
+				}
+			} finally {
+				TenantContextHolder.setTenantId(previousTenant);
+			}
 		}
-		if ("SUCCESS".equals(normalizedStatus)
-			&& !StringUtils.equalsIgnoreCase(task.getSha256(), StringUtils.trimToEmpty(fileSha256))) {
-			normalizedStatus = "FAILED";
-			message = "Device model SHA-256 mismatch: expected=" + task.getSha256()
-				+ ", actual=" + StringUtils.defaultIfBlank(fileSha256, "empty");
-		}
-		if ("SUCCESS".equals(normalizedStatus) && StringUtils.isNotBlank(task.getClassFileSha256())
-			&& !StringUtils.equalsIgnoreCase(task.getClassFileSha256(), StringUtils.trimToEmpty(classFileSha256))) {
-			normalizedStatus = "FAILED";
-			message = "Device class file SHA-256 mismatch or missing";
-		}
-		if (!canApplyHardwareStatus(task.getDispatchStatus(), normalizedStatus)) {
-			return true;
-		}
-        if ("SUCCESS".equals(task.getDispatchStatus()) || "FAILED".equals(task.getDispatchStatus())) return true;
-		Date now = new Date();
-		LambdaUpdateWrapper<ModelDispatchTask> update = new LambdaUpdateWrapper<ModelDispatchTask>()
-			.eq(ModelDispatchTask::getRequestId, requestId)
-			.eq(ModelDispatchTask::getDispatchStatus, task.getDispatchStatus())
-			.set(ModelDispatchTask::getDispatchStatus, normalizedStatus)
-			.set(ModelDispatchTask::getLastReplyAt, now)
-			.set(ModelDispatchTask::getReplyPayload, StringUtils.abbreviate(rawPayload, 8000))
-			.set(ModelDispatchTask::getFailureReason,
-				"FAILED".equals(normalizedStatus) ? StringUtils.abbreviate(message, 2000) : null);
-		if ("FAILED".equals(normalizedStatus)) {
-			update.ne(ModelDispatchTask::getDispatchStatus, "SUCCESS");
-		} else if ("SUCCESS".equals(normalizedStatus)) {
-			update.ne(ModelDispatchTask::getDispatchStatus, "FAILED");
-		} else {
-			update.notIn(ModelDispatchTask::getDispatchStatus, "SUCCESS", "FAILED");
-		}
-		if ("SUCCESS".equals(normalizedStatus)) {
-			update.set(ModelDispatchTask::getDeployedAt, now);
-		}
-		return taskMapper.update(null, update) > 0;
+		return false;
 	}
 
 	private void updateStatus(String requestId, String status, String failureReason, String replyPayload,

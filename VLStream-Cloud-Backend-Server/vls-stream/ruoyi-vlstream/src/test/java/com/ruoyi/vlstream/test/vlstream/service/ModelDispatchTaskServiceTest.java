@@ -12,9 +12,11 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.ruoyi.common.helper.TenantContextHolder;
 import com.ruoyi.vlstream.test.vlstream.mapper.VlsModelDispatchTaskMapper;
 import com.ruoyi.vlstream.test.vlstream.pojo.entity.ModelDispatchTask;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -22,7 +24,9 @@ import org.mockito.ArgumentCaptor;
 
 import java.lang.reflect.Field;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -48,12 +52,19 @@ class ModelDispatchTaskServiceTest {
 		setField(taskService, "taskMapper", taskMapper);
 
 		task = new ModelDispatchTask();
+		task.setTenantId("tenant-a");
 		task.setRequestId("request-1");
 		task.setMqttMessageId("mqtt-1");
 		task.setDeviceId("CAM-1");
 		task.setSha256("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
 		task.setDispatchStatus("DEPLOYING");
 		when(taskMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(task);
+		when(taskMapper.selectByRequestIdIgnoreTenant("request-1")).thenReturn(task);
+	}
+
+	@AfterEach
+	void tearDown() {
+		TenantContextHolder.clear();
 	}
 
 	@Test
@@ -102,6 +113,26 @@ class ModelDispatchTaskServiceTest {
 		ArgumentCaptor<LambdaUpdateWrapper<ModelDispatchTask>> captor = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
 		verify(taskMapper).update(isNull(), captor.capture());
 		assertTrue(captor.getValue().getParamNameValuePairs().containsValue("SUCCESS"));
+	}
+
+	@Test
+	void restoresTaskTenantDuringHardwareReplyUpdateAndRestoresCallerContext() {
+		for (String prior : new String[]{null, "other-tenant"}) {
+			TenantContextHolder.setTenantId(prior);
+			when(taskMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenAnswer(invocation -> {
+				assertEquals("tenant-a", TenantContextHolder.getTenantId());
+				return 1;
+			});
+
+			assertTrue(taskService.applyHardwareReply(
+				"mqtt-1", "request-1", "CAM-1", "SUCCESS",
+				task.getSha256(), "done", "{}"));
+			if (prior == null) {
+				assertNull(TenantContextHolder.getTenantId());
+			} else {
+				assertEquals(prior, TenantContextHolder.getTenantId());
+			}
+		}
 	}
 
 	private void setField(Object target, String name, Object value) throws Exception {

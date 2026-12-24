@@ -20,6 +20,8 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class ModelDeployReplyMqttMessageHandler implements VlsMqttMessageHandler {
 
+	private static final int COMPAT_FIRMWARE_DEPLOY_ERR_CODE = 50003;
+
 	private final ModelDispatchTaskService taskService;
 
 	@Override
@@ -35,11 +37,7 @@ public class ModelDeployReplyMqttMessageHandler implements VlsMqttMessageHandler
 		String sourceMsgId = reply == null ? null : reply.getStr("sourceMsgId");
 		String requestId = bizData == null ? null : bizData.getStr("requestId");
 		String deviceId = envelope.getStr("deviceId");
-		String status = bizData == null ? null : bizData.getStr("status");
-        if (reply != null && (reply.getInt("code") == null || reply.getInt("code") != 200
-            || (reply.getInt("errCode") != null && reply.getInt("errCode") != 0))) {
-            status = "FAILED";
-        }
+		String status = resolveReplyStatus(reply, bizData == null ? null : bizData.getStr("status"));
 		String fileSha256 = bizData == null ? null : bizData.getStr("fileSha256");
 		String classFileSha256 = bizData == null ? null : bizData.getStr("classFileSha256");
 		String message = reply == null ? null : reply.getStr("msg");
@@ -57,5 +55,50 @@ public class ModelDeployReplyMqttMessageHandler implements VlsMqttMessageHandler
 				sourceMsgId, requestId, deviceId);
 		}
 		return null;
+	}
+
+	private String resolveReplyStatus(JSONObject reply, String rawStatus) {
+		if (reply == null) {
+			return null;
+		}
+		String normalized = StringUtils.upperCase(StringUtils.trimToEmpty(rawStatus));
+		Integer code = reply.getInt("code");
+		Integer errCode = reply.getInt("errCode");
+		String errDetail = reply.getStr("errDetail");
+		boolean hasErrCode = errCode != null && errCode != 0;
+		boolean compatSuccessErrCode = Integer.valueOf(COMPAT_FIRMWARE_DEPLOY_ERR_CODE).equals(errCode)
+			&& StringUtils.isBlank(errDetail);
+		if (code == null || code >= 400) {
+			return "FAILED";
+		}
+		if ("FAILED".equals(normalized)) {
+			return "FAILED";
+		}
+		if ("SUCCESS".equals(normalized)) {
+			return Integer.valueOf(200).equals(code) && (!hasErrCode || compatSuccessErrCode) ? "SUCCESS" : "FAILED";
+		}
+		if (isProgressStatus(normalized)) {
+			if (Integer.valueOf(102).equals(code) || Integer.valueOf(202).equals(code)) {
+				return normalized;
+			}
+			if (Integer.valueOf(200).equals(code) && !hasErrCode) {
+				return normalized;
+			}
+			return "FAILED";
+		}
+		return normalized;
+	}
+
+	private boolean isProgressStatus(String status) {
+		switch (status) {
+			case "RECEIVED":
+			case "DOWNLOADING":
+			case "DOWNLOADED":
+			case "VERIFYING":
+			case "DEPLOYING":
+				return true;
+			default:
+				return false;
+		}
 	}
 }
