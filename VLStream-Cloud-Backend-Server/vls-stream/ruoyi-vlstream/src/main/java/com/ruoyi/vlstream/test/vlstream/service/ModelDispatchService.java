@@ -82,9 +82,12 @@ public class ModelDispatchService {
             return dispatchLocks.run("device:" + dispatchAccess.tenant() + ":" + deviceId, () -> {
                 DeviceInfo authorized = dispatchAccess.requireDevice(deviceId, "om", false);
                 if (taskService.getByRequestId(requestId) != null) return requestId;
+                taskService.requireNoInFlightDeployment(deviceId);
                 return dispatchToDevice(model.getAlgorithmId(), snapshot, "om", path, metadata, classes, authorized,
                     deploymentFileName(model.getModelName(), "om", metadata.getFileName()), requestId, false);
             });
+        } catch (ServiceException ex) {
+            throw ex;
         } catch (Exception ex) {
             throw new ServiceException("模型下发失败：" + rootMessage(ex));
         }

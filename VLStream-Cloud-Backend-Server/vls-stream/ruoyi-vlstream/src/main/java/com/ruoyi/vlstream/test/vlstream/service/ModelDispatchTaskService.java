@@ -81,6 +81,44 @@ public class ModelDispatchTaskService {
         if (count != null && count > 0) throw new com.ruoyi.common.exception.ServiceException("设备存在进行中或结果未确认的模型任务，请先核实");
     }
 
+    public ModelDispatchTask findInFlightTask(String deviceId) {
+        if (StringUtils.isBlank(deviceId)) {
+            return null;
+        }
+        long nowSeconds = System.currentTimeMillis() / 1000L;
+        return taskMapper.selectOne(new LambdaQueryWrapper<ModelDispatchTask>()
+            .eq(ModelDispatchTask::getDeviceId, deviceId)
+            .notIn(ModelDispatchTask::getDispatchStatus, "SUCCESS", "FAILED")
+            .and(w -> w.isNull(ModelDispatchTask::getDownloadExpiresAt)
+                .or().ge(ModelDispatchTask::getDownloadExpiresAt, nowSeconds))
+            .orderByDesc(ModelDispatchTask::getCreateTime)
+            .last("limit 1"));
+    }
+
+    public void requireNoInFlightDeployment(String deviceId) {
+        ModelDispatchTask active = findInFlightTask(deviceId);
+        if (active != null) {
+            throw new com.ruoyi.common.exception.ServiceException("设备正在下发或安装「"
+                + StringUtils.defaultIfBlank(active.getFileName(), "模型")
+                + "」（当前状态：" + statusLabel(active.getDispatchStatus())
+                + "），请等待当前任务完成后再操作，避免并发下发导致设备异常");
+        }
+    }
+
+    private String statusLabel(String status) {
+        switch (StringUtils.upperCase(StringUtils.trimToEmpty(status))) {
+            case "CREATED": return "等待发送";
+            case "PUBLISHED": return "已下发指令";
+            case "RECEIVED": return "设备已接收";
+            case "DOWNLOADING": return "正在下载";
+            case "DOWNLOADED": return "下载完成，等待安装";
+            case "VERIFYING": return "正在校验";
+            case "DEPLOYING": return "正在安装激活";
+            case "UNKNOWN": return "结果待确认";
+            default: return "处理中";
+        }
+    }
+
 	public boolean applyHardwareReply(String sourceMsgId, String requestId, String deviceId,
 									 String status, String fileSha256,
 									 String message, String rawPayload) {

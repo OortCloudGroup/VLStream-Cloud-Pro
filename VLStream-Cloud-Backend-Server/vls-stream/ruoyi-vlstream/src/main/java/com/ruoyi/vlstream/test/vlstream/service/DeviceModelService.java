@@ -3,8 +3,8 @@ package com.ruoyi.vlstream.test.vlstream.service;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import com.ruoyi.common.exception.ServiceException;
-import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.util.UUID;
@@ -16,11 +16,27 @@ import java.util.concurrent.TimeoutException;
 
 /** Device inventory is read from hardware, never inferred from dispatch records. */
 @Service
-@RequiredArgsConstructor
 public class DeviceModelService {
     private final ModelDispatchAccess access;
     private final VlsMqttBusService bus;
     private final DeviceModelReplyHandler replies;
+    private final ModelDispatchTaskService taskService;
+    private final ModelDispatchLocks locks;
+
+    DeviceModelService(ModelDispatchAccess access, VlsMqttBusService bus, DeviceModelReplyHandler replies) {
+        this(access, bus, replies, null, null);
+    }
+
+    @Autowired
+    public DeviceModelService(ModelDispatchAccess access, VlsMqttBusService bus, DeviceModelReplyHandler replies,
+        @Autowired(required = false) ModelDispatchTaskService taskService,
+        @Autowired(required = false) ModelDispatchLocks locks) {
+        this.access = access;
+        this.bus = bus;
+        this.replies = replies;
+        this.taskService = taskService;
+        this.locks = locks;
+    }
 
     public JSONArray query(String deviceId) {
         JSONObject data = execute(deviceId, "modelQuery", new JSONObject());
@@ -48,9 +64,21 @@ public class DeviceModelService {
 
     public void delete(String deviceId, String modelId) {
         if (StringUtils.isBlank(modelId) || modelId.length() > 128) throw new ServiceException("模型 ID 无效");
-        JSONObject data = execute(deviceId, "modelDelete", new JSONObject().set("modelId", modelId));
-        if (!modelId.equals(data.getStr("modelId")) || !"SUCCESS".equals(data.getStr("status"))) {
-            throw new ServiceException("设备未确认模型删除完成，请刷新列表核实");
+        access.requireOwnedOnlineDevice(deviceId);
+        Runnable work = () -> {
+            if (taskService != null) taskService.requireNoInFlightDeployment(deviceId);
+            JSONObject data = execute(deviceId, "modelDelete", new JSONObject().set("modelId", modelId));
+            if (!modelId.equals(data.getStr("modelId")) || !"SUCCESS".equals(data.getStr("status"))) {
+                throw new ServiceException("设备未确认模型删除完成，请刷新列表核实");
+            }
+        };
+        if (locks != null) {
+            locks.run("device:" + access.tenant() + ":" + deviceId, () -> {
+                work.run();
+                return null;
+            });
+        } else {
+            work.run();
         }
     }
 

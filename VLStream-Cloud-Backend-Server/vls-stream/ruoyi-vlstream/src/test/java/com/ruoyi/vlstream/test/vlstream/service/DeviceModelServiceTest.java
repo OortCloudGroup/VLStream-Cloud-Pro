@@ -112,4 +112,25 @@ class DeviceModelServiceTest {
         replies.handle(envelope, "");
         assertFalse(future.isDone());
     }
+
+    @Test void deleteIsBlockedDuringInFlightDeploymentOrConcurrentDeviceLockWhileQueryStaysAllowed() {
+        ModelDispatchTaskService taskService = mock(ModelDispatchTaskService.class);
+        ModelDispatchLocks locks = mock(ModelDispatchLocks.class);
+        when(access.tenant()).thenReturn("tenant-a");
+        when(locks.run(eq("device:tenant-a:CAM-1"), any())).thenAnswer(call -> ((java.util.function.Supplier<?>) call.getArgument(1)).get());
+        DeviceModelService guarded = new DeviceModelService(access, bus, replies, taskService, locks);
+
+        doThrow(new ServiceException("设备正在下发或安装")).when(taskService).requireNoInFlightDeployment("CAM-1");
+        assertThrows(ServiceException.class, () -> guarded.delete("CAM-1", "m1"));
+        verifyNoInteractions(bus);
+
+        reply(new JSONObject().set("models", new JSONArray()), 200);
+        assertTrue(guarded.query("CAM-1").isEmpty());
+
+        clearInvocations(bus);
+        doNothing().when(taskService).requireNoInFlightDeployment("CAM-1");
+        doThrow(new ServiceException("该批次或设备正在处理")).when(locks).run(eq("device:tenant-a:CAM-1"), any());
+        assertThrows(ServiceException.class, () -> guarded.delete("CAM-1", "m1"));
+        verifyNoInteractions(bus);
+    }
 }

@@ -217,24 +217,29 @@ class ModelDispatchServiceTest {
     }
 
     @Test
-    void devicePickerCanSubmitSeveralSavedModelsWithoutTheBatchActiveTaskGate() throws Exception {
+    void savedModelDispatchBlocksConcurrentDeploymentWhileDeviceHasInFlightTask() throws Exception {
         properties.setSigningSecret("test-signing-secret");
         when(wvpDeviceResolver.resolveOnline("CAM-A")).thenReturn(wvpDevice(101L, "CAM-A"));
         when(artifactService.resolvePath(any(AlgorithmTraining.class), eq("om"))).thenReturn("/saved/best.om");
         when(artifactService.inspect("/saved/best.om")).thenReturn(
             new RemoteModelArtifactService.ArtifactMetadata("best.om", 10L, repeat("a", 64)));
         when(signatureService.sign(any(), anyLong())).thenReturn("signature");
-        org.mockito.Mockito.doThrow(new ServiceException("active batch task")).when(taskService).requireNoActiveTask("CAM-A");
-        for (long id : new long[] {9001L, 9002L}) {
-            AlgorithmModel model = new AlgorithmModel();
-            model.setId(id); model.setAlgorithmId(1L); model.setTrainingId(id); model.setTenantId("000000");
-            model.setModelName("saved-" + id); model.setModelPath("/saved/best.pt"); model.setOmModelOutputPath("/saved/best.om");
-            when(modelService.getById(id)).thenReturn(model);
-            org.junit.jupiter.api.Assertions.assertNotNull(service.dispatchModel(id, "CAM-A"));
-        }
-        verify(taskService, org.mockito.Mockito.never()).requireNoActiveTask(any());
-        verify(taskService, org.mockito.Mockito.times(2)).create(any(ModelDispatchTask.class));
-        verify(mqttService, org.mockito.Mockito.times(2)).publish(eq("vlstream/v2.2/dev/CAM-A/bus"), any());
+        AlgorithmModel model = new AlgorithmModel();
+        model.setId(9001L); model.setAlgorithmId(1L); model.setTrainingId(9001L); model.setTenantId("000000");
+        model.setModelName("saved-9001"); model.setModelPath("/saved/best.pt"); model.setOmModelOutputPath("/saved/best.om");
+        when(modelService.getById(9001L)).thenReturn(model);
+
+        org.mockito.Mockito.doThrow(new ServiceException("设备正在下发或安装"))
+            .when(taskService).requireNoInFlightDeployment("CAM-A");
+        assertThrows(ServiceException.class, () -> service.dispatchModel(9001L, "CAM-A"));
+        verify(taskService, org.mockito.Mockito.never()).create(any(ModelDispatchTask.class));
+        org.mockito.Mockito.verifyNoInteractions(mqttService);
+
+        org.mockito.Mockito.doNothing().when(taskService).requireNoInFlightDeployment("CAM-A");
+        org.junit.jupiter.api.Assertions.assertNotNull(service.dispatchModel(9001L, "CAM-A"));
+        verify(taskService, org.mockito.Mockito.times(2)).requireNoInFlightDeployment("CAM-A");
+        verify(taskService, org.mockito.Mockito.times(1)).create(any(ModelDispatchTask.class));
+        verify(mqttService, org.mockito.Mockito.times(1)).publish(eq("vlstream/v2.2/dev/CAM-A/bus"), any());
         ModelDispatchAccess access = (ModelDispatchAccess) getField(service, "dispatchAccess");
         verify(access, org.mockito.Mockito.times(2)).requireDevice("CAM-A", "om", false);
     }
@@ -262,6 +267,8 @@ class ModelDispatchServiceTest {
         }).when(taskService).create(any());
         when(taskService.getByRequestId(any())).thenAnswer(call -> persisted.get(call.getArgument(0)));
         assertEquals("stable-request", service.dispatchSavedModel(9001L, "CAM-A", "stable-request"));
+        org.mockito.Mockito.doThrow(new ServiceException("设备正在下发或安装"))
+            .when(taskService).requireNoInFlightDeployment("CAM-A");
         assertEquals("stable-request", service.dispatchSavedModel(9001L, "CAM-A", "stable-request"));
         verify(taskService).create(any());
         verify(mqttService).publish(eq("vlstream/v2.2/dev/CAM-A/bus"), any());
