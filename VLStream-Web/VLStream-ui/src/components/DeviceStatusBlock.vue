@@ -1,6 +1,6 @@
 <template>
-  <section v-if="tiles.length" class="dsb-section" :aria-label="$tp('实时运行状态')">
-    <div v-if="showTitle" class="dsb-heading">{{ $tp('实时运行状态') }}</div>
+  <section v-if="tiles.length" class="dsb-section" :class="{ 'is-strip': variant === 'strip' }" :aria-label="$tp('实时运行状态')">
+    <div v-if="showTitle && variant !== 'strip'" class="dsb-heading">{{ $tp('实时运行状态') }}</div>
     <div class="dsb-grid" :style="gridStyle">
       <div
         v-for="tile in tiles"
@@ -26,7 +26,8 @@ defineOptions({ name: 'DeviceStatusBlock' })
 
 const props = defineProps({
   tiles: { type: Array, default: () => [] },
-  showTitle: { type: Boolean, default: true }
+  showTitle: { type: Boolean, default: true },
+  variant: { type: String, default: 'cards' }
 })
 
 const gridStyle = computed(() => {
@@ -156,15 +157,97 @@ const gridStyle = computed(() => {
   text-overflow: ellipsis;
 }
 
+.dsb-section.is-strip {
+  gap: 0;
+}
+
+.dsb-section.is-strip .dsb-grid {
+  gap: 0;
+  background: #fafbfd;
+  border-top: 1px solid #eef2f7;
+  border-bottom: 1px solid #e6ecf5;
+}
+
+.dsb-section.is-strip .dsb-tile {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 12px 18px;
+  gap: 3px;
+}
+
+.dsb-section.is-strip .dsb-tile:hover {
+  background: #f5f8fc;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.dsb-section.is-strip .dsb-tile:not(:first-child) {
+  border-left: 1px solid #eaeff6;
+}
+
+.dsb-section.is-strip .dsb-tile.is-online {
+  background: transparent;
+}
+
+.dsb-section.is-strip .dsb-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #64748b;
+}
+
+.dsb-section.is-strip .dsb-value-row {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.dsb-section.is-strip .dsb-subtext {
+  font-size: 11.5px;
+  color: #8a94a6;
+}
+
 @media (max-width: 1180px) {
   .dsb-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
+@media (max-width: 960px) {
+  .dsb-section.is-strip .dsb-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .dsb-section.is-strip .dsb-tile:nth-child(3n + 1) {
+    border-left: 0;
+  }
+
+  .dsb-section.is-strip .dsb-tile:nth-child(n + 4) {
+    border-top: 1px solid #eaeff6;
+  }
+}
+
 @media (max-width: 720px) {
   .dsb-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dsb-section.is-strip .dsb-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dsb-section.is-strip .dsb-tile:nth-child(3n + 1) {
+    border-left: 1px solid #eaeff6;
+  }
+
+  .dsb-section.is-strip .dsb-tile:nth-child(2n + 1) {
+    border-left: 0;
+  }
+
+  .dsb-section.is-strip .dsb-tile:nth-child(n + 3) {
+    border-top: 1px solid #eaeff6;
   }
 }
 </style>

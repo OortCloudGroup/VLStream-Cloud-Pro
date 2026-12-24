@@ -1,6 +1,129 @@
 <template>
-  <div class="udd-root" :class="`is-${mode}`">
-    <!-- Identity & Blueprint Model Header -->
+  <div class="udd-root" :class="[`is-${mode}`, { 'is-grouped-drawer': isGroupedDrawer }]">
+    <!-- Grouped Drawer Unified 2-Row Header + Hairline KPI Strip -->
+    <template v-if="isGroupedDrawer">
+      <header class="udd-drawer-top">
+        <div class="udd-drawer-head">
+          <div class="udd-drawer-id-wrap">
+            <div class="udd-drawer-badge" aria-hidden="true">
+              <Camera v-if="isVideoSurface && !isSubDevice" :size="18" :stroke-width="1.8" />
+              <Cpu v-else :size="18" :stroke-width="1.8" />
+            </div>
+            <div class="udd-drawer-meta">
+              <div class="udd-drawer-title-row">
+                <h2 class="udd-drawer-title" :title="displayName">{{ displayName }}</h2>
+                <code class="udd-drawer-id">{{ activeDeviceId || '-' }}</code>
+                <span class="udd-online-pill" :class="onlinePillTone">
+                  <span class="udd-online-dot" aria-hidden="true" />
+                  {{ onlinePillLabel }}
+                </span>
+                <span class="udd-role-tag">{{ rolePillLabel }}</span>
+              </div>
+              <div class="udd-drawer-model-row">
+                <template v-if="isBound && boundProduct?.id">
+                  <span class="udd-model-label">{{ $tp('模型') }}：</span>
+                  <span class="udd-model-name">{{ boundProduct.name || boundProduct.productKey }}</span>
+                  <span
+                    class="udd-version-chip"
+                    :class="modelState === 'PUBLISHED' ? 'is-published' : 'is-draft'"
+                  >
+                    {{ modelState === 'PUBLISHED' ? `v${modelVersion}` : `${$tp('草稿')} v${modelVersion}` }}
+                  </span>
+                  <span class="udd-dot-sep" aria-hidden="true">·</span>
+                  <button type="button" class="udd-text-link" @click="openModelEditor">{{ $tp('编辑模型') }}</button>
+                  <template v-if="canEditModelBinding">
+                    <span class="udd-dot-sep" aria-hidden="true">·</span>
+                    <button type="button" class="udd-text-link" @click="bindDialogVisible = true">{{ $tp('更换模型') }}</button>
+                  </template>
+                </template>
+                <template v-else>
+                  <span class="udd-unbound-inline">{{ $tp('未关联设备模型') }}</span>
+                  <button
+                    v-if="canEditModelBinding"
+                    type="button"
+                    class="udd-text-link"
+                    @click="bindDialogVisible = true"
+                  >
+                    {{ $tp('关联设备模型') }}
+                  </button>
+                </template>
+              </div>
+            </div>
+          </div>
+
+          <div class="udd-drawer-actions">
+            <button
+              type="button"
+              class="udd-btn-ghost"
+              :disabled="loading"
+              @click="emit('refresh')"
+            >
+              <RefreshCw :size="14" :class="{ 'udd-spin': loading }" />
+              <span>{{ $tp('刷新') }}</span>
+            </button>
+            <button
+              v-if="isBound && activeDeviceId"
+              type="button"
+              class="udd-btn-ghost"
+              @click="emit('open-full-page', activeDeviceId)"
+            >
+              <span>{{ $tp('完整台账页') }}</span>
+              <ExternalLink :size="13" />
+            </button>
+            <button
+              v-if="canDetach && isSubDevice"
+              type="button"
+              class="udd-btn-ghost is-danger"
+              :disabled="detaching"
+              @click="emit('detach', activeDeviceId)"
+            >
+              {{ $tp('解绑') }}
+            </button>
+            <span class="udd-action-vdiv" aria-hidden="true" />
+            <button
+              type="button"
+              class="udd-icon-close"
+              :aria-label="$tp('关闭')"
+              @click="emit('close')"
+            >
+              <X :size="16" />
+            </button>
+          </div>
+        </div>
+
+        <div v-if="showSwitcher" class="udd-drawer-switcher" role="tablist" :aria-label="$tp('主子设备切换')">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="switcherMainActive"
+            class="udd-switch-chip"
+            :class="{ 'is-active': switcherMainActive }"
+            @click="emit('select-device', switcherMainTargetId)"
+          >
+            <span>{{ switcherMainLabel }}</span>
+          </button>
+          <button
+            v-for="sub in switcherSubItems"
+            :key="sub.deviceId"
+            type="button"
+            role="tab"
+            :aria-selected="sub.deviceId === activeDeviceId"
+            class="udd-switch-chip"
+            :class="{ 'is-active': sub.deviceId === activeDeviceId }"
+            :title="`${$tp('子设备')}: ${sub.deviceName || sub.deviceId}`"
+            @click="emit('select-device', sub.deviceId)"
+          >
+            <span class="udd-pill-dot" :class="subDotClass(sub.onlineStatus)" aria-hidden="true" />
+            <span class="udd-pill-text">{{ $tp('子设备') }}: {{ sub.deviceName || sub.deviceId }}</span>
+          </button>
+        </div>
+
+        <DeviceStatusBlock :tiles="statusTiles" :show-title="false" variant="strip" />
+      </header>
+    </template>
+
+    <!-- Default Identity & Blueprint Model Header (Page & Modal Modes) -->
+    <template v-else>
     <div class="udd-identity-card">
       <div v-if="mode === 'page'" class="udd-breadcrumb-row">
         <button type="button" class="udd-back-link" @click="emit('back')">
@@ -78,7 +201,7 @@
             <span>{{ $tp('刷新') }}</span>
           </el-button>
           <el-button
-            v-if="mode === 'modal' && isBound && activeDeviceId"
+            v-if="(mode === 'modal' || mode === 'drawer') && isBound && activeDeviceId"
             class="udd-outline-btn"
             size="small"
             @click="emit('open-full-page', activeDeviceId)"
@@ -126,24 +249,80 @@
         <span class="udd-pill-dot" :class="subDotClass(sub.onlineStatus)" aria-hidden="true" />
         <span class="udd-pill-text">{{ $tp('子设备') }}: {{ sub.deviceName || sub.deviceId }}</span>
       </button>
-
-      <button
-        v-if="showMountButton"
-        type="button"
-        class="udd-pill is-add"
-        @click="emit('open-sub-manager')"
-      >
-        <el-icon><Plus /></el-icon>
-        <span>{{ $tp('挂载子设备') }}</span>
-      </button>
     </div>
 
     <!-- Dedicated 5-Tile Runtime Status Block -->
     <DeviceStatusBlock :tiles="statusTiles" :show-title="true" />
+    </template>
 
-    <!-- 4 Blueprint-Aligned Runtime Tabs -->
-    <div class="udd-work-card">
-      <div class="pro-underline-tabs udd-tabs" role="tablist">
+    <!-- Workspace Shell: Left Grouped Rail in Drawer Mode, Card Tabs in Page/Modal Mode -->
+    <div :class="isGroupedDrawer ? 'udd-drawer-shell' : 'udd-work-card'">
+      <nav v-if="isGroupedDrawer" class="udd-nav-rail" :aria-label="$tp('高级功能导航')">
+        <div class="udd-nav-group">
+          <div class="udd-nav-group-label">{{ $tp('运行状态') }}</div>
+          <button
+            type="button"
+            class="udd-nav-item"
+            :class="{ 'is-active': activeTab === 'status' && statusSubTab === 'properties' }"
+            @click="selectRailItem('status', 'properties')"
+          >
+            <Activity :size="15" class="udd-nav-ico" />
+            <span class="udd-nav-text">{{ $tp('实时属性') }}</span>
+            <span class="udd-nav-badge">{{ propertyRows.length }}</span>
+          </button>
+          <button
+            type="button"
+            class="udd-nav-item"
+            :class="{ 'is-active': activeTab === 'status' && statusSubTab === 'shadow' }"
+            @click="selectRailItem('status', 'shadow')"
+          >
+            <Layers :size="15" class="udd-nav-ico" />
+            <span class="udd-nav-text">{{ $tp('状态影子') }}</span>
+            <span v-if="deltaCount > 0" class="udd-nav-badge is-amber">{{ deltaCount }}</span>
+          </button>
+        </div>
+
+        <div class="udd-nav-group">
+          <div class="udd-nav-group-label">{{ $tp('设备控制') }}</div>
+          <button
+            v-if="hasControlExtra"
+            type="button"
+            class="udd-nav-item"
+            :class="{ 'is-active': activeTab === 'control' && controlSubTab === 'smart' }"
+            @click="selectRailItem('control', 'smart')"
+          >
+            <ShieldCheck :size="15" class="udd-nav-ico" />
+            <span class="udd-nav-text">{{ $tp('Smart 智能事件') }}</span>
+            <span v-if="controlExtraBadge !== '' && controlExtraBadge != null" class="udd-nav-badge">{{ controlExtraBadge }}</span>
+          </button>
+          <button
+            type="button"
+            class="udd-nav-item"
+            :class="{ 'is-active': activeTab === 'control' && (!hasControlExtra || controlSubTab === 'tsl') }"
+            @click="selectRailItem('control', 'tsl')"
+          >
+            <Terminal :size="15" class="udd-nav-ico" />
+            <span class="udd-nav-text">{{ $tp('物模型指令') }}</span>
+            <span class="udd-nav-badge">{{ controlCount }}</span>
+          </button>
+        </div>
+
+        <div class="udd-nav-group">
+          <div class="udd-nav-group-label">{{ $tp('业务编排') }}</div>
+          <button
+            type="button"
+            class="udd-nav-item"
+            :class="{ 'is-active': activeTab === 'business' }"
+            @click="selectRailItem('business')"
+          >
+            <Workflow :size="15" class="udd-nav-ico" />
+            <span class="udd-nav-text">{{ $tp('业务与台账') }}</span>
+          </button>
+        </div>
+      </nav>
+
+      <div :class="isGroupedDrawer ? 'udd-drawer-main' : 'udd-work-inner'">
+      <div v-if="!isGroupedDrawer" class="pro-underline-tabs udd-tabs" role="tablist">
         <button
           v-for="tab in tabs"
           :key="tab.key"
@@ -158,8 +337,8 @@
         </button>
       </div>
 
-      <!-- TAB 1: 概览与视频 / 概览与信息 -->
-      <div v-show="activeTab === 'overview'" class="udd-tab-panel">
+      <!-- TAB 1: 概览与视频 / 概览与信息 (Default Layout Only) -->
+      <div v-if="tabLayout !== 'grouped'" v-show="activeTab === 'overview'" class="udd-tab-panel">
         <slot name="overview-top">
           <div class="udd-section">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px">
@@ -217,8 +396,37 @@
         <slot name="overview-video" />
       </div>
 
+      <!-- Grouped Mode Secondary Bar inside 状态 Tab (Non-Drawer Fallback) -->
+      <div v-if="tabLayout === 'grouped' && !isGroupedDrawer && activeTab === 'status'" class="udd-subtab-bar">
+        <div class="pro-pill-group udd-filter-pills">
+          <button
+            type="button"
+            class="pro-pill-item"
+            :class="{ 'is-active-filter': statusSubTab === 'properties' }"
+            @click="statusSubTab = 'properties'"
+          >
+            {{ $tp('实时属性') }} ({{ propertyRows.length }})
+          </button>
+          <span class="pro-pill-divider" />
+          <button
+            type="button"
+            class="pro-pill-item"
+            :class="{ 'is-active-filter': statusSubTab === 'shadow' }"
+            @click="statusSubTab = 'shadow'"
+          >
+            {{ $tp('状态影子') }}
+          </button>
+        </div>
+        <div v-if="isBound" class="udd-toolbar-right">
+          <span class="udd-shadow-meta">
+            {{ $tp('最新上报') }} v{{ shadow?.reportedVersion || 0 }} · {{ $tp('期望') }} v{{ shadow?.desiredVersion || 0 }}
+          </span>
+          <span v-if="deltaCount > 0" class="pro-status-pill is-amber">{{ $tp('待同步') }} {{ deltaCount }}</span>
+        </div>
+      </div>
+
       <!-- TAB 2: 实时属性 + 历史数据趋势 -->
-      <div v-show="activeTab === 'properties'" class="udd-tab-panel">
+      <div v-show="(tabLayout !== 'grouped' && activeTab === 'properties') || (tabLayout === 'grouped' && activeTab === 'status' && statusSubTab === 'properties')" class="udd-tab-panel">
         <div v-if="!isBound" class="udd-unbound-panel">
           <el-empty :description="$tp('该设备尚未关联设备模型，关联后自动同步物模型属性与历史趋势。')">
             <el-button v-if="canEditModelBinding" class="pro-btn-primary" @click="bindDialogVisible = true">
@@ -228,7 +436,62 @@
         </div>
 
         <template v-else>
-          <div class="udd-toolbar">
+          <div v-if="isGroupedDrawer" class="udd-section-head">
+            <div class="udd-section-head-left">
+              <h3 class="udd-section-title">{{ $tp('实时属性') }}</h3>
+              <span class="udd-meta-chip">
+                {{ $tp('上报') }} v{{ shadow?.reportedVersion || 0 }} · {{ $tp('期望') }} v{{ shadow?.desiredVersion || 0 }}
+              </span>
+              <span class="udd-meta-chip" :class="deltaCount > 0 ? 'is-amber' : 'is-green'">
+                {{ deltaCount > 0 ? `${$tp('待同步')} ${deltaCount}` : $tp('已同步') }}
+              </span>
+            </div>
+            <div class="udd-section-head-right">
+              <el-input
+                v-model="propKeyword"
+                clearable
+                size="small"
+                class="udd-drawer-search"
+                :placeholder="$tp('筛选属性名称 / 标识')"
+              >
+                <template #prefix><SearchIcon :size="14" class="udd-search-ico" /></template>
+              </el-input>
+              <div class="udd-seg-control" role="tablist" :aria-label="$tp('属性权限筛选')">
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="propAccessFilter === 'all'"
+                  class="udd-seg-btn"
+                  :class="{ 'is-active': propAccessFilter === 'all' }"
+                  @click="propAccessFilter = 'all'"
+                >
+                  {{ $tp('全部') }} <span>{{ propertyRows.length }}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="propAccessFilter === 'rw'"
+                  class="udd-seg-btn"
+                  :class="{ 'is-active': propAccessFilter === 'rw' }"
+                  @click="propAccessFilter = 'rw'"
+                >
+                  {{ $tp('可读写') }} <span>{{ writablePropertyCount }}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="propAccessFilter === 'r'"
+                  class="udd-seg-btn"
+                  :class="{ 'is-active': propAccessFilter === 'r' }"
+                  @click="propAccessFilter = 'r'"
+                >
+                  {{ $tp('只读') }} <span>{{ propertyRows.length - writablePropertyCount }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div v-else class="udd-toolbar">
             <div class="udd-toolbar-left">
               <el-input
                 v-model="propKeyword"
@@ -267,7 +530,7 @@
                 </button>
               </div>
             </div>
-            <div class="udd-toolbar-right">
+            <div v-if="tabLayout !== 'grouped'" class="udd-toolbar-right">
               <span class="udd-shadow-meta">
                 {{ $tp('最新上报') }} v{{ shadow?.reportedVersion || 0 }} · {{ $tp('期望') }} v{{ shadow?.desiredVersion || 0 }}
               </span>
@@ -404,7 +667,7 @@
       </div>
 
       <!-- TAB 3: 状态影子 -->
-      <div v-show="activeTab === 'shadow'" class="udd-tab-panel">
+      <div v-show="(tabLayout !== 'grouped' && activeTab === 'shadow') || (tabLayout === 'grouped' && activeTab === 'status' && statusSubTab === 'shadow')" class="udd-tab-panel">
         <div v-if="!isBound" class="udd-unbound-panel">
           <el-empty :description="$tp('该设备尚未关联设备模型，关联后可查看上报值、期望值与待同步差异。')">
             <el-button v-if="canEditModelBinding" class="pro-btn-primary" @click="bindDialogVisible = true">
@@ -414,7 +677,28 @@
         </div>
 
         <template v-else>
-          <div class="udd-toolbar">
+          <div v-if="isGroupedDrawer" class="udd-section-head">
+            <div class="udd-section-head-left">
+              <h3 class="udd-section-title">{{ $tp('状态影子') }}</h3>
+              <span class="udd-meta-chip">{{ $tp('上报') }} v{{ shadow?.reportedVersion || 0 }}</span>
+              <span class="udd-meta-chip">{{ $tp('期望') }} v{{ shadow?.desiredVersion || 0 }}</span>
+              <span class="udd-meta-chip" :class="deltaCount > 0 ? 'is-amber' : 'is-green'">
+                {{ deltaCount > 0 ? `${$tp('待同步')} ${deltaCount} ${$tp('项')}` : $tp('已同步') }}
+              </span>
+            </div>
+            <div class="udd-section-head-right">
+              <button type="button" class="udd-btn-ghost" :disabled="loading" @click="emit('refresh')">
+                <RefreshCw :size="14" :class="{ 'udd-spin': loading }" />
+                <span>{{ $tp('刷新影子') }}</span>
+              </button>
+              <button type="button" class="udd-btn-ghost" @click="copyShadowJson">
+                <Copy :size="14" />
+                <span>{{ $tp('复制 JSON') }}</span>
+              </button>
+            </div>
+          </div>
+
+          <div v-else class="udd-toolbar">
             <div class="udd-toolbar-left">
               <span class="pro-status-pill is-blue">{{ $tp('上报版本') }} v{{ shadow?.reportedVersion || 0 }}</span>
               <span class="pro-status-pill is-gray">{{ $tp('期望版本') }} v{{ shadow?.desiredVersion || 0 }}</span>
@@ -473,11 +757,49 @@
         </template>
       </div>
 
-      <!-- TAB 4: 控制面板 -->
+      <!-- TAB 4: 控制面板 / 控制 -->
       <div v-show="activeTab === 'control'" class="udd-tab-panel">
-        <div v-if="!isBound" class="udd-unbound-panel">
+        <div v-if="tabLayout === 'grouped' && !isGroupedDrawer && hasControlExtra" class="udd-subtab-bar udd-control-subtab-bar">
+          <div class="pro-pill-group udd-filter-pills">
+            <button
+              type="button"
+              class="pro-pill-item"
+              :class="{ 'is-active-filter': controlSubTab === 'smart' }"
+              @click="controlSubTab = 'smart'"
+            >
+              {{ $tp('Smart 智能事件') }}
+            </button>
+            <span class="pro-pill-divider" />
+            <button
+              type="button"
+              class="pro-pill-item"
+              :class="{ 'is-active-filter': controlSubTab === 'tsl' }"
+              @click="controlSubTab = 'tsl'"
+            >
+              {{ $tp('物模型指令与参数') }} ({{ controlCount }})
+            </button>
+          </div>
+        </div>
+
+        <div v-if="tabLayout === 'grouped' && hasControlExtra" v-show="controlSubTab === 'smart'">
+          <slot
+            name="control-extra"
+            :switch-tab="switchActiveTab"
+            :open-bind-dialog="openBindModelDialog"
+            :active="activeTab === 'control' && controlSubTab === 'smart'"
+          />
+        </div>
+
+        <div v-show="tabLayout !== 'grouped' || !hasControlExtra || controlSubTab === 'tsl'">
+        <div v-if="!isBound && tabLayout !== 'grouped' && $slots['control-extra']" class="udd-unbound-inline-banner">
+          <span>{{ $tp('该设备尚未关联设备模型，关联后可按蓝图下发服务指令与可写参数。') }}</span>
+          <el-button v-if="canEditModelBinding" type="primary" link @click="openBindModelDialog">
+            {{ $tp('关联设备模型') }}
+          </el-button>
+        </div>
+        <div v-else-if="!isBound" class="udd-unbound-panel">
           <el-empty :description="$tp('该设备尚未关联设备模型，关联后可按蓝图下发服务指令与可写参数。')">
-            <el-button v-if="canEditModelBinding" class="pro-btn-primary" @click="bindDialogVisible = true">
+            <el-button v-if="canEditModelBinding" class="pro-btn-primary" @click="openBindModelDialog">
               {{ $tp('关联设备模型') }}
             </el-button>
           </el-empty>
@@ -617,6 +939,17 @@
             </el-table>
           </div>
         </template>
+
+        <div v-if="tabLayout !== 'grouped' && $slots['control-extra']" class="udd-control-extra-wrap">
+          <slot name="control-extra" :switch-tab="switchActiveTab" :open-bind-dialog="openBindModelDialog" :active="activeTab === 'control'" />
+        </div>
+        </div>
+      </div>
+
+      <!-- TAB 5: 业务 (Grouped Layout Only) -->
+      <div v-if="tabLayout === 'grouped'" v-show="activeTab === 'business'" class="udd-tab-panel">
+        <slot name="business" :switch-tab="switchActiveTab" :open-bind-dialog="openBindModelDialog" />
+      </div>
       </div>
     </div>
 
@@ -680,10 +1013,24 @@
 </template>
 
 <script setup>
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, useSlots, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Plus, RefreshRight, Search } from '@element-plus/icons-vue'
+import { RefreshRight, Search } from '@element-plus/icons-vue'
+import {
+  Activity,
+  Camera,
+  Copy,
+  Cpu,
+  ExternalLink,
+  Layers,
+  RefreshCw,
+  Search as SearchIcon,
+  ShieldCheck,
+  Terminal,
+  Workflow,
+  X
+} from 'lucide-vue-next'
 import {
   getIotDeviceTelemetry,
   getTelemetryStoreStatus,
@@ -726,28 +1073,39 @@ const props = defineProps({
   now: { type: Number, default: () => Date.now() },
   visibleStatusKeys: { type: Array, default: null },
   canEditModelBinding: { type: Boolean, default: true },
-  canMountSubDevices: { type: Boolean, default: true },
   canDetach: { type: Boolean, default: false },
+  tabLayout: { type: String, default: 'default' },
   initialTab: { type: String, default: 'overview' },
   initialTarget: { type: String, default: '' },
+  controlExtraBadge: { type: [Number, String], default: '' },
   preferredModelIds: { type: Array, default: () => [] },
   wvpBindContext: { type: Object, default: null }
 })
 
 const emit = defineEmits([
   'back',
+  'close',
   'refresh',
   'select-device',
-  'open-sub-manager',
   'open-full-page',
   'detach',
   'model-bound',
-  'updated'
+  'updated',
+  'tab-change',
+  'control-subtab-change'
 ])
 
 const router = useRouter()
-const activeTab = ref(props.initialTab || 'overview')
+const slots = useSlots()
+const hasControlExtra = computed(() => Boolean(slots['control-extra']))
+const isGroupedDrawer = computed(() => props.mode === 'drawer' && props.tabLayout === 'grouped')
+const activeTab = ref(props.initialTab || (props.tabLayout === 'grouped' ? 'status' : 'overview'))
+const statusSubTab = ref('properties')
+const controlSubTab = ref(props.initialTarget ? 'tsl' : 'smart')
 const bindDialogVisible = ref(false)
+function openBindModelDialog() {
+  bindDialogVisible.value = true
+}
 const propKeyword = ref('')
 const propAccessFilter = ref('all')
 const busyKey = ref('')
@@ -768,6 +1126,16 @@ let telemetrySeq = 0
 
 watch(() => props.initialTab, nextTab => {
   if (nextTab) activeTab.value = nextTab
+})
+
+watch(() => props.initialTarget, target => {
+  if (String(target || '').trim()) {
+    controlSubTab.value = 'tsl'
+  }
+})
+
+watch(controlSubTab, nextSub => {
+  emit('control-subtab-change', nextSub)
 })
 
 const isBound = computed(() => Boolean(props.runtimeProfile?.bound))
@@ -878,12 +1246,37 @@ const shadowJsonPreview = computed(() => JSON.stringify({
   delta: shadow.value?.delta || {}
 }, null, 2))
 
-const tabs = computed(() => [
-  { key: 'overview', label: props.isVideoSurface ? tp('概览与视频') : tp('概览与信息') },
-  { key: 'properties', label: `${tp('实时属性')} (${propertyRows.value.length})` },
-  { key: 'shadow', label: tp('状态影子') },
-  { key: 'control', label: `${tp('控制面板')} (${controlCount.value})` }
-])
+const tabs = computed(() => {
+  if (props.tabLayout === 'grouped') {
+    return [
+      { key: 'status', label: `${tp('状态')} (${propertyRows.value.length})` },
+      { key: 'control', label: hasControlExtra.value ? tp('控制') : `${tp('控制')} (${controlCount.value})` },
+      { key: 'business', label: tp('业务') }
+    ]
+  }
+  return [
+    { key: 'overview', label: props.isVideoSurface ? tp('概览与视频') : tp('概览与信息') },
+    { key: 'properties', label: `${tp('实时属性')} (${propertyRows.value.length})` },
+    { key: 'shadow', label: tp('状态影子') },
+    { key: 'control', label: `${tp('控制面板')} (${controlCount.value})` }
+  ]
+})
+
+function switchActiveTab(key) {
+  if (tabs.value.some(t => t.key === key)) {
+    activeTab.value = key
+  }
+}
+
+watch(tabs, nextTabs => {
+  if (!nextTabs.some(t => t.key === activeTab.value)) {
+    activeTab.value = nextTabs[0]?.key || 'properties'
+  }
+}, { immediate: true })
+
+watch(activeTab, tab => {
+  emit('tab-change', tab)
+})
 
 const switcherMainActive = computed(() => !isSubDevice.value)
 const switcherMainTargetId = computed(() => (props.parentDevice?.deviceId ? props.parentDevice.deviceId : ''))
@@ -901,10 +1294,10 @@ const switcherSubItems = computed(() => {
   return Array.isArray(props.subDevices) ? props.subDevices : []
 })
 
-const showMountButton = computed(() => props.canMountSubDevices)
-const showSwitcher = computed(() => (
-  showMountButton.value || switcherSubItems.value.length > 0 || Boolean(props.parentDevice?.deviceId)
+const hasSubDeviceTopology = computed(() => (
+  switcherSubItems.value.length > 0 || Boolean(props.parentDevice?.deviceId)
 ))
+const showSwitcher = computed(() => hasSubDeviceTopology.value)
 
 function subDotClass(status) {
   const s = String(status || '').toUpperCase()
@@ -958,15 +1351,19 @@ watch(
   () => [props.runtimeProfile, activeDeviceId.value],
   () => {
     syncDrafts()
-    if (activeTab.value === 'properties' && isBound.value && selectedMetric.value) {
+    const viewingProps = (props.tabLayout === 'grouped' && activeTab.value === 'status' && statusSubTab.value === 'properties')
+      || (props.tabLayout !== 'grouped' && activeTab.value === 'properties')
+    if (viewingProps && isBound.value && selectedMetric.value) {
       void loadTelemetry()
     }
   },
   { immediate: true, deep: false }
 )
 
-watch(activeTab, tab => {
-  if (tab === 'properties' && isBound.value) {
+watch([activeTab, statusSubTab], ([tab, subTab]) => {
+  const viewingProps = (props.tabLayout === 'grouped' && tab === 'status' && subTab === 'properties')
+    || (props.tabLayout !== 'grouped' && tab === 'properties')
+  if (viewingProps && isBound.value) {
     void loadTelemetryStore()
     if (selectedMetric.value) {
       void loadTelemetry()
@@ -1151,6 +1548,37 @@ function onModelBound(updatedProfile) {
   emit('model-bound', updatedProfile)
   emit('updated', activeDeviceId.value)
 }
+
+function setActiveTab(tabKey) {
+  if (!tabKey) return
+  if (isGroupedDrawer.value && (tabKey === 'properties' || tabKey === 'shadow')) {
+    activeTab.value = 'status'
+    statusSubTab.value = tabKey
+    return
+  }
+  activeTab.value = tabKey
+}
+
+function setControlSubTab(subKey) {
+  if (subKey === 'smart' || subKey === 'tsl') {
+    controlSubTab.value = subKey
+  }
+}
+
+function selectRailItem(tab, subTab = '') {
+  activeTab.value = tab
+  if (tab === 'status' && (subTab === 'properties' || subTab === 'shadow')) {
+    statusSubTab.value = subTab
+  }
+  if (tab === 'control' && (subTab === 'smart' || subTab === 'tsl')) {
+    controlSubTab.value = subTab
+  }
+}
+
+defineExpose({
+  setActiveTab,
+  setControlSubTab
+})
 </script>
 
 <style scoped>
@@ -1424,17 +1852,6 @@ function onModelBound(updatedProfile) {
   font-weight: 600;
 }
 
-.udd-pill.is-add {
-  border-style: dashed;
-  border-color: #93b8ff;
-  background: #f4f8ff;
-  color: #2468f2;
-}
-
-.udd-pill.is-add:hover {
-  background: #e8f1ff;
-}
-
 .udd-pill-dot {
   width: 7px;
   height: 7px;
@@ -1462,6 +1879,19 @@ function onModelBound(updatedProfile) {
 }
 
 /* Working Tabs Surface */
+.udd-root.is-drawer {
+  gap: 12px;
+}
+
+.udd-root.is-drawer :deep(.dsb-tile) {
+  padding: 10px 13px;
+  gap: 4px;
+}
+
+.udd-root.is-drawer :deep(.dsb-section) {
+  gap: 8px;
+}
+
 .udd-root.is-modal :deep(.dsb-tile) {
   padding: 10px 13px;
   gap: 4px;
@@ -1816,9 +2246,594 @@ function onModelBound(updatedProfile) {
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
 }
 
+.udd-subtab-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 18px 0;
+}
+
+.udd-unbound-inline-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px dashed #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 13px;
+}
+
+.udd-control-subtab-bar {
+  padding: 0 0 12px;
+  border-bottom: 1px solid #eef2f7;
+  margin-bottom: 14px;
+}
+
+.udd-control-extra-wrap {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #eef2f7;
+}
+
+/* Arco / Linear Grouped Drawer Workspace */
+.udd-root.is-grouped-drawer {
+  gap: 0;
+  height: 100%;
+  min-height: 0;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.udd-drawer-top {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  background: #ffffff;
+}
+
+.udd-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 20px;
+  min-width: 0;
+}
+
+.udd-drawer-id-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.udd-drawer-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: #f0f5ff;
+  border: 1px solid #d6e4ff;
+  color: #2468f2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.udd-drawer-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.udd-drawer-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.udd-drawer-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 22px;
+  letter-spacing: -0.01em;
+}
+
+.udd-drawer-id {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  color: #475569;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 1px 7px;
+  line-height: 18px;
+}
+
+.udd-role-tag {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #475569;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 1px 7px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.udd-drawer-model-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #64748b;
+  line-height: 18px;
+}
+
+.udd-unbound-inline {
+  color: #64748b;
+}
+
+.udd-dot-sep {
+  color: #cbd5e1;
+}
+
+.udd-text-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #2468f2;
+  cursor: pointer;
+}
+
+.udd-text-link:hover {
+  color: #1d4ed8;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.udd-drawer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.udd-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.udd-btn-ghost:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+.udd-btn-ghost.is-danger {
+  color: #dc2626;
+  border-color: #fecaca;
+}
+
+.udd-btn-ghost.is-danger:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #fca5a5;
+}
+
+.udd-btn-ghost:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.udd-action-vdiv {
+  width: 1px;
+  height: 18px;
+  background: #e2e8f0;
+  margin: 0 2px;
+}
+
+.udd-icon-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.udd-icon-close:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.udd-spin {
+  animation: udd-rotate 0.85s linear infinite;
+}
+
+@keyframes udd-rotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.udd-drawer-switcher {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 20px 12px;
+}
+
+.udd-switch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #475569;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  max-width: 240px;
+  transition: all 0.14s ease;
+}
+
+.udd-switch-chip:hover {
+  border-color: #93b8ff;
+  color: #2468f2;
+  background: #f5f9ff;
+}
+
+.udd-switch-chip.is-active {
+  background: #eff5ff;
+  border-color: #bfd6ff;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.udd-drawer-shell {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.udd-nav-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 16px 12px;
+  background: #fafbfd;
+  border-right: 1px solid #e6ecf5;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.udd-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.udd-nav-group-label {
+  padding: 0 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #8a94a6;
+}
+
+.udd-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.udd-nav-item:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.udd-nav-item.is-active {
+  background: #ebf2ff;
+  color: #2468f2;
+  font-weight: 600;
+}
+
+.udd-nav-ico {
+  flex-shrink: 0;
+  color: #64748b;
+}
+
+.udd-nav-item.is-active .udd-nav-ico {
+  color: #2468f2;
+}
+
+.udd-nav-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.udd-nav-badge {
+  flex-shrink: 0;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #edf2f7;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.udd-nav-item.is-active .udd-nav-badge {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.udd-nav-badge.is-amber {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.udd-drawer-main {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px 28px;
+  background: #ffffff;
+}
+
+.udd-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.udd-section-head-left,
+.udd-section-head-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.udd-section-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 22px;
+}
+
+.udd-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.udd-meta-chip.is-green {
+  background: #eaf7f0;
+  color: #1f7a4d;
+}
+
+.udd-meta-chip.is-amber {
+  background: #fff7e6;
+  color: #b45309;
+}
+
+.udd-drawer-search {
+  width: 210px;
+}
+
+.udd-drawer-search :deep(.el-input__wrapper) {
+  height: 32px;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px #e2e8f0 inset;
+  background: #ffffff;
+}
+
+.udd-drawer-search :deep(.el-input__wrapper.is-focus) {
+  box-shadow: 0 0 0 1px #2468f2 inset, 0 0 0 3px rgba(36, 104, 242, 0.12);
+}
+
+.udd-search-ico {
+  color: #94a3b8;
+}
+
+/* Arco-style recessed segmented control */
+.udd-seg-control {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  gap: 2px;
+  height: 32px;
+  box-sizing: border-box;
+}
+
+.udd-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.udd-seg-btn:hover {
+  color: #0f172a;
+}
+
+.udd-seg-btn.is-active {
+  background: #ffffff;
+  color: #0f172a;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+/* Clean hairline table & cards inside grouped drawer */
+.udd-root.is-grouped-drawer .udd-prop-table,
+.udd-root.is-grouped-drawer .udd-drawer-main :deep(.pro-table) {
+  --el-table-border-color: #eef2f7;
+  --el-table-header-bg-color: transparent;
+  border: 0;
+}
+
+.udd-root.is-grouped-drawer .udd-drawer-main :deep(.el-table::before),
+.udd-root.is-grouped-drawer .udd-drawer-main :deep(.el-table__inner-wrapper::before) {
+  background-color: #eef2f7;
+}
+
+.udd-root.is-grouped-drawer .udd-drawer-main :deep(th.el-table__cell) {
+  background: transparent;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 500;
+  border-bottom: 1px solid #e6ecf5;
+}
+
+.udd-root.is-grouped-drawer .udd-drawer-main :deep(td.el-table__cell) {
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.udd-root.is-grouped-drawer .udd-trend-card {
+  background: #ffffff;
+  border: 1px solid #e6ecf5;
+  border-radius: 10px;
+}
+
+.udd-root.is-grouped-drawer .udd-control-card {
+  background: #fafbfd;
+  border: 1px solid #e6ecf5;
+  border-radius: 10px;
+}
+
+.udd-root.is-grouped-drawer .udd-control-card :deep(.el-button) {
+  border-radius: 8px;
+}
+
+.udd-work-inner {
+  min-width: 0;
+}
+
 @media (max-width: 900px) {
   .udd-control-grid {
     grid-template-columns: 1fr;
+  }
+
+  .udd-drawer-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .udd-nav-rail {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    border-right: 0;
+    border-bottom: 1px solid #e6ecf5;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .udd-nav-group {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .udd-nav-group-label {
+    display: none;
+  }
+
+  .udd-nav-item {
+    width: auto;
+    height: 30px;
+    padding: 0 10px;
+    flex-shrink: 0;
+  }
+
+  .udd-drawer-main {
+    padding: 16px;
   }
 }
 </style>

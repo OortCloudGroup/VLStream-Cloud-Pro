@@ -295,9 +295,10 @@ export const bindIotDeviceModel = (deviceId, data) => request({
   data
 })
 
-export const listIotTriggers = (productId) => request({
+export const listIotTriggers = (productId, options = {}) => request({
   url: `/vls/iot/products/${p(productId)}/triggers`,
-  method: 'get'
+  method: 'get',
+  ...options
 })
 
 export const listIotReferencedTriggers = (productId) => request({
@@ -316,14 +317,16 @@ export const deleteIotTrigger = (productId, triggerId) => request({
   method: 'delete'
 })
 
-export const listIotAlarmLogs = (productId) => request({
+export const listIotAlarmLogs = (productId, options = {}) => request({
   url: `/vls/iot/products/${p(productId)}/alarm-logs`,
-  method: 'get'
+  method: 'get',
+  ...options
 })
 
-export const listIotSchedules = (productId) => request({
+export const listIotSchedules = (productId, options = {}) => request({
   url: `/vls/iot/products/${p(productId)}/schedules`,
-  method: 'get'
+  method: 'get',
+  ...options
 })
 
 export const saveIotSchedule = (productId, data) => request({
@@ -365,9 +368,10 @@ export const retryIotRouteLog = (productId, logId) => request({
   method: 'post'
 })
 
-export const listIotRoutes = (productId) => request({
+export const listIotRoutes = (productId, options = {}) => request({
   url: `/vls/iot/products/${p(productId)}/routes`,
-  method: 'get'
+  method: 'get',
+  ...options
 })
 
 export const saveIotRoute = (productId, data) => request({
@@ -634,10 +638,11 @@ export const listIotProductFiles = (productId, deviceId) => request({
   params: deviceId ? { deviceId } : undefined
 })
 
-export const listIotProductFilesPage = (productId, params = {}) => request({
+export const listIotProductFilesPage = (productId, params = {}, options = {}) => request({
   url: `/vls/iot/products/${p(productId)}/files/page`,
   method: 'get',
-  params
+  params,
+  ...options
 })
 
 export const uploadIotProductFile = (productId, formData) => request({

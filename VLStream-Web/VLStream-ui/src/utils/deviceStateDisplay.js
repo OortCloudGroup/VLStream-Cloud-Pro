@@ -30,6 +30,28 @@ export function modelStatusText(status) {
   return translatePhrase(({ loaded: '已加载', running: '运行中', disabled: '已停用', stopped: '已停止', failed: '异常' })[status] || status || '未上报')
 }
 
+export function modelStatusMeta(status) {
+  switch (String(status || '').toLowerCase()) {
+    case 'running':
+      return { text: translatePhrase('运行中'), pillClass: 'is-green', pulse: true }
+    case 'loaded':
+      return { text: translatePhrase('已加载'), pillClass: 'is-blue', pulse: false }
+    case 'installing':
+    case 'deploying':
+      return { text: translatePhrase('安装中'), pillClass: 'is-amber', pulse: true }
+    case 'deleting':
+      return { text: translatePhrase('删除中…'), pillClass: 'is-red', pulse: true }
+    case 'disabled':
+      return { text: translatePhrase('已停用'), pillClass: 'is-gray', pulse: false }
+    case 'stopped':
+      return { text: translatePhrase('已停止'), pillClass: 'is-gray', pulse: false }
+    case 'failed':
+      return { text: translatePhrase('异常'), pillClass: 'is-red', pulse: false }
+    default:
+      return { text: modelStatusText(status), pillClass: 'is-gray', pulse: false }
+  }
+}
+
 // telemetry.bootTime: 设备实际启动时间，Unix 毫秒时间戳。
 export function deviceBootTimeText(device) {
   try {

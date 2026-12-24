@@ -14,14 +14,12 @@
       :sibling-sub-devices="siblingSubDevices"
       :now="clockNow"
       :can-detach="Boolean(device.parentGatewayDeviceId || parentDevice?.deviceId)"
-      :can-mount-sub-devices="canMountSub"
       :initial-tab="initialTab"
       :initial-target="initialTarget"
       :preferred-model-ids="preferredModelIds"
       @back="handleBack"
       @refresh="loadAll"
       @select-device="handleSelectDevice"
-      @open-sub-manager="subManager.visible = true"
       @detach="handleDetachSelf"
       @model-bound="handleModelBound"
       @updated="loadAll"
@@ -69,19 +67,12 @@
         </div>
       </template>
     </UnifiedDeviceDetailPanel>
-
-    <SubDeviceManagerDrawer
-      v-model="subManager.visible"
-      :parent-device="subManagerParent"
-      :preferred-product-ids="preferredModelIds"
-      @changed="loadAll"
-    />
   </div>
 </template>
 
 <script setup>
 import '@/assets/style/pro-design.scss'
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -94,7 +85,6 @@ import { mapLegacyDetailSectionToTab } from '@/utils/deviceRuntimeDetail.mjs'
 import { invalidateSubDeviceIndex } from '@/utils/subDeviceIndexStore'
 import { translatePhrase as tp } from '@/i18n'
 import UnifiedDeviceDetailPanel from '@/components/UnifiedDeviceDetailPanel.vue'
-import SubDeviceManagerDrawer from '@/components/SubDeviceManagerDrawer.vue'
 
 defineOptions({ name: 'IotDeviceDetailView' })
 
@@ -113,8 +103,6 @@ const runtimeProfile = ref(null)
 const wvpDetailRow = ref(null)
 const clockNow = ref(Date.now())
 let clockTimer
-
-const subManager = reactive({ visible: false })
 
 const device = computed(() => runtimeProfile.value?.device || {})
 const traitCodes = computed(() => (Array.isArray(runtimeProfile.value?.traitCodes) ? runtimeProfile.value.traitCodes : []))
@@ -149,19 +137,6 @@ const parsedAdapterRef = computed(() => {
 const isVideoSurface = computed(() => hasVideoTrait.value || Boolean(parsedAdapterRef.value?.wvpProtocol))
 
 const backLabel = computed(() => (isVideoSurface.value ? tp('返回 VLStream 设备') : tp('返回其他设备')))
-const canMountSub = computed(() => (
-  device.value?.nodeType !== 'SUB_DEVICE' || Boolean(parentDevice.value?.deviceId)
-))
-
-const subManagerParent = computed(() => {
-  const targetParent = parentDevice.value?.deviceId ? parentDevice.value : device.value
-  return {
-    deviceId: targetParent.deviceId || deviceId.value,
-    deviceName: targetParent.deviceName || targetParent.deviceId || deviceId.value,
-    protocol: '',
-    ensured: true
-  }
-})
 
 const wvpVideoRef = computed(() => {
   const refObj = parsedAdapterRef.value
