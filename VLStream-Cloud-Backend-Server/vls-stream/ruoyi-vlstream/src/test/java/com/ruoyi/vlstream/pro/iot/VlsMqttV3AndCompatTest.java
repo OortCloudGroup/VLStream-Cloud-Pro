@@ -412,4 +412,62 @@ class VlsMqttV3AndCompatTest {
             assertEquals(2, encJson.getJSONObject("payload").getInt("snapChannel"));
         }
     }
+
+    @Test
+    void migrationV2_0_0_020RestoresTheSmartServiceIdentifiersOnlyOnce() throws Exception {
+        JdbcDataSource ds = new JdbcDataSource();
+        ds.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL");
+        try (Connection lifetime = ds.getConnection()) {
+            IotTestSchema.initialize(ds);
+            JdbcTemplate db = new JdbcTemplate(ds);
+            db.update("INSERT INTO iot_product (id, tenant_id, product_key, name, is_template, published_version, status) VALUES ('prod-tpl-vls-ai-ipc', '000000', 'VLS-AI-IPC', 'AI 智能视觉摄像机（官方样板）', 1, 1, 'PUBLISHED')");
+            db.update("INSERT INTO iot_thing_model (id, tenant_id, product_id, version, state, tsl_json) VALUES ('tm-tpl-vls-ai-ipc-v1', '000000', 'prod-tpl-vls-ai-ipc', 1, 'PUBLISHED', '{\"properties\":[],\"events\":[],\"services\":[]}')");
+            IotTestSchema.execute(ds, "V2_0_0_019__pro_vls_camera_full_template.sql");
+
+            String query = "SELECT tsl_json FROM iot_thing_model WHERE id='tm-tpl-vls-ai-ipc-v1'";
+            String before = db.queryForObject(query, String.class);
+            JSONObject beforeTsl = new IotTslValidator().normalizeAndValidateTsl(before);
+            assertFalse(before.contains("deploy_smart_service"));
+            assertFalse(before.contains("smart_service_sku"));
+            assertFalse(before.contains("smart_service_roi"));
+
+            IotTestSchema.execute(ds, "V2_0_0_020__pro_vls_camera_template_smart_service.sql");
+
+            String restored = db.queryForObject(query, String.class);
+            JSONObject tsl = new IotTslValidator().normalizeAndValidateTsl(restored);
+            JSONArray services = tsl.getJSONArray("services");
+            JSONArray properties = tsl.getJSONArray("properties");
+            assertEquals(7, services.size());
+            assertEquals(29, properties.size());
+
+            JSONObject deploy = byIdentifier(services, "deploy_smart_service");
+            assertNotNull(deploy);
+            assertEquals("async", deploy.getStr("callType"));
+
+            JSONObject sku = byIdentifier(properties, "smart_service_sku");
+            assertNotNull(sku);
+            assertEquals("STRING", sku.getStr("dataType"));
+            assertEquals("rw", sku.getStr("accessMode"));
+
+            JSONObject roi = byIdentifier(properties, "smart_service_roi");
+            assertNotNull(roi);
+            assertEquals("JSON", roi.getStr("dataType"));
+            assertEquals("rw", roi.getStr("accessMode"));
+
+            assertNotNull(byIdentifier(services, "reboot"));
+            assertNotNull(byIdentifier(properties, "online"));
+            assertEquals(beforeTsl.getJSONObject("viewConfig"), tsl.getJSONObject("viewConfig"));
+
+            IotTestSchema.execute(ds, "V2_0_0_020__pro_vls_camera_template_smart_service.sql");
+            assertEquals(restored, db.queryForObject(query, String.class));
+        }
+    }
+
+    private static JSONObject byIdentifier(JSONArray items, String identifier) {
+        for (int i = 0; i < items.size(); i++) {
+            JSONObject item = items.getJSONObject(i);
+            if (identifier.equals(item.getStr("identifier"))) return item;
+        }
+        return null;
+    }
 }
