@@ -1,8 +1,9 @@
 <template>
   <el-dialog
     :model-value="modelValue"
-    :title="$tp('BIM 建筑模板库 · 11 大行业 110 套模板')"
+    :title="$tp('BIM 建筑模板库 · 18 大行业 152 套模板')"
     width="min(1120px, 95vw)"
+    top="4vh"
     class="pro-dialog bim-gallery-dialog"
     append-to-body
     destroy-on-close
@@ -329,7 +330,7 @@ function selectTemplate(tpl) {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
-  max-height: 58vh;
+  max-height: min(58vh, max(230px, 90vh - 350px));
   overflow: auto;
   padding: 2px;
 }

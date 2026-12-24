@@ -72,7 +72,14 @@ const industryMetadata = [
   { id: 'data-energy', name: '数据与能源', accent: '#7c3aed', archetype: 'energy' },
   { id: 'residential-community', name: '智慧社区与住宅', accent: '#16a34a', archetype: 'community' },
   { id: 'gov-public', name: '政务与公共设施', accent: '#0369a1', archetype: 'govPublic' },
-  { id: 'smart-agri', name: '智慧农牧渔', accent: '#65a30d', archetype: 'agri' }
+  { id: 'smart-agri', name: '智慧农牧渔', accent: '#65a30d', archetype: 'agri' },
+  { id: 'smart-construction', name: '智慧工地', accent: '#ea580c', archetype: 'smart-construction' },
+  { id: 'smart-water', name: '智慧水利', accent: '#0284c7', archetype: 'smart-water' },
+  { id: 'wastewater', name: '污水处理', accent: '#0891b2', archetype: 'wastewater' },
+  { id: 'city-management', name: '智慧城管', accent: '#2563eb', archetype: 'city-management' },
+  { id: 'hazardous-production', name: '危化安全生产', accent: '#dc2626', archetype: 'hazardous-production' },
+  { id: 'open-kitchen', name: '明厨亮灶', accent: '#f59e0b', archetype: 'open-kitchen' },
+  { id: 'gas-station', name: '加油站安全监管', accent: '#e11d48', archetype: 'gas-station' }
 ]
 
 export const BIM_INDUSTRIES = industryMetadata.map(({ id, name, accent }) => ({
@@ -112,9 +119,29 @@ export function getBimTemplateById(id) {
   return templatesById.get(id) || BIM_TEMPLATES[0]
 }
 
+export const BIM_ALGORITHM_FILTERS = [
+  { id: 'smart-construction', name: '智慧工地', accent: '#ea580c', industryIds: ['smart-construction'] },
+  { id: 'smart-water', name: '智慧水利', accent: '#0284c7', industryIds: ['smart-water'] },
+  { id: 'wastewater', name: '污水处理', accent: '#0891b2', industryIds: ['wastewater'] },
+  { id: 'city-management', name: '智慧城管', accent: '#2563eb', industryIds: ['city-management'] },
+  { id: 'community-park', name: '智慧社区园区', accent: '#16a34a', industryIds: ['smart-park', 'residential-community'] },
+  { id: 'smart-campus', name: '智慧校园', accent: '#4f46e5', industryIds: ['smart-campus'] },
+  { id: 'hazardous-production', name: '危化安全生产', accent: '#dc2626', industryIds: ['hazardous-production'] },
+  { id: 'open-kitchen', name: '明厨亮灶', accent: '#f59e0b', industryIds: ['open-kitchen'] },
+  { id: 'gas-station', name: '加油站安全监管', accent: '#e11d48', industryIds: ['gas-station'] }
+].map(item => ({
+  ...item,
+  count: BIM_TEMPLATES.filter(template => item.industryIds.includes(template.industryId)).length
+}))
+
 export function searchBimTemplates({ industryId = 'ALL', keyword = '' } = {}) {
+  const group = BIM_ALGORITHM_FILTERS.find(item => item.id === industryId)
   const term = String(keyword || '').trim().toLowerCase()
-  return BIM_TEMPLATES.filter(template => (!industryId || industryId === 'ALL' || industryId === template.industryId)
-    && [template.name, template.industryName, template.id, template.archetype, template.hero, template.heroLabel]
-      .some(value => value.toLowerCase().includes(term)))
+  const aliases = BIM_ALGORITHM_FILTERS.filter(item => item.name.includes(term) || item.id.includes(term)).flatMap(item => item.industryIds)
+  return BIM_TEMPLATES.filter(template => {
+    if (industryId && industryId !== 'ALL' && !(group?.industryIds ?? [industryId]).includes(template.industryId)) return false
+    return !term || aliases.includes(template.industryId) ||
+      [template.name, template.industryName, template.id, template.archetype, template.hero, template.heroLabel]
+        .some(value => value.toLowerCase().includes(term))
+  })
 }

@@ -160,6 +160,9 @@ export function surroundingKind(recipe) {
   if (['studio', 'canyon', 'coast', 'pastoral', 'hills', 'urban'].includes(override)) return override
   const { terrain, industryId } = recipe
   if (recipe.mode === 'cutaway') return 'studio'
+  if (industryId === 'smart-water') return terrain.type === 'mountain' || terrain.hydrology === 'impounded' ? 'canyon' : 'pastoral'
+  if (['wastewater', 'hazardous-production'].includes(industryId)) return 'hills'
+  if (['smart-construction', 'city-management', 'gas-station'].includes(industryId)) return terrain.type === 'hills' ? 'hills' : 'urban'
   if (recipe.id === 'gov-public-10' || (terrain.type === 'mountain' && terrain.water?.length)) return 'canyon'
   if (
     recipe.id === 'transport-hub-07' ||

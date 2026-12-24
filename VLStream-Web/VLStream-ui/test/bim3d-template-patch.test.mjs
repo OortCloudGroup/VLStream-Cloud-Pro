@@ -15,8 +15,8 @@ const devices = Array.from({ length: 48 }, (_, index) => ({
 }))
 const patch = ops => applyBimTemplatePatch(base, { format: 'bim-template-patch-v1', title: '展示园区', summary: '增加展示楼', ops })
 
-test('empty patches are identity operations and all 110 recipes reproduce factory floors, zones and slots', () => {
-  assert.equal(BIM_TEMPLATES.length, 110)
+test('empty patches are identity operations and all 152 recipes reproduce factory floors, zones and slots', () => {
+  assert.equal(BIM_TEMPLATES.length, 152)
   for (const template of BIM_TEMPLATES) {
     for (const empty of [null, {}, { ops: [] }, { ops: 'invalid' }]) {
       const result = applyBimTemplatePatch(template, empty)

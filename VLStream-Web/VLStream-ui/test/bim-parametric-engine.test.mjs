@@ -1,9 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BIM_INDUSTRIES, BIM_TEMPLATES, BIM_THEMES, getBimTemplateById, searchBimTemplates } from '../src/utils/bimTemplateCatalog.mjs'
+import { BIM_ALGORITHM_FILTERS, BIM_INDUSTRIES, BIM_TEMPLATES, BIM_THEMES, getBimTemplateById, searchBimTemplates } from '../src/utils/bimTemplateCatalog.mjs'
+import { proEnglish } from '../src/i18n/proEnglish.js'
 import { placeDevicesOnBimTemplate } from '../src/utils/bimAutoPlacement.mjs'
 import { PLAN_BOUNDS, worldToPlan, planToWorld, clampPlanPoint } from '../src/utils/bim3d/bimCoordinates.mjs'
 import { SCENE_RECIPES, getSceneRecipeById, computeRecipeFingerprint } from '../src/utils/bim3d/sceneRecipes.mjs'
+
+const additionalNames = {
+  'smart-construction': ['高层主体施工工地', '深基坑支护作业区', '工地实名制出入口', '钢筋加工与物料场', '钢结构厂房吊装工地', '地铁明挖基坑工地'],
+  'smart-water': ['河道水尺监测站', '水库大坝泄洪闸', '城市排涝泵闸站', '亲水堤岸防溺水段', '入河排污口监管段', '山谷蓄水库岸线'],
+  'wastewater': ['粗细格栅与沉砂池', '生化曝气反应池', '二沉池与回流泵房', '污泥脱水车间', '加药间与水质监测', '一体化深度净化站'],
+  'city-management': ['商业沿街市容治理', '市政路口井盖监管', '道路占道施工监管', '环卫垃圾转运站', '城市广场与便民街', '下穿立交积水监测'],
+  'hazardous-production': ['甲类危化罐区', '精馏反应装置区', '危化槽车装卸栈台', '危化甲类防爆库', '危化防爆中控室', '化工检修动火作业区'],
+  'open-kitchen': ['学校食堂大后厨', '酒店中餐明档后厨', '切配与粗加工间', '餐具洗消与留样间', '食材冷库与防鼠库房', '连锁中央厨房产线'],
+  'gas-station': ['标准城市加油站', '油罐区与槽车卸油站', '高速综合加油站', '油气电综合能源站', '加油站便利店与值班室', '加油站洗车与消防岛']
+}
 
 const legacyNames = {
   'smart-park': ['总部科技园', '研发双子楼', '产业孵化器', '生物医药园', '物流产业园', '文创街区', '生态科创谷', '综合保税区', '新能源示范园', '软件园中庭'],
@@ -31,12 +42,13 @@ function safeWorld(x, z, where) {
   assert.ok(x >= -190 && x <= 190 && z >= -114 && z <= 114, where)
 }
 
-test('catalog preserves the original 100 identities in order and appends 10 agri templates', () => {
-  assert.equal(BIM_INDUSTRIES.length, 11)
-  assert.deepEqual(BIM_INDUSTRIES.map(industry => industry.id), Object.keys(legacyNames))
-  assert.equal(BIM_TEMPLATES.length, 110)
-  assert.deepEqual(BIM_TEMPLATES.map(template => template.name), Object.values(legacyNames).flat())
-  assert.equal(new Set(BIM_TEMPLATES.map(template => template.name)).size, 110)
+test('catalog preserves 110 identities in order and appends seven industries of six', () => {
+  const names = { ...legacyNames, ...additionalNames }
+  assert.equal(BIM_INDUSTRIES.length, 18)
+  assert.deepEqual(BIM_INDUSTRIES.map(industry => industry.id), Object.keys(names))
+  assert.equal(BIM_TEMPLATES.length, 152)
+  assert.deepEqual(BIM_TEMPLATES.map(template => template.name), Object.values(names).flat())
+  for (const field of ['id', 'name', 'hero', 'heroLabel']) assert.equal(new Set(BIM_TEMPLATES.map(template => template[field])).size, 152, field)
   assert.deepEqual(Object.keys(BIM_THEMES), ['day', 'night', 'blueprint'])
   for (const theme of Object.values(BIM_THEMES)) {
     for (const key of ['skyTop', 'skyHorizon', 'fogColor', 'sunColor']) assert.match(theme[key], /^#[0-9a-f]{6}$/i)
@@ -46,8 +58,8 @@ test('catalog preserves the original 100 identities in order and appends 10 agri
   }
   for (const industry of BIM_INDUSTRIES) {
     const templates = searchBimTemplates({ industryId: industry.id })
-    assert.deepEqual(templates.map(template => template.name), legacyNames[industry.id])
-    assert.equal(new Set(templates.map(template => template.hero)).size, 10)
+    assert.deepEqual(templates.map(template => template.name), names[industry.id])
+    assert.equal(industry.count, additionalNames[industry.id] ? 6 : 10)
     templates.forEach((template, index) => {
       assert.equal(template.id, industry.id + '-' + String(index + 1).padStart(2, '0'))
       assert.equal(template.variantIndex, index)
@@ -59,12 +71,40 @@ test('catalog preserves the original 100 identities in order and appends 10 agri
   }
 })
 
-test('110 renderable recipes have unique landmarks and spatial compositions', () => {
-  assert.equal(SCENE_RECIPES.length, 110)
+test('algorithm shortcuts aggregate communities without creating new template identities', () => {
+  assert.deepEqual(BIM_ALGORITHM_FILTERS.map(item => item.name), ['智慧工地', '智慧水利', '污水处理', '智慧城管', '智慧社区园区', '智慧校园', '危化安全生产', '明厨亮灶', '加油站安全监管'])
+  assert.deepEqual(BIM_ALGORITHM_FILTERS.map(item => item.count), [6, 6, 6, 6, 20, 10, 6, 6, 6])
+  for (const item of BIM_ALGORITHM_FILTERS) assert.equal(searchBimTemplates({ industryId: item.id }).length, item.count)
+  const community = BIM_TEMPLATES.filter(template => ['smart-park', 'residential-community'].includes(template.industryId))
+  for (const keyword of ['智慧社区园区', 'community-park']) assert.deepEqual(searchBimTemplates({ keyword }), community)
+  assert.deepEqual(searchBimTemplates({ industryId: 'community-park' }), community)
+  assert.ok(searchBimTemplates({ industryId: 'open-kitchen' }).every(template => template.mode === 'cutaway'))
+  const labels = [...BIM_INDUSTRIES, ...BIM_ALGORITHM_FILTERS].map(item => item.name)
+  for (const template of BIM_TEMPLATES) {
+    labels.push(template.name, template.heroLabel)
+    for (const floor of template.floors) labels.push(floor.label, ...floor.zones.map(zone => zone.label))
+  }
+  for (const label of new Set(labels)) assert.ok(proEnglish[label] && !/\p{Script=Han}/u.test(proEnglish[label]), label)
+})
+
+test('new scene footprints and road edges stay within the site', () => {
+  for (const { id, entities, zones, roads } of SCENE_RECIPES.slice(110)) {
+    for (const item of [...entities, ...zones]) {
+      const { w, d } = item.params ?? item
+      safeWorld(Math.abs(item.x) + w / 2, Math.abs(item.z) + d / 2, id)
+    }
+    for (const { x1, z1, x2, z2, w } of roads) {
+      safeWorld(Math.max(Math.abs(x1), Math.abs(x2)) + w / 2, Math.max(Math.abs(z1), Math.abs(z2)) + w / 2, id)
+    }
+  }
+})
+
+test('152 renderable recipes have unique landmarks and spatial compositions', () => {
+  assert.equal(SCENE_RECIPES.length, 152)
   assert.deepEqual(SCENE_RECIPES.map(recipe => recipe.id), BIM_TEMPLATES.map(template => template.id))
-  assert.equal(new Set(SCENE_RECIPES.map(computeRecipeFingerprint)).size, 110)
+  assert.equal(new Set(SCENE_RECIPES.map(computeRecipeFingerprint)).size, 152)
   const shapes = SCENE_RECIPES.map(recipe => recipe.entities.map(({ type, x, z, rot, params }) => [type, x, z, rot, params.w, params.d, params.h]))
-  assert.equal(new Set(shapes.map(shape => JSON.stringify(shape))).size, 110)
+  assert.equal(new Set(shapes.map(shape => JSON.stringify(shape))).size, 152)
   assert.ok(SCENE_RECIPES.filter(recipe => recipe.mode === 'cutaway').length >= 15)
   for (const id of ['commercial-office-03', 'commercial-office-05', 'commercial-office-07', 'commercial-office-09', 'commercial-office-10', 'industrial-mfg-01', 'industrial-mfg-02', 'healthcare-04', 'healthcare-05', 'healthcare-06', 'smart-campus-10', 'transport-hub-01', 'retail-commerce-01', 'data-energy-01', 'residential-community-06', 'residential-community-07']) assert.equal(getSceneRecipeById(id).mode, 'cutaway', id)
   for (const recipe of SCENE_RECIPES) {

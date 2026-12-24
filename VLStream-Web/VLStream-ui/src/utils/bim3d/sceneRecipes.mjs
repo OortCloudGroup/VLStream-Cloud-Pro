@@ -32,6 +32,8 @@ const siteColors = {
   flat: '#9daf99', hills: '#819663', valley: '#739477', coast: '#dcc99c', river: '#96ac83', mountain: '#829184'
 }
 
+const inspectionIndustries = new Set(['smart-construction', 'smart-water', 'wastewater', 'city-management', 'hazardous-production', 'open-kitchen', 'gas-station'])
+
 export function deriveSceneGeometry(industryId, levels, structures) {
   const entities = structures.map(structure => ({
     ...structure,
@@ -43,8 +45,12 @@ export function deriveSceneGeometry(industryId, levels, structures) {
       const utility = /机房|配电|能源|生产|管|冷|泵|炉|柜|机组|产线|风机|塔筒|沉淀|曝气|轨|仓|车间|池/.test(item.label) ||
         (industryId === 'smart-agri' && /猪舍|料塔|氧化塘|蟹塘|增氧|养殖|水质|牛舍|挤奶|青贮|鸡舍|温室|烘干|水肥|茶垄|果树|气象|光伏/.test(item.label))
       const access = /门|岗|站台|广场|码头|月台|车库|通道|入口|停车|候车/.test(item.label)
-      const categories = utility ? ['SENSOR', 'SWITCH', 'GATEWAY'] : access ? ['VIDEO', 'GATEWAY'] : ['ELEVATOR', 'VIDEO', 'SENSOR']
-      const keywords = utility ? ['机房', '温湿度', '配电', 'sensor', 'relay'] : access ? ['门', '入口', '监控', 'cam'] : ['大堂', '电梯', 'lift', '梯控']
+      const inspection = inspectionIndustries.has(industryId)
+      const equipment = inspection && (utility || /塔吊|基坑|水尺|泄洪|格栅|监测|药剂|储罐|球罐|精馏|火炬|联锁|洗消|加油|卸油|充电|压缩|信号灯/.test(item.label))
+      const categories = inspection ? (equipment ? ['VIDEO', 'SENSOR', 'SWITCH', 'GATEWAY'] : ['VIDEO', 'SENSOR', 'GATEWAY'])
+        : utility ? ['SENSOR', 'SWITCH', 'GATEWAY'] : access ? ['VIDEO', 'GATEWAY'] : ['ELEVATOR', 'VIDEO', 'SENSOR']
+      const keywords = inspection ? (equipment ? ['监控', '传感', '开关', '网关', 'sensor', 'relay'] : ['监控', '巡查', 'cam'])
+        : utility ? ['机房', '温湿度', '配电', 'sensor', 'relay'] : access ? ['门', '入口', '监控', 'cam'] : ['大堂', '电梯', 'lift', '梯控']
       const { w, d } = item.params
       const span = Math.min(w, d) / (Math.abs(Math.cos(item.rot)) + Math.abs(Math.sin(item.rot)))
       let zoneWidth = item.rot ? span : w, zoneDepth = item.rot ? span : d
@@ -76,15 +82,22 @@ function buildScene(industryId, code, name, hero, heroLabel, accent, config) {
   const boundsHeight = Math.max(...entities.map(item => item.params.h + item.params.baseY))
   const target = [main.x * 0.3, boundsHeight * 0.28, main.z * 0.3]
   const distance = 250 + boundsHeight * 0.6
+  const inspection = inspectionIndustries.has(industryId)
+  const focus = [main.x * 0.16, boundsHeight * 0.29, main.z * 0.16]
+  const radius = mode === 'cutaway' ? 182 : 220 + boundsHeight * 0.42
+  const overview = inspection
+    ? { pos: [radius * 0.42, radius * (mode === 'cutaway' ? 0.95 : 0.72), radius], target: focus }
+    : { pos: [distance, distance * (mode === 'cutaway' ? 0.7 : 0.46), distance], target: [target[0], target[1] + (mode === 'cutaway' ? 0 : 3.5), target[2]] }
   return {
     id, industryId, name, hero, heroLabel, accent, mode,
-    palette: { ground: mode === 'cutaway' ? '#c5cbd0' : siteColors[terrain], accent, glow: accent, buildingTint: config.tint },
+    ...(inspection ? { presentation: 'inspection' } : {}),
+    palette: { ground: mode === 'cutaway' ? '#c5cbd0' : siteColors[terrain], accent, glow: accent, buildingTint: config.tint ?? accent },
     terrain: { type: terrain, elevationSeed: [...id].reduce((seed, char) => (seed * 31 + char.charCodeAt(0)) >>> 0, 7), water: waters, ...(config.hydrology ? {hydrology:config.hydrology} : {}) },
     ...(config.scenery ? {scenery:config.scenery} : {}),
     roads, entities, props: dressing, levels, zones,
     dynamics: [...new Set([...dynamics, ...(roads.some(segment => segment.traffic) ? ['traffic'] : [])])],
     camera: {
-      overview: config.overview ?? { pos: [distance, distance * (mode === 'cutaway' ? 0.7 : 0.46), distance], target: [target[0], target[1] + (mode === 'cutaway' ? 0 : 3.5), target[2]] },
+      overview: config.overview ?? overview,
       top: { pos: [target[0], 420 + boundsHeight, target[2] + 0.01], target: [...target] },
       orbit: { pos: [-distance, distance * 0.55, distance], target: [...target], autoRotateSpeed: 0.65 }
     }
@@ -1224,6 +1237,396 @@ export const SCENE_RECIPES = [
     ],
     roads: [...road(10, true, [-167, 66], [-114, 66], [-61, 66], [-61, 17], [135, 17])],
     props: [props('parkedTrucks', 6, 31, 5, 1, 23, 0)], dynamics: ['conveyor', 'traffic', 'beacon']
+  }),
+  buildScene('smart-construction', '01', '高层主体施工工地', 'highrise-construction-site', '塔吊吊笼与外脚手架主体施工', '#ea580c', {
+    strata: [['施工地面', 0], ['作业平台', 4], ['高空吊装', 9]],
+    entities: [
+      entity('scaffold_building', '主体脚手架', -26, -23, 90, 61, 76, { floors: 8 }),
+      entity('tower_crane', '塔吊作业区', -86, -15, 16, 16, 112),
+      entity('tower_crane', '塔吊作业区', 40, -40, 18, 18, 99, { reverse: true }),
+      entity('site_gate_wash', '实名制洗车通道', -43, 37, 62, 39, 17),
+      entity('rebar_material_yard', '钢筋加工棚', 72, 16, 72, 51, 20)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('smart-construction', '02', '深基坑支护作业区', 'deep-foundation-pit', '阶梯深基坑内支撑与临边护栏', '#ea580c', {
+    strata: [['基坑底部', -6], ['支撑层', -3], ['临边防护', 0]],
+    entities: [
+      entity('deep_excavation_pit', '基坑支护区', -29, 0, 136, 104, 10, { baseY: -6 }),
+      entity('tower_crane', '塔吊作业区', -72, -68, 16, 16, 66),
+      entity('rebar_material_yard', '钢筋加工棚', 85, -32, 68, 47, 17),
+      entity('site_gate_wash', '实名制洗车通道', 81, 30, 60, 40, 15)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('smart-construction', '03', '工地实名制出入口', 'construction-gate-wash', '门禁闸机洗车槽与围挡', '#ea580c', {
+    strata: [['施工地面', 0], ['作业平台', 4], ['高空吊装', 9]],
+    entities: [
+      entity('site_gate_wash', '实名制洗车通道', 4, 23, 114, 72, 34),
+      entity('scaffold_building', '主体脚手架', -55, -43, 65, 42, 30, { floors: 3 }),
+      entity('rebar_material_yard', '钢筋加工棚', 41, -43, 79, 41, 18)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('smart-construction', '04', '钢筋加工与物料场', 'rebar-staging-yard', '露天钢筋加工棚与堆料塔吊', '#ea580c', {
+    strata: [['施工地面', 0], ['作业平台', 4], ['高空吊装', 9]],
+    entities: [
+      entity('rebar_material_yard', '钢筋加工棚', -13, 12, 123, 84, 33),
+      entity('tower_crane', '塔吊作业区', -84, 9, 14, 14, 65),
+      entity('clean_plant', '项目办公楼', 63, -54, 69, 32, 15)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('smart-construction', '05', '钢结构厂房吊装工地', 'steel-frame-erection', '大跨厂房吊装与双塔吊协同', '#ea580c', {
+    strata: [['施工地面', 0], ['作业平台', 4], ['高空吊装', 9]],
+    entities: [
+      entity('scaffold_building', '主体脚手架', -12, -24, 141, 70, 35, { steel: true, floors: 2 }),
+      entity('tower_crane', '塔吊作业区', -100, -2, 18, 18, 74),
+      entity('tower_crane', '塔吊作业区', 75, -32, 17, 17, 84, { reverse: true }),
+      entity('rebar_material_yard', '钢筋加工棚', 42, 46, 86, 44, 18)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('smart-construction', '06', '地铁明挖基坑工地', 'metro-open-cut-site', '长条地铁明挖基坑与围挡通道', '#ea580c', {
+    strata: [['基坑底部', -7], ['支撑层', -3], ['临边防护', 0]],
+    entities: [
+      entity('deep_excavation_pit', '基坑支护区', 0, -20, 230, 54, 12, { baseY: -7 }),
+      entity('tower_crane', '塔吊作业区', -61, -63, 16, 16, 69),
+      entity('site_gate_wash', '实名制洗车通道', -83, 43, 61, 40, 17),
+      entity('roadwork_enclosure', '施工围挡区', 51, 42, 95, 48, 14)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('smart-water', '01', '河道水尺监测站', 'river-gauge-station', '涉水水尺标桩与岸边遥测站', '#0284c7', {
+    strata: [['水面监测', 0], ['堤岸巡查', 4], ['水文遥测', 9]],
+    terrain: 'river', waters: [water('river', 0, 44, 376, 135)],
+    entities: [
+      entity('water_gauge_station', '水尺遥测站', 13, 11, 42, 51, 46),
+      entity('levee_promenade', '防汛巡护步道', -22, -33, 142, 31, 15),
+      entity('clean_plant', '水文泵站', -46, -69, 49, 29, 17)
+    ],
+    roads: [], props: []
+  }),
+  buildScene('smart-water', '02', '水库大坝泄洪闸', 'reservoir-spillway-dam', '重力大坝弧形泄洪闸与消力池', '#0284c7', {
+    strata: [['水面监测', 0], ['堤岸巡查', 4], ['水文遥测', 9]],
+    terrain: 'mountain', waters: [water('lake', 0, 20, 288, 153)],
+    entities: [
+      entity('spillway_dam', '泄洪闸坝', -9, 2, 156, 86, 56),
+      entity('water_gauge_station', '水尺遥测站', 93, 21, 30, 36, 31),
+      entity('levee_promenade', '防汛巡护步道', 103, -25, 53, 35, 17)
+    ],
+    roads: [], props: []
+  }),
+  buildScene('smart-water', '03', '城市排涝泵闸站', 'urban-drainage-station', '排涝闸坝泵房与漂浮物拦网', '#0284c7', {
+    strata: [['水面监测', 0], ['堤岸巡查', 4], ['水文遥测', 9]],
+    terrain: 'river', waters: [water('river', 0, 44, 376, 135)],
+    entities: [
+      entity('drainage_outfall', '排水口格栅', -48, -5, 80, 65, 31),
+      entity('spillway_dam', '泄洪闸坝', 49, -4, 86, 55, 22, { gates: 3 }),
+      entity('water_gauge_station', '水尺遥测站', -5, 49, 25, 32, 25),
+      entity('clean_plant', '水文泵站', 37, -57, 62, 36, 19)
+    ],
+    roads: [], props: []
+  }),
+  buildScene('smart-water', '04', '亲水堤岸防溺水段', 'riverfront-drowning-watch', '滨水步道救生桩与预警广播', '#0284c7', {
+    strata: [['水面监测', 0], ['堤岸巡查', 4], ['水文遥测', 9]],
+    terrain: 'river', waters: [water('river', 0, 44, 376, 135)],
+    entities: [
+      entity('levee_promenade', '防汛巡护步道', 0, -16, 181, 53, 24),
+      entity('water_gauge_station', '水尺遥测站', 63, 31, 27, 38, 26),
+      entity('pitched_villa', '救生岗亭', -52, -63, 39, 30, 18)
+    ],
+    roads: [], props: [props('boats', -61, 43, 2, 1, 63, 0)]
+  }),
+  buildScene('smart-water', '05', '入河排污口监管段', 'outfall-inspection-reach', '排口翼墙格栅与漂浮拦截浮筒', '#0284c7', {
+    strata: [['水面监测', 0], ['堤岸巡查', 4], ['水文遥测', 9]],
+    terrain: 'river', waters: [water('river', 0, 44, 376, 135)],
+    entities: [
+      entity('drainage_outfall', '排水口格栅', -16, 1, 113, 84, 39),
+      entity('water_gauge_station', '水尺遥测站', 65, 18, 27, 38, 34),
+      entity('levee_promenade', '防汛巡护步道', 76, -28, 63, 34, 17)
+    ],
+    roads: [], props: []
+  }),
+  buildScene('smart-water', '06', '山谷蓄水库岸线', 'valley-reservoir-shore', '山谷库湾水位监测与堤坝巡护', '#0284c7', {
+    strata: [['水面监测', 0], ['堤岸巡查', 4], ['水文遥测', 9]],
+    terrain: 'mountain', waters: [water('lake', 0, 20, 288, 153)],
+    entities: [
+      entity('water_gauge_station', '水尺遥测站', 53, 14, 39, 43, 40),
+      entity('spillway_dam', '泄洪闸坝', -75, -6, 90, 56, 27, { gates: 2 }),
+      entity('levee_promenade', '防汛巡护步道', 39, -39, 119, 41, 22)
+    ],
+    roads: [], props: []
+  }),
+  buildScene('wastewater', '01', '粗细格栅与沉砂池', 'grit-screen-headworks', '多道进水格栅与旋流沉砂池', '#0891b2', {
+    strata: [['处理设施', 0], ['巡检平台', 4], ['水质仪表', 9]],
+    entities: [
+      entity('grit_screen_channel', '进水格栅渠', -31, 0, 123, 88, 31),
+      entity('clean_plant', '预处理机房', 74, -34, 61, 34, 17),
+      entity('effluent_monitor_station', '消毒出水监测站', 73, 21, 60, 53, 16)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('wastewater', '02', '生化曝气反应池', 'biological-aeration-plant', '曝气反应池鼓风机房与巡检桥', '#0891b2', {
+    strata: [['处理设施', 0], ['巡检平台', 4], ['水质仪表', 9]],
+    entities: [
+      entity('aeration_basin', '生化曝气池', 22, 10, 137, 88, 12, { cells: 4 }),
+      entity('grit_screen_channel', '进水格栅渠', -85, -7, 58, 64, 17),
+      entity('clean_plant', '鼓风机房', 38, -61, 79, 32, 16)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('wastewater', '03', '二沉池与回流泵房', 'clarifier-return-pumps', '双圆二沉池刮泥桥与回流泵站', '#0891b2', {
+    strata: [['处理设施', 0], ['巡检平台', 4], ['水质仪表', 9]],
+    entities: [
+      entity('circular_clarifier', '二沉池', -65, 0, 87, 87, 12),
+      entity('circular_clarifier', '二沉池', 29, 9, 82, 82, 12),
+      entity('effluent_monitor_station', '消毒出水监测站', 99, -7, 46, 62, 14),
+      entity('clean_plant', '回流泵房', -9, -63, 73, 29, 17)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('wastewater', '04', '污泥脱水车间', 'sludge-dewatering-cutaway', '剖切带式压滤机与螺旋输送线', '#0891b2', {
+    mode: 'cutaway', strata: [['操作台面', 0], ['设备巡查', 4], ['上部设施', 10]],
+    entities: [
+      entity('sludge_dewatering_hall', '污泥脱水车间', 15, 7, 119, 84, 32),
+      entity('tank_farm', '污泥储罐', -77, -24, 46, 42, 23, { vessels: 2 })
+    ],
+    roads: [], props: []
+  }),
+  buildScene('wastewater', '05', '加药间与水质监测', 'chemical-dosing-cutaway', '剖切药剂储罐加药泵与仪表柜', '#0891b2', {
+    mode: 'cutaway', strata: [['操作台面', 0], ['设备巡查', 4], ['上部设施', 10]],
+    entities: [
+      entity('chemical_dosing_room', '药剂计量与分析', -20, 0, 99, 69, 32),
+      entity('effluent_monitor_station', '消毒出水监测站', 62, -16, 52, 54, 18)
+    ],
+    roads: [], props: []
+  }),
+  buildScene('wastewater', '06', '一体化深度净化站', 'tertiary-purification-plant', '格栅沉淀消毒与在线监测全流程', '#0891b2', {
+    strata: [['处理设施', 0], ['巡检平台', 4], ['水质仪表', 9]],
+    entities: [
+      entity('grit_screen_channel', '进水格栅渠', -74, -5, 60, 75, 21),
+      entity('circular_clarifier', '二沉池', 1, -11, 74, 74, 11),
+      entity('effluent_monitor_station', '消毒出水监测站', 79, 23, 65, 48, 18),
+      entity('chemical_dosing_room', '药剂计量与分析', 77, -40, 61, 48, 21, { cutaway: false })
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('city-management', '01', '商业沿街市容治理', 'commercial-street-mgmt', '沿街店招外摆遮阳棚与便道桩', '#2563eb', {
+    strata: [['市政路面', 0], ['街面巡查', 4], ['市政设施', 9]],
+    entities: [
+      entity('commercial_street_block', '商街外摆区', -65, -20, 115, 63, 36),
+      entity('commercial_street_block', '商街外摆区', 58, -22, 120, 59, 31, { market: true }),
+      entity('urban_intersection_plaza', '路口井盖与信号灯', 4, 50, 98, 68, 19)
+    ],
+    roads: road(9, true, [-151, 96], [151, 96]), props: [props('streetLights', -123, 103, 6, 1, 49, 0)]
+  }),
+  buildScene('city-management', '02', '市政路口井盖监管', 'intersection-manhole-watch', '四向斑马线井盖防撞桶与信号灯', '#2563eb', {
+    strata: [['市政路面', 0], ['街面巡查', 4], ['市政设施', 9]],
+    entities: [
+      entity('urban_intersection_plaza', '路口井盖与信号灯', 15, 10, 152, 109, 32),
+      entity('commercial_street_block', '商街外摆区', -52, -69, 98, 39, 21),
+      entity('roadwork_enclosure', '施工围挡区', -97, 15, 56, 50, 12)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 103, 6, 1, 49, 0)]
+  }),
+  buildScene('city-management', '03', '道路占道施工监管', 'roadwork-hoarding-site', '围挡施工区渣土堆与警示锥', '#2563eb', {
+    strata: [['市政路面', 0], ['街面巡查', 4], ['市政设施', 9]],
+    entities: [
+      entity('roadwork_enclosure', '施工围挡区', 13, 8, 124, 85, 28),
+      entity('urban_intersection_plaza', '路口井盖与信号灯', -90, 11, 68, 55, 18),
+      entity('commercial_street_block', '商街外摆区', 35, -59, 107, 40, 21)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 103, 6, 1, 49, 0)]
+  }),
+  buildScene('city-management', '04', '环卫垃圾转运站', 'sanitation-transfer-hub', '密闭压缩转运泊位与分类垃圾桶', '#2563eb', {
+    strata: [['市政路面', 0], ['街面巡查', 4], ['市政设施', 9]],
+    entities: [
+      entity('sanitation_transfer_station', '垃圾压缩泊位', -19, 0, 116, 83, 32),
+      entity('commercial_street_block', '商街外摆区', 90, -35, 80, 44, 25),
+      entity('roadwork_enclosure', '施工围挡区', 76, 22, 48, 34, 10)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 103, 6, 1, 49, 0)]
+  }),
+  buildScene('city-management', '05', '城市广场与便民街', 'civic-plaza-market-lane', '便民商街宣传栏与外摆监管', '#2563eb', {
+    strata: [['市政路面', 0], ['街面巡查', 4], ['市政设施', 9]],
+    entities: [
+      entity('commercial_street_block', '商街外摆区', -12, -48, 166, 62, 32, { market: true }),
+      entity('fountain_plaza', '便民喷泉广场', -50, 29, 76, 76, 17),
+      entity('urban_intersection_plaza', '路口井盖与信号灯', 51, 30, 104, 74, 21)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 103, 6, 1, 49, 0)]
+  }),
+  buildScene('city-management', '06', '下穿立交积水监测', 'underpass-flooding-watch', '下穿低洼车道雨水井与水位标', '#2563eb', {
+    strata: [['市政路面', 0], ['街面巡查', 4], ['市政设施', 9]],
+    entities: [
+      entity('urban_intersection_plaza', '路口井盖与信号灯', -38, 10, 118, 88, 22),
+      entity('water_gauge_station', '水尺遥测站', 48, 11, 40, 52, 29, { flood: true }),
+      entity('drainage_outfall', '排水口格栅', 57, -41, 68, 43, 19)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 103, 6, 1, 49, 0)]
+  }),
+  buildScene('hazardous-production', '01', '甲类危化罐区', 'hazmat-tank-farm-zone', '防火堤立式球罐与火炬监控', '#dc2626', {
+    strata: [['装置地面', 0], ['工艺平台', 4], ['安全监测', 9]],
+    entities: [
+      entity('tank_farm', '危化储罐区', -59, -26, 92, 61, 33),
+      entity('sphere_tank', '加压球罐', 35, -26, 72, 56, 32, { vessels: 2 }),
+      entity('pipe_rack', '工艺管廊', -13, 16, 183, 12, 12),
+      entity('flare_tower', '安全火炬塔', 96, -38, 19, 20, 62),
+      entity('hazmat_warehouse', '防爆危化库', 52, 51, 68, 43, 17)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('hazardous-production', '02', '精馏反应装置区', 'distillation-reactor-unit', '多层钢构精馏塔与回流罐', '#dc2626', {
+    strata: [['装置地面', 0], ['工艺平台', 4], ['安全监测', 9]],
+    entities: [
+      entity('distillation_unit', '精馏装置', -27, 0, 88, 61, 77),
+      entity('pipe_rack', '工艺管廊', 0, 47, 177, 14, 14),
+      entity('tank_farm', '危化储罐区', 69, -11, 76, 64, 29),
+      entity('flare_tower', '安全火炬塔', -91, -23, 17, 17, 64)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('hazardous-production', '03', '危化槽车装卸栈台', 'hazmat-loading-gantry', '鹤管装卸栈台槽车与洗眼淋浴间', '#dc2626', {
+    strata: [['装置地面', 0], ['工艺平台', 4], ['安全监测', 9]],
+    entities: [
+      entity('hazmat_loading_rack', '槽车装卸台', 2, 20, 138, 86, 31),
+      entity('tank_farm', '危化储罐区', -69, -51, 65, 43, 23),
+      entity('hazmat_warehouse', '防爆危化库', 41, -55, 89, 45, 21)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('hazardous-production', '04', '危化甲类防爆库', 'explosion-proof-warehouse', '泄爆屋顶防爆门与危化桶货位', '#dc2626', {
+    strata: [['装置地面', 0], ['工艺平台', 4], ['安全监测', 9]],
+    entities: [
+      entity('hazmat_warehouse', '防爆危化库', -30, 0, 128, 87, 37),
+      entity('hazmat_loading_rack', '槽车装卸台', 86, 21, 78, 52, 21),
+      entity('flare_tower', '安全火炬塔', 71, -41, 21, 20, 43)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('hazardous-production', '05', '危化防爆中控室', 'hazmat-control-room-cutaway', '剖切值守大屏席位与安全联锁', '#dc2626', {
+    mode: 'cutaway', strata: [['操作台面', 0], ['设备巡查', 4], ['上部设施', 10]],
+    entities: [
+      entity('interior_command', '防爆联锁中控室', -15, 0, 80, 58, 19),
+      entity('chemical_dosing_room', '药剂计量与分析', 51, -8, 43, 39, 16)
+    ],
+    roads: [], props: []
+  }),
+  buildScene('hazardous-production', '06', '化工检修动火作业区', 'hotwork-turnaround-zone', '装置围挡警示与移动消防监控', '#dc2626', {
+    strata: [['装置地面', 0], ['工艺平台', 4], ['安全监测', 9]],
+    entities: [
+      entity('distillation_unit', '精馏装置', -57, -36, 72, 48, 51),
+      entity('roadwork_enclosure', '施工围挡区', -52, 34, 91, 61, 22, { hot: true }),
+      entity('hazmat_loading_rack', '槽车装卸台', 53, 16, 97, 66, 24),
+      entity('pipe_rack', '工艺管廊', 47, -39, 115, 16, 17)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('open-kitchen', '01', '学校食堂大后厨', 'school-canteen-kitchen', '剖切排烟罩炒灶线与明档出餐口', '#f59e0b', {
+    mode: 'cutaway', strata: [['操作台面', 0], ['设备巡查', 4], ['上部设施', 10]],
+    entities: [
+      entity('commercial_kitchen_hall', '热厨与切配区', -24, 4, 112, 80, 30, { variant: 'canteen' }),
+      entity('kitchen_wash_sterilize', '洗消留样区', 62, -12, 56, 48, 20)
+    ],
+    roads: [], props: []
+  }),
+  buildScene('open-kitchen', '02', '酒店中餐明档后厨', 'hotel-open-kitchen', '剖切岛式烹饪台与透明传菜窗口', '#f59e0b', {
+    mode: 'cutaway', strata: [['操作台面', 0], ['设备巡查', 4], ['上部设施', 10]],
+    entities: [
+      entity('commercial_kitchen_hall', '热厨与切配区', 23, 6, 110, 86, 33, { variant: 'hotel' }),
+      entity('kitchen_cold_pantry', '冷库与食材货架', -63, -16, 56, 42, 18)
+    ],
+    roads: [], props: []
+  }),
+  buildScene('open-kitchen', '03', '切配与粗加工间', 'prep-processing-room', '剖切不锈钢切配台水槽与加盖桶', '#f59e0b', {
+    mode: 'cutaway', strata: [['操作台面', 0], ['设备巡查', 4], ['上部设施', 10]],
+    entities: [
+      entity('commercial_kitchen_hall', '热厨与切配区', -10, 17, 116, 78, 27, { variant: 'prep' }),
+      entity('kitchen_cold_pantry', '冷库与食材货架', 16, -47, 82, 46, 19)
+    ],
+    roads: [], props: []
+  }),
+  buildScene('open-kitchen', '04', '餐具洗消与留样间', 'dishwash-sample-room', '剖切洗碗机消毒柜与食品留样柜', '#f59e0b', {
+    mode: 'cutaway', strata: [['操作台面', 0], ['设备巡查', 4], ['上部设施', 10]],
+    entities: [
+      entity('kitchen_wash_sterilize', '洗消留样区', 17, 0, 120, 81, 32),
+      entity('kitchen_cold_pantry', '冷库与食材货架', -72, -6, 54, 58, 21)
+    ],
+    roads: [], props: []
+  }),
+  buildScene('open-kitchen', '05', '食材冷库与防鼠库房', 'cold-room-rodent-pantry', '剖切冷库门货架与门口防鼠挡板', '#f59e0b', {
+    mode: 'cutaway', strata: [['操作台面', 0], ['设备巡查', 4], ['上部设施', 10]],
+    entities: [
+      entity('kitchen_cold_pantry', '冷库与食材货架', -26, 0, 113, 78, 33),
+      entity('kitchen_wash_sterilize', '洗消留样区', 63, 13, 61, 48, 18)
+    ],
+    roads: [], props: []
+  }),
+  buildScene('open-kitchen', '06', '连锁中央厨房产线', 'central-kitchen-line', '剖切热厨烹调线洗消与分拣区', '#f59e0b', {
+    mode: 'cutaway', strata: [['操作台面', 0], ['设备巡查', 4], ['上部设施', 10]],
+    entities: [
+      entity('commercial_kitchen_hall', '热厨与切配区', -41, 1, 100, 85, 29, { variant: 'central' }),
+      entity('kitchen_wash_sterilize', '洗消留样区', 48, -24, 72, 46, 20),
+      entity('kitchen_cold_pantry', '冷库与食材货架', 48, 25, 72, 46, 20)
+    ],
+    roads: [], props: []
+  }),
+  buildScene('gas-station', '01', '标准城市加油站', 'standard-gas-station', '发光罩棚多枪加油岛与便利店', '#e11d48', {
+    strata: [['站区地面', 0], ['设备层', 4], ['站区安防', 9]],
+    entities: [
+      entity('fuel_canopy_islands', '罩棚加油岛', 7, 16, 119, 76, 29),
+      entity('cstore_station_house', '便利店值班室', -24, -53, 79, 44, 18, { cutaway: false }),
+      entity('fuel_unloading_bay', '油罐卸油区', -93, 15, 67, 51, 17)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('gas-station', '02', '油罐区与槽车卸油站', 'tank-unloading-station', '地埋油罐口呼吸阀与槽车卸油管', '#e11d48', {
+    strata: [['站区地面', 0], ['设备层', 4], ['站区安防', 9]],
+    entities: [
+      entity('fuel_unloading_bay', '油罐卸油区', -15, 14, 123, 78, 35),
+      entity('fuel_canopy_islands', '罩棚加油岛', 90, -6, 73, 51, 18, { lanes: 2, brand: '#1674ba' }),
+      entity('cstore_station_house', '便利店值班室', -29, -58, 81, 41, 17, { cutaway: false })
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('gas-station', '03', '高速综合加油站', 'highway-fuel-plaza', '双罩棚大车加油岛与服务站房', '#e11d48', {
+    strata: [['站区地面', 0], ['设备层', 4], ['站区安防', 9]],
+    entities: [
+      entity('fuel_canopy_islands', '罩棚加油岛', -49, 15, 130, 85, 32),
+      entity('fuel_canopy_islands', '罩棚加油岛', 72, 22, 94, 68, 26, { lanes: 2, brand: '#ee8c18' }),
+      entity('cstore_station_house', '便利店值班室', 21, -55, 98, 44, 20, { cutaway: false }),
+      entity('fuel_unloading_bay', '油罐卸油区', -78, -59, 75, 43, 19)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('gas-station', '04', '油气电综合能源站', 'multi-energy-fuel-hub', '加油罩棚充电车棚与光伏站顶', '#e11d48', {
+    strata: [['站区地面', 0], ['设备层', 4], ['站区安防', 9]],
+    entities: [
+      entity('fuel_canopy_islands', '罩棚加油岛', -52, 18, 108, 71, 29, { brand: '#047bac' }),
+      entity('solar_array', '光伏充电棚', 62, 14, 97, 66, 14),
+      entity('cstore_station_house', '便利店值班室', 33, -54, 84, 42, 19, { cutaway: false }),
+      entity('fuel_unloading_bay', '油罐卸油区', -65, -54, 77, 46, 17)
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
+  }),
+  buildScene('gas-station', '05', '加油站便利店与值班室', 'station-cstore-cutaway', '剖切收银货架监控席与配电角', '#e11d48', {
+    mode: 'cutaway', strata: [['操作台面', 0], ['设备巡查', 4], ['上部设施', 10]],
+    entities: [
+      entity('cstore_station_house', '便利店值班室', 19, 4, 110, 78, 29, { cutaway: true }),
+      entity('fuel_unloading_bay', '油罐卸油区', -75, -12, 69, 49, 17)
+    ],
+    roads: [], props: []
+  }),
+  buildScene('gas-station', '06', '加油站洗车与消防岛', 'carwash-fire-island', '加油岛旁洗车亭与消防沙箱器材', '#e11d48', {
+    strata: [['站区地面', 0], ['设备层', 4], ['站区安防', 9]],
+    entities: [
+      entity('fuel_canopy_islands', '罩棚加油岛', -37, 12, 96, 71, 24, { lanes: 2 }),
+      entity('sanitation_transfer_station', '自动洗车亭', 64, 10, 87, 60, 25, { wash: true }),
+      entity('fuel_unloading_bay', '油罐卸油区', -64, -56, 75, 47, 16),
+      entity('cstore_station_house', '便利店值班室', 37, -52, 86, 46, 17, { cutaway: false })
+    ],
+    roads: road(9, true, [-151, 89], [151, 89]), props: [props('streetLights', -123, 99, 6, 1, 49, 0)]
   }),
 ]
 

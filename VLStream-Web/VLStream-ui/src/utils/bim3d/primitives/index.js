@@ -5,6 +5,7 @@ import { transport } from './transport.js'
 import { agriculture } from './agriculture.js'
 import { interior } from './interior.js'
 import { landscape } from './landscape.js'
+import { safetyOps } from './safetyOps.js'
 
 export const primitives = Object.freeze({
   ...buildings,
@@ -14,6 +15,7 @@ export const primitives = Object.freeze({
   ...agriculture,
   ...interior,
   ...landscape,
+  ...safetyOps,
 })
 export const primitiveTypes = Object.freeze(Object.keys(primitives))
 export function buildPrimitive(type, params, ctx) {

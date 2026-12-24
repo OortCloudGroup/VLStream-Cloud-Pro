@@ -50,7 +50,7 @@
             <span class="tpl-ind">{{ $tp(effectiveTemplate.industryName) }}</span>
             <span class="tpl-sep">/</span>
             <strong class="tpl-title">{{ $tp(effectiveTemplate.name) }}</strong>
-            <span class="tpl-matrix-badge">{{ $tp('110套模板库') }} ▾</span>
+            <span class="tpl-matrix-badge">{{ $tp('152套模板库') }} ▾</span>
           </button>
           <div v-if="templateCustomized" class="bim-pill-wrap">
             <span class="coverage-pill">{{ $tp('已由助手调整') }}</span>

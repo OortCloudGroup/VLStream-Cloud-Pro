@@ -54,9 +54,9 @@ function createStage(renderer) {
   } catch (error) { dispose(); throw error }
 }
 
-function heroCamera(site) {
+function heroCamera(site, inspection) {
   const camera = new THREE.PerspectiveCamera(34, WIDTH / HEIGHT, 0.1, 3000)
-  const direction = new THREE.Vector3().setFromSphericalCoords(1, Math.PI / 3, THREE.MathUtils.degToRad(38))
+  const direction = new THREE.Vector3().setFromSphericalCoords(1, inspection ? 0.94 : Math.PI / 3, THREE.MathUtils.degToRad(inspection ? 24 : 38))
   camera.position.copy(direction); camera.lookAt(0, 0, 0); camera.updateMatrixWorld()
   const box = new THREE.Box3(), toView = new THREE.Matrix4(), projected = []
   function collect(node) {
@@ -66,12 +66,19 @@ function heroCamera(site) {
     if (source.boundingBox.isEmpty()) return
     toView.multiplyMatrices(camera.matrixWorldInverse, node.matrixWorld)
     const bounds = source.boundingBox.clone().applyMatrix4(toView)
+    if (inspection && !node.isInstancedMesh) {
+      const point = new THREE.Vector3(), vertices = source.attributes.position
+      bounds.makeEmpty()
+      for (let index = 0; index < vertices.count; index++) {
+        bounds.expandByPoint(point.fromBufferAttribute(vertices, index).applyMatrix4(toView))
+      }
+    }
     box.union(bounds); projected.push(bounds)
   }
   for (const model of site.models ?? []) model.traverseVisible(collect)
   if (box.isEmpty()) site.root.traverseVisible(collect)
   if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(1, 1, 1))
-  const center = box.getCenter(new THREE.Vector3()), slope = Math.tan(THREE.MathUtils.degToRad(17)) * 0.78
+  const center = box.getCenter(new THREE.Vector3()), slope = Math.tan(THREE.MathUtils.degToRad(17)) * (inspection ? 0.97 : 0.78)
   let distance = 1
   for (const { min, max } of projected) {
     distance = Math.max(distance, max.z - center.z + Math.max(
@@ -114,6 +121,8 @@ export function createThumbnailRenderer({ createRenderer = options => new THREE.
   function capture({ id, theme }) {
     const template = getTemplate(id)
     if (!template || !ready()) return null
+    const scale = template.recipe?.presentation === 'inspection' ? 2 : 1
+    if (renderer.domElement?.width !== WIDTH * scale) renderer.setSize(WIDTH * scale, HEIGHT * scale, false)
     if (!libraries.has(theme)) libraries.set(theme, createMaterialLib(theme))
     stage.setTheme(theme)
     const { scene } = stage
@@ -122,7 +131,7 @@ export function createThumbnailRenderer({ createRenderer = options => new THREE.
       scene.add(site.root)
       for (const animate of site.animators ?? []) animate(0.2, 0.2)
       scene.updateMatrixWorld(true)
-      renderer.render(scene, heroCamera(site))
+      renderer.render(scene, heroCamera(site, scale === 2))
       if (renderer.getContext?.().isContextLost?.()) return null
       const canvas = renderer.domElement, webp = canvas.toDataURL('image/webp', 0.82)
       return webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/png')
