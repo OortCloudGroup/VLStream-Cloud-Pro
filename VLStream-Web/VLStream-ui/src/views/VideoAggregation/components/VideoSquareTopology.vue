@@ -61,7 +61,7 @@
                 class="u-node-card"
                 :class="[
                   `kind-${node.kind}`,
-                  `cat-${String(node.category || 'other').toLowerCase()}`,
+                  ...resolveNodeVisualClasses(node),
                   {
                     'is-selected': selected && (selected === node.deviceId || selected === node.id),
                     'is-highlighted': node.highlighted,
@@ -290,7 +290,9 @@ import SceneFloatingTools from './SceneFloatingTools.vue'
 const statusText = status => translatePhrase(status === 'ONLINE' ? '在线' : status === 'OFFLINE' ? '离线' : '未知')
 import {
   filterAndHighlightUnifiedGraph,
-  layoutUnifiedTopology
+  layoutUnifiedTopology,
+  resolveDeviceVisualMeta,
+  resolvePlayableVideoDevice
 } from '@/utils/unifiedDeviceGraph.mjs'
 
 defineOptions({ name: 'VideoSquareTopology' })
@@ -377,12 +379,21 @@ const stageTransformStyle = computed(() => ({
 function resolveNodeIcon(node) {
   if (node.kind === 'core') return Cpu
   if (node.kind === 'hub') return Connection
-  if (node.isVideoDevice || node.category === 'VIDEO') return VideoCamera
-  if (node.category === 'SWITCH') return SwitchButton
-  if (node.category === 'ELEVATOR') return Monitor
-  if (node.category === 'GATEWAY') return Connection
-  if (node.category === 'SENSOR') return Odometer
+  const { iconKind } = resolveDeviceVisualMeta(node, props.deviceMap)
+  if (iconKind === 'video') return VideoCamera
+  if (iconKind === 'switch') return SwitchButton
+  if (iconKind === 'elevator') return Monitor
+  if (iconKind === 'sensor') return Odometer
+  if (iconKind === 'gateway') return Connection
   return Share
+}
+
+function resolveNodeVisualClasses(node) {
+  if (!node || node.kind !== 'device') {
+    return [`cat-${String(node?.category || 'other').toLowerCase()}`]
+  }
+  const meta = resolveDeviceVisualMeta(node, props.deviceMap)
+  return [`cat-${meta.iconKind}`, meta.isSubDevice ? 'is-sub-node' : ''].filter(Boolean)
 }
 
 function formatNodeStatus(node) {
@@ -418,8 +429,8 @@ function toggleCollapse(deviceId) {
 
 function handleNodeClick(node) {
   if (!node || node.kind !== 'device') return
-  if (node.isVideoDevice && (node.videoDevice || props.deviceMap.has(node.deviceId))) {
-    const dev = node.videoDevice || props.deviceMap.get(node.deviceId)
+  const dev = resolvePlayableVideoDevice(node, props.deviceMap)
+  if (dev) {
     emit('select', { ...node, key: node.deviceId, label: node.deviceName, deviceId: dev.id || node.deviceId, videoDevice: dev })
     return
   }
@@ -829,6 +840,16 @@ function selectLegacy(node) {
 .cat-elevator .u-node-icon {
   background: rgba(139, 92, 246, 0.14);
   color: #7c3aed;
+}
+
+.cat-gateway .u-node-icon {
+  background: rgba(245, 158, 11, 0.14);
+  color: #d97706;
+}
+
+.cat-sub .u-node-icon {
+  background: rgba(168, 85, 247, 0.14);
+  color: #9333ea;
 }
 
 .u-node-body {

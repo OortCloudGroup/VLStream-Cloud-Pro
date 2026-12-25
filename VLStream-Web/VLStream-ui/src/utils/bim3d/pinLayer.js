@@ -1,16 +1,22 @@
 import * as THREE from 'three'
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import { planToWorld, worldToPlan } from './bimCoordinates.mjs'
+import { resolveDeviceVisualMeta } from '../unifiedDeviceGraph.mjs'
 
 const icons = {
   video: 'M3 7h12v10H3z M15 10l6-3v10l-6-3z',
   gateway: 'M3 14h18v6H3z M6 14V6m12 8V6M6 17h2m3 0h2',
-  sub: 'M12 3l9 9-9 9-9-9z M12 9l3 3-3 3-3-3z',
+  sensor: 'M10 13.5V6a2 2 0 0 1 4 0v7.5a3.5 3.5 0 1 1-4 0z M17 7h2 M17 10h2',
+  switch: 'M12 3v8 M7.4 6.6a7 7 0 1 0 9.2 0',
+  elevator: 'M4 4h16v16H4z M9 10l3-3 3 3 M9 14l3 3 3-3',
+  sub: 'M7 7h10v10H7z M10 4v3 M14 4v3 M10 17v3 M14 17v3 M4 10h3 M4 14h3 M17 10h3 M17 14h3',
 }
-function deviceButton(kind, text, caption, color, selected) {
+function deviceButton(role, iconKind, text, caption, color, selected) {
   const button = document.createElement('button')
   button.type = 'button'
-  button.className = `b3-pin b3-${kind}${selected ? ' is-selected' : ''}`
+  button.className = role === 'cluster'
+    ? `b3-pin b3-cluster${selected ? ' is-selected' : ''}`
+    : `b3-pin b3-${role} b3-icon-${iconKind}${selected ? ' is-selected' : ''}`
   button.style.setProperty('--pin-color', color)
   button.title = caption
   button.setAttribute('aria-label', caption)
@@ -19,7 +25,7 @@ function deviceButton(kind, text, caption, color, selected) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
     svg.setAttribute('viewBox', '0 0 24 24')
     const path = document.createElementNS(svg.namespaceURI, 'path')
-    path.setAttribute('d', icons[kind])
+    path.setAttribute('d', icons[iconKind] || icons[role] || icons.sub)
     svg.append(path)
     button.append(svg)
   }
@@ -128,11 +134,13 @@ export function createPinLayer({ scene, controls, rayFor, surfaceAt, callbacks, 
   }
   function marker(pin, anchor, cluster) {
     const group = new THREE.Group()
-    const kind = cluster ? 'cluster' : pin.isVideoDevice ? 'video' : pin.parentDeviceId || pin.nodeType === 'SUB_DEVICE' ? 'sub' : 'gateway'
+    const visual = cluster ? null : resolveDeviceVisualMeta(pin)
+    const role = cluster ? 'cluster' : visual.role
+    const iconKind = cluster ? 'cluster' : visual.iconKind
     const offline = cluster ? cluster.pins.every(item => item.onlineStatus === 'OFFLINE') : pin.onlineStatus === 'OFFLINE'
-    const color = offline ? offlineColor : pinColors[kind]
+    const color = offline ? offlineColor : pinColors[role]
     const selected = cluster ? cluster.pins.some(item => item.deviceId === data.selectedId) : pin.deviceId === data.selectedId
-    const height = { sub: 15, gateway: 21, video: 20, cluster: 24 }[kind]
+    const height = { sub: 15, gateway: 21, video: 20, cluster: 24 }[role]
     const width = (cluster ? 1.35 : 1) * (selected ? 1.3 : 1)
     group.position.copy(anchor)
     root.add(group)
@@ -149,7 +157,7 @@ export function createPinLayer({ scene, controls, rayFor, surfaceAt, callbacks, 
       highlight.scale.setScalar(5.9)
       group.add(highlight)
     }
-    const button = deviceButton(kind, cluster ? `+${cluster.count}` : '', cluster ? `${cluster.count} 个设备` : pin.deviceName || pin.deviceId, color, selected)
+    const button = deviceButton(role, iconKind, cluster ? `+${cluster.count}` : '', cluster ? `${cluster.count} 个设备` : pin.deviceName || pin.deviceId, color, selected)
     const label = new CSS2DObject(button)
     label.center.set(0.5, 1)
     label.position.y = height

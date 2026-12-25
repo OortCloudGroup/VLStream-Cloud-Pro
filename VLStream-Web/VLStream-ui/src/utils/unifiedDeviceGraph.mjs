@@ -53,26 +53,184 @@ function resolveCategoryLabel(category, isVideoDevice, nodeType) {
 }
 
 function buildVideoMatchKeys(video) {
-  const keys = []
-  const candidates = [
-    video?.deviceId,
-    video?.rawDeviceId,
-    video?.gbId,
-    video?.streamId,
-    video?.id != null ? String(video.id) : '',
-    video?.protocol && video?.id != null ? `${String(video.protocol).toLowerCase()}-${video.id}` : ''
-  ]
-  for (const c of candidates) {
-    const k = String(c || '').trim()
-    if (k && !keys.includes(k)) keys.push(k)
+  const exactKeys = []
+  const bareRowIds = []
+  const videoProtocols = new Set()
+  const addUnique = (arr, raw) => {
+    const k = String(raw ?? '').trim()
+    if (k && !arr.includes(k)) arr.push(k)
   }
-  return keys
+  const addProto = raw => {
+    const p = String(raw ?? '').trim().toUpperCase()
+    if (p) videoProtocols.add(p)
+    return p
+  }
+  const addProtoPair = (protoRaw, rowIdRaw) => {
+    const proto = addProto(protoRaw)
+    const rowId = String(rowIdRaw ?? '').trim()
+    if (proto && rowId) {
+      addUnique(exactKeys, `${proto}:${rowId}`)
+      addUnique(exactKeys, `${proto.toLowerCase()}-${rowId}`)
+    }
+    if (rowId) addUnique(bareRowIds, rowId)
+  }
+
+  if (Array.isArray(video?.sources)) {
+    for (const src of video.sources) {
+      if (!src) continue
+      addProtoPair(src.protocol, src.rowId)
+      addUnique(exactKeys, src.deviceId)
+      addUnique(exactKeys, src.serial)
+    }
+  }
+
+  const topProtocols = []
+  if (video?.protocol) topProtocols.push(video.protocol)
+  if (Array.isArray(video?.protocols)) {
+    for (const p of video.protocols) {
+      if (p) topProtocols.push(p)
+    }
+  }
+  for (const p of topProtocols) {
+    addProtoPair(p, video?.id)
+  }
+
+  for (const id of [video?.deviceId, video?.rawDeviceId, video?.gbId, video?.streamId]) {
+    addUnique(exactKeys, id)
+  }
+  if (video?.id != null) {
+    const idStr = String(video.id).trim()
+    if (idStr) {
+      if (idStr.includes(':') || /[-a-zA-Z]/.test(idStr)) {
+        addUnique(exactKeys, idStr)
+      } else {
+        addUnique(bareRowIds, idStr)
+      }
+    }
+  }
+
+  return { exactKeys, bareRowIds, videoProtocols }
+}
+
+export function resolvePlayableVideoDevice(node, deviceMap) {
+  if (!node) return null
+  if (node.videoDevice) return node.videoDevice
+  if (!(deviceMap instanceof Map)) return null
+
+  const candidates = []
+  const addCandidate = raw => {
+    const k = String(raw ?? '').trim()
+    if (k && !candidates.includes(k)) candidates.push(k)
+  }
+  addCandidate(node.deviceId)
+  addCandidate(node.id)
+
+  const extRef = parseJsonSafe(node.externalAdapterRef || node.externalAdapterRefJson)
+  if (extRef) {
+    addCandidate(extRef.deviceId)
+    const proto = String(extRef.wvpProtocol || '').trim()
+    const rowId = extRef.wvpRowId != null ? String(extRef.wvpRowId).trim() : ''
+    if (proto && rowId) {
+      addCandidate(`${proto.toUpperCase()}:${rowId}`)
+      addCandidate(`${proto.toLowerCase()}-${rowId}`)
+    }
+  }
+
+  for (const key of candidates) {
+    if (deviceMap.has(key)) return deviceMap.get(key)
+  }
+  return null
+}
+
+const ELEVATOR_KEYWORD_RE = /梯控|电梯|elevator|lift/
+const SENSOR_KEYWORD_RE = /传感|温湿度|温度|湿度|探头|烟感|水浸|气压|光照|液位|流量|电表|水表|sensor|probe|meter/
+const SWITCH_KEYWORD_RE = /开关|继电器|插座|灯控|断路器|空开|电锁|门禁|报警|声光|switch|relay|breaker|lock/
+
+function inferKindFromText(text) {
+  if (!text) return ''
+  if (ELEVATOR_KEYWORD_RE.test(text)) return 'elevator'
+  if (SENSOR_KEYWORD_RE.test(text)) return 'sensor'
+  if (SWITCH_KEYWORD_RE.test(text)) return 'switch'
+  return ''
+}
+
+export function resolveDeviceVisualMeta(node, deviceMap) {
+  if (!node) {
+    return {
+      playableVideo: false,
+      isSubDevice: false,
+      role: 'gateway',
+      iconKind: 'gateway',
+      categoryLabel: '联网主设备'
+    }
+  }
+
+  const playableVideo = Boolean(node.playableVideo || resolvePlayableVideoDevice(node, deviceMap))
+  const nodeType = String(node.nodeType || '').trim().toUpperCase()
+  const isSubDevice = Boolean(node.parentDeviceId || node.parentGatewayDeviceId || nodeType === 'SUB_DEVICE')
+
+  if (playableVideo) {
+    return {
+      playableVideo: true,
+      isSubDevice,
+      role: 'video',
+      iconKind: 'video',
+      categoryLabel: '视频设备'
+    }
+  }
+
+  const role = isSubDevice ? 'sub' : 'gateway'
+  const nameHay = String(node.deviceName || '').toLowerCase()
+  const rawCat = String(node.category || '').trim().toUpperCase()
+  const fullHay = `${node.productKey || ''} ${node.productName || ''}`.toLowerCase()
+
+  let iconKind = inferKindFromText(nameHay)
+  if (!iconKind) {
+    if (rawCat === 'SENSOR') iconKind = 'sensor'
+    else if (rawCat === 'SWITCH') iconKind = 'switch'
+    else if (rawCat === 'ELEVATOR') iconKind = 'elevator'
+    else if (rawCat === 'GATEWAY') iconKind = isSubDevice && nodeType !== 'GATEWAY' ? 'sub' : 'gateway'
+  }
+  if (!iconKind) {
+    iconKind = inferKindFromText(fullHay)
+  }
+  if (!iconKind) {
+    iconKind = isSubDevice ? 'sub' : 'gateway'
+  }
+
+  let categoryLabel
+  if (isSubDevice) {
+    if (iconKind === 'sensor') categoryLabel = '子设备 · 传感器'
+    else if (iconKind === 'switch') categoryLabel = '子设备 · 开关/控制'
+    else if (iconKind === 'elevator') categoryLabel = '子设备 · 梯控'
+    else categoryLabel = '子设备'
+  } else {
+    if (iconKind === 'sensor') categoryLabel = '传感设备'
+    else if (iconKind === 'switch') categoryLabel = '开关/控制设备'
+    else if (iconKind === 'elevator') categoryLabel = '梯控设备'
+    else if (nodeType === 'GATEWAY') categoryLabel = '网关主设备'
+    else categoryLabel = '联网主设备'
+  }
+
+  return {
+    playableVideo: false,
+    isSubDevice,
+    role,
+    iconKind,
+    categoryLabel
+  }
 }
 
 export function normalizeUnifiedDevices({ videoDevices = [], iotGraph = null } = {}) {
   const rawIotNodes = Array.isArray(iotGraph?.nodes) ? iotGraph.nodes : []
   const byDeviceId = new Map()
-  const videoKeyToIotId = new Map()
+  const exactVideoKeyToIotId = new Map()
+  const bareRowIdToIotIds = new Map()
+
+  const registerExactKey = (raw, iotId) => {
+    const k = String(raw ?? '').trim()
+    if (k && !exactVideoKeyToIotId.has(k)) exactVideoKeyToIotId.set(k, iotId)
+  }
 
   for (const item of rawIotNodes) {
     if (!item || !item.deviceId) continue
@@ -105,21 +263,28 @@ export function normalizeUnifiedDevices({ videoDevices = [], iotGraph = null } =
       videoDevice: null
     }
     byDeviceId.set(normalized.deviceId, normalized)
-    if (extRef?.wvpRowId != null && String(extRef.wvpRowId).trim()) {
-      videoKeyToIotId.set(String(extRef.wvpRowId).trim(), normalized.deviceId)
-      if (extRef.wvpProtocol) {
-        videoKeyToIotId.set(`${String(extRef.wvpProtocol).toLowerCase()}-${String(extRef.wvpRowId).trim()}`, normalized.deviceId)
-      }
+    registerExactKey(normalized.deviceId, normalized.deviceId)
+    if (extRef?.deviceId) {
+      registerExactKey(extRef.deviceId, normalized.deviceId)
     }
-    videoKeyToIotId.set(normalized.deviceId, normalized.deviceId)
+    if (extRef?.wvpRowId != null && String(extRef.wvpRowId).trim()) {
+      const rowId = String(extRef.wvpRowId).trim()
+      const extProto = String(extRef.wvpProtocol || '').trim()
+      if (extProto) {
+        registerExactKey(`${extProto.toUpperCase()}:${rowId}`, normalized.deviceId)
+        registerExactKey(`${extProto.toLowerCase()}-${rowId}`, normalized.deviceId)
+      }
+      if (!bareRowIdToIotIds.has(rowId)) bareRowIdToIotIds.set(rowId, [])
+      bareRowIdToIotIds.get(rowId).push(normalized.deviceId)
+    }
   }
 
   for (const v of Array.isArray(videoDevices) ? videoDevices : []) {
     if (!v) continue
-    const matchKeys = buildVideoMatchKeys(v)
+    const { exactKeys, bareRowIds, videoProtocols } = buildVideoMatchKeys(v)
     let matchedNode = null
-    for (const key of matchKeys) {
-      const iotId = videoKeyToIotId.get(key)
+    for (const key of exactKeys) {
+      const iotId = exactVideoKeyToIotId.get(key)
       if (iotId && byDeviceId.has(iotId)) {
         matchedNode = byDeviceId.get(iotId)
         break
@@ -129,15 +294,30 @@ export function normalizeUnifiedDevices({ videoDevices = [], iotGraph = null } =
         break
       }
     }
+    if (!matchedNode) {
+      for (const rowId of bareRowIds) {
+        const candidates = bareRowIdToIotIds.get(rowId) || []
+        for (const iotId of candidates) {
+          const candidateNode = byDeviceId.get(iotId)
+          if (!candidateNode) continue
+          const extProto = String(candidateNode.externalAdapterRef?.wvpProtocol || '').trim().toUpperCase()
+          if (videoProtocols.size === 0 || !extProto || videoProtocols.has(extProto)) {
+            matchedNode = candidateNode
+            break
+          }
+        }
+        if (matchedNode) break
+      }
+    }
 
     const vOnline = normalizeOnline(v.status, typeof v.online === 'boolean' ? v.online : undefined)
-    const vProto = v.protocolType || v.protocol || v.sourceType || 'CUSTOM'
+    const vProto = v.protocolType || v.protocol || v.protocols?.[0] || v.sources?.[0]?.protocol || v.sourceType || 'CUSTOM'
     if (matchedNode) {
       matchedNode.isVideoDevice = true
       matchedNode.category = 'VIDEO'
       matchedNode.videoDevice = v
       matchedNode.deviceName = matchedNode.deviceName || v.deviceName || v.name || matchedNode.deviceId
-      if (matchedNode.onlineStatus === 'UNKNOWN' && vOnline !== 'UNKNOWN') {
+      if (vOnline !== 'UNKNOWN') {
         matchedNode.onlineStatus = vOnline
       }
       if (!matchedNode.address && v.address) matchedNode.address = v.address
@@ -263,9 +443,11 @@ export function filterAndHighlightUnifiedGraph(graph, {
 
   function matchesBaseFilter(n) {
     if (online !== 'ALL' && n.onlineStatus !== online) return false
-    if (cat === 'VIDEO') return Boolean(n.isVideoDevice)
-    if (cat === 'IOT_MAIN') return !n.isVideoDevice && !n.parentDeviceId
-    if (cat === 'SUB_DEVICE') return Boolean(n.parentDeviceId) || n.nodeType === 'SUB_DEVICE'
+    const meta = resolveDeviceVisualMeta(n)
+    if (cat === 'VIDEO') return meta.playableVideo
+    if (cat === 'IOT_MAIN') return !meta.playableVideo && !meta.isSubDevice
+    if (cat === 'SUB_DEVICE') return meta.isSubDevice
+    if (cat === 'SENSOR' || cat === 'SWITCH' || cat === 'ELEVATOR') return meta.iconKind === cat.toLowerCase()
     if (cat !== 'ALL') return String(n.category || '').toUpperCase() === cat
     return true
   }

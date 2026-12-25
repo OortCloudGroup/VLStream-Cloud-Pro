@@ -10,12 +10,12 @@
                     <div v-else class="unified-stage">
                         <VideoSquareTopology v-if="mode === 'topology'" :unified-graph="unifiedGraph" :iot-loading="iotGraphLoading"
                             :device-map="deviceMap" :selected="point?.key" :theme-mode="theme" :active="active"
-                            @select="openPreview" @open-iot="openIotDrawer" @refresh="loadIotGraph" />
+                            @select="openPreview" @open-iot="openIotCard" @refresh="loadIotGraph" />
                         <VideoSquareBim v-else-if="mode === 'bim'" :key="bimIdentityKey" ref="bimRef" :scene="sceneSamples.bim"
                             :template-patch="bimPatch" :template-customized="bimCustomized" :patch-revision="revision" :restoring-template="phase === 'loading'"
                             @template-change="onBimTemplateChange" @restore-template="requestRestoreDefault"
                             :unified-graph="unifiedGraph" :iot-loading="iotGraphLoading" :device-map="deviceMap" :selected="point?.key"
-                            :theme-mode="theme" :active="active" @select="openPreview" @open-iot="openIotDrawer" @refresh="loadIotGraph" @clear="point = null" />
+                            :theme-mode="theme" :active="active" @select="openPreview" @open-iot="openIotCard" @refresh="loadIotGraph" @clear="point = null" />
                     </div>
                     <Transition name="toast">
                         <div v-if="toast" class="stage-toast" role="status">{{ $tp(toast) }}</div>
@@ -247,7 +247,15 @@
             </Transition>
             </Teleport>
         </div>
-        <IotDeviceControlDrawer v-model="iotDrawer.visible" :device-id="iotDrawer.deviceId" @updated="loadIotGraph" />
+        <VideoSquareIotDeviceCard
+            v-model="iotCard.visible"
+            :device-id="iotCard.deviceId"
+            :node="iotCard.node"
+            :portal="portal"
+            :theme="theme"
+            @updated="loadIotGraph"
+            @play-video="openPreview"
+        />
     </section>
 </template>
 
@@ -269,7 +277,7 @@ import { sampleBindings } from '@/generated-page/host.mjs'
 import topologySample from '@/generated-page/samples/topology.html?raw'
 import VideoSquareTopology from './VideoSquareTopology.vue'
 import VideoSquareBim from './VideoSquareBim.vue'
-import IotDeviceControlDrawer from '@/components/IotDeviceControlDrawer.vue'
+import VideoSquareIotDeviceCard from './VideoSquareIotDeviceCard.vue'
 
 const VideoSquareGeneratedPage = defineAsyncComponent(() => import('./VideoSquareGeneratedPage.vue'))
 
@@ -324,7 +332,7 @@ const isPage = computed(() => shown.value?.format === 'web-page-v1')
 const showGeneratedPage = computed(() => props.mode === 'topology' && (phase.value === 'generating' || !!draft.value))
 const iotGraphRaw = shallowRef(null)
 const iotGraphLoading = ref(false)
-const iotDrawer = reactive({ visible: false, deviceId: '' })
+const iotCard = reactive({ visible: false, deviceId: '', node: null })
 const unifiedGraph = computed(() => normalizeUnifiedDevices({ videoDevices: props.devices, iotGraph: iotGraphRaw.value }))
 const pageScene = computed(() => isPage.value ? shown.value : { html: '', cameras: {} })
 const undoCount = computed(() => saved.value?.undoCount || 0)
@@ -530,15 +538,17 @@ function notify(text) {
 function openPreview(selection) {
     const device = selection?.videoDevice || deviceMap.value.get(selection?.deviceId)
     if (!props.active || !device) return
+    iotCard.visible = false
     point.value = selection
     emit('play', device)
 }
-function openIotDrawer(node) {
+function openIotCard(node) {
     const deviceId = node?.deviceId || node?.id
     if (!props.active || !deviceId) return
     point.value = { key: deviceId, deviceId }
-    iotDrawer.deviceId = deviceId
-    iotDrawer.visible = true
+    iotCard.deviceId = String(deviceId)
+    iotCard.node = node
+    iotCard.visible = true
 }
 async function loadIotGraph() {
     const snap = authManager.getIdentitySnapshot()
@@ -885,7 +895,9 @@ function checkIdentity() {
     choices.value = null
     selectedModel.value = modelError.value = ''
     iotGraphRaw.value = null
-    iotDrawer.visible = false
+    iotCard.visible = false
+    iotCard.deviceId = ''
+    iotCard.node = null
     if (isBim.value) {
         activeBimTemplateId.value = activeBimTemplateName.value = ''
         bimIdentityKey.value++
@@ -943,6 +955,7 @@ function deviceStatusTone(device) {
 watch(() => props.active, active => {
     if (!active) {
         point.value = null
+        iotCard.visible = false
         confirmRestoreOpen.value = false
         closeToolMenu()
         cleanupDrag()
@@ -1111,7 +1124,7 @@ button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2p
 .toast-enter-from, .toast-leave-to { opacity: 0; transform: translate(-50%, 10px); }
 
 .chat-panel {
-    position: fixed; z-index: 2050;
+    position: fixed; z-index: 1920;
     display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden; pointer-events: auto; text-align: left;
     border: 1px solid var(--sw-panel-border); border-radius: 22px;
     background: var(--sw-panel-bg);
@@ -1125,9 +1138,9 @@ button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2p
         background .3s ease,
         border-color .3s ease;
 }
-#video-square-chat-bim { z-index: var(--el-index-popper, 2000); }
+#video-square-chat-bim { z-index: 1920; }
 .chat-panel.is-dragging-card {
-    z-index: 2060;
+    z-index: 1930;
     transform: scale(1.006);
     box-shadow: var(--sw-panel-shadow-drag);
     transition: transform .18s ease, box-shadow .18s ease;

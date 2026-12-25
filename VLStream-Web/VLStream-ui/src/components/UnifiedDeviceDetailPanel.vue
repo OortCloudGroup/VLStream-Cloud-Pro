@@ -29,8 +29,8 @@
                   >
                     {{ modelState === 'PUBLISHED' ? `v${modelVersion}` : `${$tp('草稿')} v${modelVersion}` }}
                   </span>
-                  <span class="udd-dot-sep" aria-hidden="true">·</span>
-                  <button type="button" class="udd-text-link" @click="openModelEditor">{{ $tp('编辑模型') }}</button>
+                  <span v-if="allowNavigation" class="udd-dot-sep" aria-hidden="true">·</span>
+                  <button v-if="allowNavigation" type="button" class="udd-text-link" @click="openModelEditor">{{ $tp('编辑模型') }}</button>
                   <template v-if="canEditModelBinding">
                     <span class="udd-dot-sep" aria-hidden="true">·</span>
                     <button type="button" class="udd-text-link" @click="bindDialogVisible = true">{{ $tp('更换模型') }}</button>
@@ -62,7 +62,7 @@
               <span>{{ $tp('刷新') }}</span>
             </button>
             <button
-              v-if="isBound && activeDeviceId"
+              v-if="allowNavigation && isBound && activeDeviceId"
               type="button"
               class="udd-btn-ghost"
               @click="emit('open-full-page', activeDeviceId)"
@@ -159,10 +159,10 @@
               >
                 {{ modelState === 'PUBLISHED' ? `v${modelVersion}` : `${$tp('草稿')} v${modelVersion}` }}
               </span>
-              <el-button link type="primary" size="small" @click="openModelEditor">
+              <el-button v-if="allowNavigation" link type="primary" size="small" @click="openModelEditor">
                 {{ $tp('编辑模型') }}
               </el-button>
-              <span v-if="canEditModelBinding" class="udd-sep" aria-hidden="true" />
+              <span v-if="allowNavigation && canEditModelBinding" class="udd-sep" aria-hidden="true" />
               <el-button
                 v-if="canEditModelBinding"
                 link
@@ -201,7 +201,7 @@
             <span>{{ $tp('刷新') }}</span>
           </el-button>
           <el-button
-            v-if="(mode === 'modal' || mode === 'drawer') && isBound && activeDeviceId"
+            v-if="allowNavigation && (mode === 'modal' || mode === 'drawer') && isBound && activeDeviceId"
             class="udd-outline-btn"
             size="small"
             @click="emit('open-full-page', activeDeviceId)"
@@ -1073,6 +1073,7 @@ const props = defineProps({
   now: { type: Number, default: () => Date.now() },
   visibleStatusKeys: { type: Array, default: null },
   canEditModelBinding: { type: Boolean, default: true },
+  allowNavigation: { type: Boolean, default: true },
   canDetach: { type: Boolean, default: false },
   tabLayout: { type: String, default: 'default' },
   initialTab: { type: String, default: 'overview' },
@@ -1535,7 +1536,7 @@ async function copyShadowJson() {
 }
 
 function openModelEditor() {
-  if (!boundProduct.value?.id) return
+  if (!props.allowNavigation || !boundProduct.value?.id) return
   if (props.mode === 'modal') {
     const url = router.resolve(`/device-models/${encodeURIComponent(boundProduct.value.id)}/edit`).href
     window.open(url, '_blank', 'noopener')

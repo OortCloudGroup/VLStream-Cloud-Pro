@@ -75,8 +75,12 @@ export function placeDevicesOnBimTemplate({
           onlineStatus: dev.onlineStatus || 'UNKNOWN',
           shadowReported: dev.shadowReported || {},
           protocolType: dev.protocolType || '',
+          productId: dev.productId || '',
           productKey: dev.productKey || '',
+          productName: dev.productName || '',
+          externalAdapterRef: dev.externalAdapterRef || null,
           videoDevice: dev.videoDevice || null,
+          playableVideo: Boolean(dev.playableVideo ?? dev.videoDevice),
           floorIndex: floorIdx,
           zoneLabel: override.zoneLabel || '自定义点位',
           ...clampPlanPoint(Number(override.x), Number(override.y)),
@@ -116,8 +120,12 @@ export function placeDevicesOnBimTemplate({
       onlineStatus: dev.onlineStatus || 'UNKNOWN',
       shadowReported: dev.shadowReported || {},
       protocolType: dev.protocolType || '',
+      productId: dev.productId || '',
       productKey: dev.productKey || '',
+      productName: dev.productName || '',
+      externalAdapterRef: dev.externalAdapterRef || null,
       videoDevice: dev.videoDevice || null,
+      playableVideo: Boolean(dev.playableVideo ?? dev.videoDevice),
       floorIndex: chosenSlot.floorIndex,
       zoneLabel: chosenSlot.zoneLabel,
       ...clampPlanPoint(proj.x + jitter.dx, proj.y + jitter.dy),
@@ -181,7 +189,7 @@ export function placeDevicesOnBimTemplate({
   for (const c of clusters) {
     c.count = c.pins.length
     c.onlineCount = c.pins.filter(p => p.onlineStatus === 'ONLINE').length
-    c.hasVideo = c.pins.some(p => p.isVideoDevice)
+    c.hasVideo = c.pins.some(p => Boolean(p.playableVideo || p.videoDevice))
   }
 
   return {

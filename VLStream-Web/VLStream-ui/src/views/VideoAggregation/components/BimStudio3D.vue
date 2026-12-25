@@ -263,10 +263,10 @@
                 {{ $tp('观看实时视频') }}
               </button>
               <button
-                v-if="!inspectedPin.isVideoDevice || inspectedPin.productId"
+                v-if="!canOpenVideo(inspectedPin) || Boolean(inspectedPin.productId)"
                 type="button"
                 class="insp-btn is-iot"
-                @click="emit('open-iot', inspectedPin)"
+                @click="openIotCard(inspectedPin)"
               >
                 {{ $tp('物模型控制 / 影子') }}
               </button>
@@ -288,6 +288,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { BIM_TEMPLATES, BIM_THEMES, getBimTemplateById } from '@/utils/bimTemplateCatalog.mjs'
 import { applyBimTemplatePatch, buildTemplateSnapshot } from '@/utils/bim3d/bimTemplatePatch.mjs'
 import { placeDevicesOnBimTemplate } from '@/utils/bimAutoPlacement.mjs'
+import { resolveDeviceVisualMeta, resolvePlayableVideoDevice } from '@/utils/unifiedDeviceGraph.mjs'
 import { deleteStoredGlb, loadStoredGlb, MAX_GLB_BYTES, saveCustomGlb } from '@/utils/bim3d/glbImporter.js'
 import { getBimLayout, resetBimLayout, saveBimLayout } from '@/api/proIot'
 import { translatePhrase } from '@/i18n'
@@ -365,13 +366,19 @@ const categoryOptions = [
 const filteredDevices = computed(() => {
   const list = Array.isArray(props.unifiedGraph?.nodes) ? props.unifiedGraph.nodes : []
   const cat = filterCategory.value
-  return list.filter((d) => {
-    if (!d || d.kind === 'core' || d.kind === 'hub') return false
-    if (cat === 'VIDEO') return Boolean(d.isVideoDevice)
-    if (cat === 'IOT_MAIN') return !d.isVideoDevice && !d.parentDeviceId && d.nodeType !== 'SUB_DEVICE'
-    if (cat === 'SUB_DEVICE') return Boolean(d.parentDeviceId) || d.nodeType === 'SUB_DEVICE'
-    return true
-  })
+  return list
+    .filter((d) => d && d.kind !== 'core' && d.kind !== 'hub')
+    .map((d) => ({
+      ...d,
+      playableVideo: Boolean(resolvePlayableVideoDevice(d, props.deviceMap))
+    }))
+    .filter((d) => {
+      const meta = resolveDeviceVisualMeta(d, props.deviceMap)
+      if (cat === 'VIDEO') return meta.playableVideo
+      if (cat === 'IOT_MAIN') return !meta.playableVideo && !meta.isSubDevice
+      if (cat === 'SUB_DEVICE') return meta.isSubDevice
+      return true
+    })
 })
 
 
@@ -396,7 +403,7 @@ const placement = computed(() => placeDevicesOnBimTemplate({
 }))
 
 const selectedPinId = computed(() => selectedPin.value?.deviceId || props.selected || '')
-const inspectedPin = computed(() => selectedPin.value || hoveredPin.value || placement.value.pins.find(pin => pin.deviceId === props.selected) || null)
+const inspectedPin = computed(() => hoveredPin.value || null)
 
 
 let layoutLoadSeq = 0, themeTouchedSeq = -1
@@ -588,22 +595,30 @@ function toggleCluster(clusterId) {
 }
 
 function canOpenVideo(pin) {
-  return Boolean(pin?.isVideoDevice && (pin.videoDevice || props.deviceMap.has(pin.deviceId)))
+  return Boolean(resolvePlayableVideoDevice(pin, props.deviceMap))
 }
 
 function triggerVideo(pin) {
-  const dev = pin.videoDevice || props.deviceMap.get(pin.deviceId)
+  const dev = resolvePlayableVideoDevice(pin, props.deviceMap)
   if (!dev) return
+  hoveredPin.value = null
+  selectedPin.value = pin
   emit('select', { ...pin, key: pin.deviceId, label: pin.deviceName, deviceId: dev.id || pin.deviceId, videoDevice: dev })
 }
 
-function activatePin(pin) {
+function openIotCard(pin) {
+  holdInspector()
+  hoveredPin.value = null
   selectedPin.value = pin
+  emit('open-iot', pin)
+}
+
+function activatePin(pin) {
   if (canOpenVideo(pin)) {
     triggerVideo(pin)
     return
   }
-  emit('open-iot', pin)
+  openIotCard(pin)
 }
 
 
@@ -659,10 +674,7 @@ function formatOnline(status) {
 }
 
 function formatCategory(pin) {
-  if (pin.isVideoDevice) return '视频设备'
-  if (pin.parentDeviceId || pin.nodeType === 'SUB_DEVICE') return '子设备'
-  if (pin.nodeType === 'GATEWAY') return '网关主设备'
-  return '联网主设备'
+  return resolveDeviceVisualMeta(pin, props.deviceMap).categoryLabel
 }
 
 function formatPlacementMode(mode) {
@@ -957,11 +969,17 @@ function telemetryEntries(pin) {
   gap: 8px;
 }
 
+.insp-head .pro-status-pill {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .insp-title {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  flex: 1;
 }
 
 .insp-title strong {
@@ -974,6 +992,9 @@ function telemetryEntries(pin) {
 .insp-title code {
   font-size: 10.5px;
   color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .insp-meta {
@@ -1075,7 +1096,7 @@ function telemetryEntries(pin) {
 
 .lg-dot.is-video { background: #06b6d4; }
 .lg-dot.is-iot { background: #f59e0b; }
-.lg-dot.is-sub { background: #a855f7; }
+.lg-dot.is-sub { background: #a855f7; border-radius: 3px; }
 .lg-line { width: 14px; border-top: 2px dashed #10b981; }
 
 .studio-seg.bim-pill-wrap { flex-wrap: wrap; width: fit-content; max-width: 100%; }
@@ -1128,8 +1149,8 @@ function telemetryEntries(pin) {
 .bim-inspector-card { bottom: 16px; left: 16px; }
 .studio-canvas :deep(.b3-building),.studio-canvas :deep(.b3-pin) { pointer-events: auto; cursor: pointer; color: #f1f5f9; background: #122438ed; border: 1px solid #adc6d6; border-radius: 6px; font: 600 11px/1.2 system-ui; padding: 3px 6px; white-space: nowrap; }
 .studio-canvas :deep(.b3-pin) { touch-action: none; display: grid; place-items: center; min-width: 24px; height: 24px; border-radius: 50%; color: var(--pin-color); border: 2px solid currentColor; padding: 2px; }
-.studio-canvas :deep(.b3-pin svg) { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; }
-.studio-canvas :deep(.b3-sub) { min-width: 20px; height: 20px; border-radius: 5px; }
+.studio-canvas :deep(.b3-pin svg) { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.studio-canvas :deep(.b3-sub) { min-width: 22px; height: 22px; border-radius: 6px; }
 .studio-canvas :deep(.b3-cluster) { padding-inline: 5px; border-radius: 12px; }
 .studio-canvas :deep(.b3-pin.is-selected) { outline: 2px solid white; outline-offset: 2px; min-width: 28px; height: 28px; }
 </style>
