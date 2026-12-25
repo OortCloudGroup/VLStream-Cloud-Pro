@@ -1,0 +1,35 @@
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;color:#122342;background:#f9fbff;font-family:"Segoe UI","Microsoft YaHei UI",sans-serif;user-select:none}
+header,nav,#title,button{display:flex;align-items:center}
+header{height:42px;background:#eaf1fc;-webkit-app-region:drag;padding:0 150px 0 10px;border-bottom:1px solid #dce5f3}
+#title{font-size:14px;font-weight:600;gap:9px;padding-left:5px}
+#title img{width:24px}
+nav{width:100%;height:100%;gap:3px}
+button,input{font:inherit;-webkit-app-region:no-drag}
+button{border:0;cursor:pointer;justify-content:center;color:inherit;background:transparent;border-radius:7px;padding:0 16px;height:36px}
+nav button{height:30px;width:32px;padding:0}
+button:hover:not(:disabled){background:#dbe7f9}
+button:disabled{opacity:.35;cursor:default}
+svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;transform:scale(.76)}
+.star{fill:#195fee;stroke:none}
+.tab{align-self:flex-end;gap:7px;font-size:14px;height:36px;width:142px;border-radius:11px 11px 0 0}
+.tab[data-id=ai]{margin-left:10px}
+.tab.active,.tab.active:hover{background:white;color:#0a347e;font-weight:600;box-shadow:0 1px white}
+.spacer{flex:1}
+main{display:flex;height:calc(100vh - 42px);align-items:center;justify-content:center;flex-direction:column;background:radial-gradient(ellipse at 50% 35%,white 10%,#f6faff 61%,#e5f1ff 100%)}
+.logo{width:104px;filter:drop-shadow(0 9px 10px #1672ff32)}
+h1{font-size:32px;letter-spacing:-.8px;margin:15px 0 0}
+p{text-align:center;font-size:14px;color:#536681;margin:10px auto 21px}
+form,#loading,#error{width:326px;text-align:center}
+input{display:block;width:100%;height:42px;border:1px solid #d4def0;margin:10px 0;border-radius:9px;padding:0 15px;font-size:14px;color:#102955}
+input:focus{outline:3px solid #e2efff;border-color:#659dff}
+#message{display:block;min-height:19px;margin-top:-3px;color:#b42b26;font-size:13px;text-align:left}
+.primary{width:100%;height:43px;background:#1362ee;color:white;font-size:15px;font-weight:600;border-radius:9px;box-shadow:0 6px 12px #0d61d525}
+.primary:hover:not(:disabled){background:#024ec7}
+progress{width:100%;height:6px;border:none;border-radius:4px;overflow:hidden;appearance:none}
+progress::-webkit-progress-bar{background:#e1ebfc}
+progress::-webkit-progress-value{background:linear-gradient(90deg,#58bbff,#1264f6);transition:width .4s}
+small{display:block;color:#61728b;text-align:center;margin-top:15px;font-size:12px}
+#error button{display:inline-block;width:auto;margin:6px}
+@media(max-height:470px){.logo{width:72px}h1{font-size:26px;margin:7px 0 0}p{margin-bottom:10px}}

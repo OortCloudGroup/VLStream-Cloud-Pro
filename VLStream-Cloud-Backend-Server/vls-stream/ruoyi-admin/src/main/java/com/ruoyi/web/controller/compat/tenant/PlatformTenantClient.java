@@ -29,7 +29,17 @@ import java.util.List;
 @Component
 public class PlatformTenantClient {
 
+    // The public desktop client can present its user's SSO token directly to this
+    // verifier. It must never acquire an application secret from the installer.
+    private static final String DESKTOP_VERIFIER =
+        "https://workup.oortcloudsmart.com:2443/bus/apaas-sso/sso/v1/verifyToken";
     private final TokenProperties tokenProperties;
+
+    private boolean desktopVerifier(String url) {
+        return Boolean.getBoolean("vlstream.cms.desktop")
+            && "single".equalsIgnoreCase(tokenProperties.getTenantType())
+            && DESKTOP_VERIFIER.equals(url);
+    }
 
     public PlatformTenantClient(TokenProperties tokenProperties) {
         this.tokenProperties = tokenProperties;
@@ -42,6 +52,12 @@ public class PlatformTenantClient {
         String requestType = firstHeader(request, "requestType", "requesttype");
         String appId = firstHeader(request, "appId", "appid");
         String secretKey = firstHeader(request, "secretKey", "secretkey");
+        if (StringUtils.isBlank(appId) && StringUtils.isBlank(secretKey)
+            && desktopVerifier(tokenProperties.getMultiTenantVerifyTokenAddress())
+            && StringUtils.startsWith(request.getRequestURI(), "/vls/assistant/")
+            && StringUtils.isNotBlank(request.getHeader("X-VLS-Assistant-Platform"))) {
+            return new PlatformGatewayHeaders();
+        }
         if (StringUtils.isBlank(appId) || StringUtils.isBlank(secretKey)) {
             throw new IllegalArgumentException("缺少平台网关 appid 或 secretkey");
         }
@@ -123,7 +139,11 @@ public class PlatformTenantClient {
             throw new PlatformTenantCallException(PlatformTenantCallException.Kind.CONFIGURATION, null, null, null);
         }
         boolean requireGatewayCredentials = tokenProperties.isMultiTenantGatewayCredentialsRequired();
-        if (requireGatewayCredentials && headers == null) {
+        boolean desktopSso = requireGatewayCredentials && desktopVerifier(url)
+            && headers != null && StringUtils.isBlank(headers.getAppId()) && StringUtils.isBlank(headers.getSecretKey())
+            && StringUtils.isNotBlank(platformToken);
+        if (requireGatewayCredentials && !desktopSso && (headers == null
+            || StringUtils.isBlank(headers.getAppId()) || StringUtils.isBlank(headers.getSecretKey()))) {
             throw new PlatformTenantCallException(PlatformTenantCallException.Kind.CONFIGURATION, null, null, null);
         }
         if (!requireGatewayCredentials && (StringUtils.isBlank(platformToken) || !isClusterServiceUrl(url))) {
@@ -136,7 +156,9 @@ public class PlatformTenantClient {
             .header("accesstoken", platformToken)
             .body(body.toString())
             .timeout(timeout);
-        if (requireGatewayCredentials) {
+        if (desktopSso) {
+            request.header("requesttype", "app").setFollowRedirects(false);
+        } else if (requireGatewayCredentials) {
             request.header("requesttype", headers.getRequestType())
                 .header("appid", headers.getAppId())
                 .header("secretkey", headers.getSecretKey());

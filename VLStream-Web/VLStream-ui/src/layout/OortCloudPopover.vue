@@ -450,6 +450,11 @@ const handleLogin = async () => {
 onMounted(() => {
   sessionRevision.value++
   window.addEventListener('modelHubAuthChanged', handleAuthChanged)
+  if (window.__VLSTREAM_CMS__?.desktop && currentSession().accessToken) void loadAccount()
+})
+// In a desktop view the popover's transition can be throttled after the modal closes.
+watch(popoverVisible, open => {
+  if (open && window.__VLSTREAM_CMS__?.desktop) void handlePopoverShow()
 })
 watch(() => props.tenantMode, handleAuthChanged)
 onBeforeUnmount(() => {

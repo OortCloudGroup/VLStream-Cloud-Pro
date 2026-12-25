@@ -33,6 +33,8 @@ Thumbs.db
 /VLStream-Cloud-Backend-Server/vls-stream/doc/gpu-training-scheduler.md
 /VLStream-Cloud-Backend-Server/vls-stream/doc/
 /tools/*
+!/tools/cms-desktop/
+/tools/cms-desktop/**/__pycache__/
 !/tools/campus/
 /tools/campus/*
 !/tools/campus/*.py

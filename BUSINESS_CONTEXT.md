@@ -13,7 +13,7 @@
 
 | 任务 | 规则与专项文档 |
 | --- | --- |
-| 登录、租户、权限、业务助手与 CMS 首页 | [§1 身份与职责](BUSINESS_PROCESSES.md#1-产品和身份边界) · [平台目录](BUSINESS_PROCESSES.md#12-统一平台能力目录) |
+| 登录、租户、权限、业务助手与 CMS | [§1 身份与职责](BUSINESS_PROCESSES.md#1-产品和身份边界) · [CMS 桌面版](tools/cms-desktop/Desktop.md) · [平台目录](BUSINESS_PROCESSES.md#12-统一平台能力目录) |
 | 设备、视频、共享、BIM、IPC、OTA | [§2 设备与媒体](BUSINESS_PROCESSES.md#2-设备视频和远程管理) · [平台录像](docs/PLATFORM_RECORDING.md) |
 | 算法、样本、标注 | [§3 数据与标注](BUSINESS_PROCESSES.md#3-算法数据和标注) · [智慧校园](docs/SMART_CAMPUS.md) · [导入](docs/dataset-import/README.md) · [智能标注](docs/dataset-import/SMART_ANNOTATION.md) |
 | 训练、删除、算力 | [§4.1 固定包与清理](BUSINESS_PROCESSES.md#41-固定训练包和删除保护) · [§4.2 训练](BUSINESS_PROCESSES.md#42-训练及自接算力) · [AutoDL](docs/AI_COMPUTE_AUTODL.md) |

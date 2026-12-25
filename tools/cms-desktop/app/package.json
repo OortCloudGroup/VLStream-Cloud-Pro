@@ -1,0 +1,7 @@
+{
+  "name": "vlstream-cms-desktop",
+  "productName": "VLStream CMS",
+  "version": "0.1.2",
+  "main": "main.cjs",
+  "private": true
+}
