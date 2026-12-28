@@ -10,7 +10,7 @@ public interface SmartAnnotationTaskMapper extends BaseMapper<SmartAnnotationTas
 
     @com.baomidou.mybatisplus.annotation.InterceptorIgnore(tenantLine = "true")
     @org.apache.ibatis.annotations.Select("SELECT id, tenant_id FROM vls_smart_annotation_task "
-        + "WHERE mode='llm' AND task_state IN ('QUEUED','RUNNING','" + SmartAnnotationTask.LLM_QUEUED + "','"
+        + "WHERE mode IN ('llm','local_vlm','local_onnx') AND task_state IN ('QUEUED','RUNNING','" + SmartAnnotationTask.LLM_QUEUED + "','"
         + SmartAnnotationTask.LLM_RUNNING + "') AND is_deleted=0 ORDER BY update_time, id LIMIT 20")
     java.util.List<SmartAnnotationTask> selectLlmForWorker();
 }

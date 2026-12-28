@@ -63,6 +63,7 @@ export const videoSourceOnline = source =>
 
 export const canPreviewVideoSource = source =>
   (source?.protocol === 'VLSTREAM' && videoSourceOnline(source)) ||
+  (['ISUP', 'DAHUA'].includes(source?.protocol) && videoSourceOnline(source)) ||
   (['RTSP', 'ONVIF'].includes(source?.protocol) && (!source.playType || source.playType === '1')) ||
   (source?.protocol === 'ONVIF' && ['2', '3'].includes(source.playType)) ||
   (source?.protocol === 'CUSTOM' && effectiveCustomStatus(source) !== 'OFFLINE')

@@ -53,13 +53,23 @@
           <el-table-column prop="annotationTypeLabel" :label="$tp('模型类型')" align="center" min-width="155">
             <template #default="{ row }"><el-tag size="small" :type="row.audio ? 'success' : 'info'">{{ $tp(row.audio ? '音频' : '视频') }}</el-tag> {{ $tp(row.annotationTypeLabel) }}</template>
           </el-table-column>
-          <el-table-column prop="version" :label="$tp('版本')" align="center" />
+          <el-table-column prop="version" :label="$tp('版本')" align="center" width="90" />
+          <el-table-column :label="$tp('产物格式')" align="center" width="160">
+            <template #default="{ row }">
+              <el-tag size="small" :type="(row.originalData?.modelPath || row.modelPath) ? 'success' : 'info'" style="margin-right: 4px">PT</el-tag>
+              <el-tag size="small" :type="(row.originalData?.onnxModelPath || row.onnxModelPath) ? 'success' : 'info'" style="margin-right: 4px">ONNX</el-tag>
+              <el-tag size="small" :type="(row.originalData?.omModelOutputPath || row.omModelOutputPath) ? 'success' : 'info'">OM</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column prop="downloadCount" :label="$tp('下载次数')" align="center" />
           <el-table-column prop="createTime" :label="$tp('创建时间')" />
           <el-table-column :label="$tp('操作')" :min-width="clacPXToVW(400)" :width="clacPXToVW(400)" align="right" fixed="right">
             <template #default="scope">
               <div class="operateAppBox flexRowAC" @click.stop>
                 <FeaturedPublishActions kind="model" :id="scope.row.id" :name="scope.row.name" />
+                <div class="new_table_svg_group" @click="openDispatchDrawer(scope.row)">
+                  <span>{{ $tp('下发状态') }}</span>
+                </div>
                 <div class="new_table_svg_group" @click="handleView(scope.row)">
                   <oort-svg-icon width="14" height="14" name="detail_icon" class="new_table_svg_group_svg" />
                   <span>{{ $tp('查看') }}</span>
@@ -109,7 +119,7 @@
         <div class="info-grid">
           <div class="info-item">
             <span class="info-label">{{ $tp('模型名称：') }}</span>
-            <span class="info-value">{{ currentModel?.name || $tp('螺丝螺母识别') }}</span>
+            <span class="info-value">{{ currentModel?.name || $tp('未命名模型') }}</span>
           </div>
           <div class="info-item">
             <span class="info-label">{{ $tp('模型ID：') }}</span>
@@ -152,6 +162,27 @@
     </div>
 
     <ModelImportDialog v-model="showImportDialog" @imported="onModelImported" @unverified="loadModelData" />
+
+    <el-drawer v-model="dispatchDrawerVisible" :title="`模型下发与部署状态 · ${dispatchSummary?.modelName || ''}`" size="520px" destroy-on-close>
+      <div v-loading="dispatchLoading" style="display: grid; gap: 14px">
+        <div v-if="dispatchSummary" style="display: flex; gap: 8px; flex-wrap: wrap">
+          <el-tag :type="dispatchSummary.ptReady ? 'success' : 'info'">PT {{ dispatchSummary.ptReady ? '已就绪' : '未生成' }}</el-tag>
+          <el-tag :type="dispatchSummary.onnxReady ? 'success' : 'info'">ONNX {{ dispatchSummary.onnxReady ? '已就绪' : '未生成' }}</el-tag>
+          <el-tag :type="dispatchSummary.rknnReady ? 'success' : 'info'">RKNN {{ dispatchSummary.rknnReady ? '已就绪' : '未生成' }}</el-tag>
+          <el-tag :type="dispatchSummary.omReady ? 'success' : 'info'">OM {{ dispatchSummary.omReady ? '已就绪' : '未生成' }}</el-tag>
+        </div>
+        <el-table :data="dispatchSummary?.deployedDevices || []" stripe size="small" empty-text="暂无历史下发记录">
+          <el-table-column prop="deviceId" label="设备ID" min-width="140" />
+          <el-table-column prop="modelType" label="格式" width="70" />
+          <el-table-column prop="dispatchStatus" label="状态" width="100" />
+          <el-table-column prop="failureReason" label="说明" min-width="120" show-overflow-tooltip />
+        </el-table>
+        <div style="display: flex; gap: 8px">
+          <el-button type="primary" @click="dispatchDrawerVisible = false; $router.push('/scene-governance')">去场景治理排班</el-button>
+          <el-button @click="dispatchDrawerVisible = false; $router.push('/algorithm-arrangement')">前往边缘下发</el-button>
+        </div>
+      </div>
+    </el-drawer>
 
     <!-- Add / modeldialog -->
     <el-dialog
@@ -242,6 +273,7 @@
 import { isAudioAnnotationType, getTaskTypeLabel } from '@/utils/algorithmTaxonomy.mjs'
 import FeaturedPublishActions from '@/components/FeaturedPublishActions.vue'
 import ModelImportDialog from '@/components/BusinessAssistant/ModelImportDialog.vue'
+import { getModelDispatchSummary } from '@/api/fineTune'
 import { AUDIO_MODEL_EXTENSIONS } from '@/utils/modelImport.mjs'
 import { translatePhrase as uiText } from '@/i18n'
 
@@ -294,6 +326,22 @@ const currentModel = ref(null)
 const versionData = ref([])
 
 const showImportDialog = ref(false)
+const dispatchDrawerVisible = ref(false)
+const dispatchLoading = ref(false)
+const dispatchSummary = ref(null)
+const openDispatchDrawer = async (row) => {
+  dispatchDrawerVisible.value = true
+  dispatchLoading.value = true
+  dispatchSummary.value = null
+  try {
+    const res = await getModelDispatchSummary(row.id)
+    dispatchSummary.value = res?.data || null
+  } catch (err) {
+    ElMessage.error(err?.message || '查询模型下发状态失败')
+  } finally {
+    dispatchLoading.value = false
+  }
+}
 const handleImportOpen = () => { showImportDialog.value = true }
 const onModelImported = () => {
   currentPage.value = 1
@@ -772,8 +820,32 @@ const handleAdvancedSearchReset = () => {
 }
 
 const handleExport = () => {
-  console.log('导出数据')
-  ElMessage.success(uiText('导出数据'))
+  const rows = tableData.value || []
+  if (!rows.length) {
+    ElMessage.warning(uiText('当前没有可导出的模型记录'))
+    return
+  }
+  const csvEsc = v => `"${String(v ?? '').replace(/"/g, '""')}"`
+  const header = ['模型名称', '模型来源', '模型类型', '版本', 'PT', 'ONNX', 'OM', '下载次数', '创建时间']
+  const lines = [header.map(csvEsc).join(',')]
+  for (const r of rows) {
+    const o = r.originalData || {}
+    lines.push([
+      r.name, r.source, r.annotationTypeLabel, r.version,
+      o.modelPath ? 'Y' : 'N', o.onnxModelPath ? 'Y' : 'N', o.omModelOutputPath ? 'Y' : 'N',
+      r.downloadCount ?? 0, r.createTime || ''
+    ].map(csvEsc).join(','))
+  }
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `algorithm-models-${Date.now()}.csv`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+  ElMessage.success(uiText('已导出模型列表 CSV'))
 }
 
 const handleUpload = () => {

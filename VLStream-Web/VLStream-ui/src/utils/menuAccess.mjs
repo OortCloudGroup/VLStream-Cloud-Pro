@@ -82,6 +82,7 @@ const routeAliases = {
   '/gbmanger/node/updateMediaServer/index': ['/gbmanger/node'],
   '/dataset-annotation': ['/data-management'],
   '/llm-smart-annotation': ['/smart-annotation'],
+  '/model-finetune': ['/algorithm-training'],
   '/algorithm-training-platform': trainingPlatformPages,
   '/ssh-connection': ['/compute-management'],
   '/monitoring-alarm': ['/event-management'],

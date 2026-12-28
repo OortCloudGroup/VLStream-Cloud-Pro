@@ -21,8 +21,13 @@ public class CloudAiSources {
     private final ComputeCredentialCipher cipher;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ruoyi.vlstream.test.vlstream.gateway.VlsGatewayCameraService gatewayCameras;
 
     public JsonNode bind(String token) {
+        if (token != null && token.startsWith("gw:")) {
+            return bindGateway(token);
+        }
         JsonNode value = call("resolve", token, null);
         verify(value, CloudAiService.tenant(), CloudAiService.actor());
         String id = value.path("grantId").asText();
@@ -44,14 +49,40 @@ public class CloudAiSources {
         return resolve(id,tenant,actor,null);
     }
     public JsonNode resolve(String id,String tenant,String actor,String runId) {
+        if (id != null && id.startsWith("gw-") && gatewayCameras != null) {
+            List<String> granted = jdbc.queryForList("SELECT id FROM vls_cloud_ai_grant WHERE id=? AND tenant_id=? AND actor_id=?", String.class, id, tenant, actor);
+            if (granted.isEmpty()) throw new ServiceException("摄像机取流授权不存在", 403);
+            String[] parts = id.split("-", 3);
+            if (parts.length == 3) {
+                Map<String, Object> resolved = gatewayCameras.resolveStreamForInternal(parts[1].toUpperCase(Locale.ROOT), parts[2], tenant);
+                return json.valueToTree(resolved);
+            }
+            throw new ServiceException("摄像机取流授权标识无效", 403);
+        }
         List<String> rows = jdbc.queryForList("SELECT token_cipher FROM vls_cloud_ai_grant WHERE id=? AND tenant_id=? AND actor_id=?", String.class, id, tenant, actor);
         if (rows.isEmpty()) throw new ServiceException("摄像机取流授权不存在", 403);
         JsonNode source = call("resolve", cipher.decrypt(rows.get(0)),runId);
         verify(source, tenant, actor); return source;
     }
     public void release(String id,String tenant,String actor,String runId) {
+        if (id != null && id.startsWith("gw-")) return;
         List<String> rows=jdbc.queryForList("SELECT token_cipher FROM vls_cloud_ai_grant WHERE id=? AND tenant_id=? AND actor_id=?",String.class,id,tenant,actor);
         if(!rows.isEmpty())call("release",cipher.decrypt(rows.get(0)),runId);
+    }
+
+    private JsonNode bindGateway(String token) {
+        if (gatewayCameras == null) throw new ServiceException("协议网关服务未就绪", 503);
+        String[] parts = token.split(":", 3);
+        if (parts.length != 3) throw new ServiceException("网关授权标识无效", 400);
+        String protocol = parts[1].toUpperCase(Locale.ROOT);
+        String rowId = parts[2];
+        Map<String, Object> info = gatewayCameras.resolveStreamForInternal(protocol, rowId, CloudAiService.tenant());
+        ObjectNode node = json.valueToTree(info);
+        String id = node.path("grantId").asText();
+        ObjectNode safe = safe(node);
+        jdbc.update("INSERT IGNORE INTO vls_cloud_ai_grant(id,tenant_id,actor_id,token_cipher,source_json) VALUES(?,?,?,?,?)",
+            id, CloudAiService.tenant(), CloudAiService.actor(), cipher.encrypt(token), safe.toString());
+        return safe;
     }
 
     private static void verify(JsonNode source, String tenant, String actor) {

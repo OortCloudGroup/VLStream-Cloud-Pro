@@ -13,7 +13,18 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class RecordingDeviceAccess {
     private final AuthorizedVideoCatalog catalog;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ruoyi.vlstream.test.vlstream.gateway.VlsGatewayCameraService gatewayCameras;
+
     public void require(String protocol, String rowId) {
+        if (("ISUP".equalsIgnoreCase(protocol) || "DAHUA".equalsIgnoreCase(protocol)) && gatewayCameras != null) {
+            try {
+                gatewayCameras.requireOwned(Long.valueOf(rowId));
+                return;
+            } catch (NumberFormatException ignored) {
+                // fall through to WVP check
+            }
+        }
         for (int page = 1; page <= 2000; page++) {
             JsonNode data = catalog.page(page);
             for (JsonNode device : data.path("rows")) for (JsonNode source : device.path("sources")) {

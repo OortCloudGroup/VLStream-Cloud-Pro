@@ -53,12 +53,23 @@
           <!-- controlcomponent -->
           <div ref="floatingTools" class="square-floating-tools">
             <div class="square-view-tools">
-              <nav class="square-view-switch" v-floating-drag :aria-label="$tp('视图')">
-                <button type="button" class="floating-drag-handle" data-drag-handle aria-label="拖动视图切换栏" title="拖动视图切换栏">⠿</button>
-                <button v-for="view in squareViews" :key="view.value" :class="{ active: viewMode === view.value }"
+              <nav class="square-view-switch" :aria-label="$tp('视图')">
+                <button v-for="view in primarySquareViews" :key="view.value" :class="{ active: viewMode === view.value }"
                   :title="$tp(view.label)" :aria-label="$tp(view.label)" :aria-pressed="viewMode === view.value" @click="setSquareView(view.value)">
                   <span class="square-view-icon" :style="{ maskImage: `url(${view.icon})`, WebkitMaskImage: `url(${view.icon})` }" aria-hidden="true"></span>
                 </button>
+                <el-dropdown trigger="click" @command="setSquareView">
+                  <button type="button" class="square-more-view-btn" :class="{ active: isSceneView }" :title="$tp('更多视图')" :aria-label="$tp('更多视图')">
+                    ⋯
+                  </button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item v-for="view in extraSquareViews" :key="view.value" :command="view.value">
+                        {{ $tp(view.label) }}
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
               </nav>
             </div>
             <VideoLayoutControls
@@ -68,6 +79,8 @@
             :show-extended-layout="showExtendedLayout"
             :is-fullscreen="isFullscreen"
             :open-window-count="openWindowCount"
+            :online-count="onlineDeviceCount"
+            :total-count="currentDevices.length"
             panel-side="right"
             :panel-collapsed="devicePanelCollapsed"
             @layout-select="handleLayoutSelect"
@@ -100,6 +113,7 @@
               :presentation-mode="presentationMode"
               :thumbnail-devices="previewDevices" :show-thumbnails="!layoutClosed"
               :auto-preview="defaultAutoPreview"
+              :active-schedule-map="activeScheduleMap"
               embedded
               @close="closeLayoutDialog"
               @minimize="minimizeLayoutDialog"
@@ -344,6 +358,7 @@ import PlatformRecordingActions from '@/components/PlatformRecordingActions.vue'
 import { defaultVideoSource, videoSourceOnline } from '@/utils/videoSquareCatalog'
 import VideoSquareDevicePlayer from './components/VideoSquareDevicePlayer.vue'
 import { getVideoDeviceCatalog } from '@/api/videoDeviceCatalog'
+import { getActiveScheduleMap } from '@/api/sceneSchedule'
 import { VIDEO_PROTOCOLS, videoDeviceCoordinates, matchesVideoDevice, normalizeVideoDevice, videoDeviceForProtocols } from '@/utils/videoSquareCatalog'
 import VlsDevicePlayer from '@/components/VlsDevicePlayer.vue'
 import {ensureWebRTCBackendConfig, WEBRTC_SERVER_BASE_URL} from "@/api/webrtc";
@@ -441,7 +456,7 @@ const openSharing = device => {
   sharingOwnerId.value = String(device?.sources?.find(source=>source.protocol==='VLSTREAM')?.rowId || '')
   showSharing.value = true
 }
-// MasterGo 257:28183 — 视图切换 5 项，默认选中「视频展示」
+// 精简主视图：视频 / 地图 / 列表；拓扑与 BIM 折叠进「更多视图」
 const squareViews = [
   { value: 'video', label: '视频展示', icon: videoViewIcon },
   { value: 'map', label: '地图模式', icon: mapViewIcon },
@@ -449,6 +464,15 @@ const squareViews = [
   { value: 'topology', label: '拓扑视图', icon: topologyViewIcon },
   { value: 'bim', label: 'BIM视图', icon: bimViewIcon },
 ]
+const primarySquareViews = squareViews.slice(0, 3)
+const extraSquareViews = squareViews.slice(3)
+const activeScheduleMap = ref({})
+const refreshActiveSchedules = async () => {
+  try {
+    const res = await getActiveScheduleMap()
+    if (res?.data && typeof res.data === 'object') activeScheduleMap.value = res.data
+  } catch { /* ignore when scene schedule table not yet initialized */ }
+}
 const setSquareView = async value => {
   const view = squareViews.find(item => item.value === value)
   if (!view) return
@@ -1256,6 +1280,7 @@ const loadDeviceList = async () => {
     statusClock.value = Date.now()
     realCameraStreams.value = catalog.devices
     availableProtocols.value = catalog.protocols
+    refreshActiveSchedules()
   } catch (error) {
     if (generation !== catalogGeneration || !isComponentMounted) return
     deviceList.value = []
@@ -1573,6 +1598,13 @@ const handleVideoWindowSwap = (sourceDialogId, sourceIndex, targetDialogId, targ
   // Execute
   sourceDialog.cameras[sourceIndex] = targetCamera
   targetDialog.cameras[targetIndex] = sourceCamera
+  // In-dialog reordering keeps the keyed player, source selection and AI session together.
+  if (sourceDialog === targetDialog && sourceDialog.windowIds) {
+    const ids = sourceDialog.windowIds
+    const from = ids[sourceIndex]
+    ids[sourceIndex] = ids[targetIndex]
+    ids[targetIndex] = from
+  }
 
   console.log('视频窗口交换完成:', {
     source: { dialogId: sourceDialogId, windowIndex: sourceIndex, camera: sourceCamera?.name },
@@ -2310,7 +2342,6 @@ const zoomIn = () => {
   if (mapInstance && mapInitialized && isComponentMounted) {
     try {
       mapInstance.zoomIn()
-      ElMessage.success(uiText('地图已放大'))
     } catch (error) {
       console.error('地图放大失败:', error)
       ElMessage.error(uiText('地图放大失败'))
@@ -2324,7 +2355,6 @@ const zoomOut = () => {
   if (mapInstance && mapInitialized && isComponentMounted) {
     try {
       mapInstance.zoomOut()
-      ElMessage.success(uiText('地图已缩小'))
     } catch (error) {
       console.error('地图缩小失败:', error)
       ElMessage.error(uiText('地图缩小失败'))

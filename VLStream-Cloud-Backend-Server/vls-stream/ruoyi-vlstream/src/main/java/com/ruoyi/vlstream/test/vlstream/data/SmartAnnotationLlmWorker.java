@@ -53,6 +53,8 @@ public class SmartAnnotationLlmWorker {
     private final LlmAnnotationProviderService providers;
     private final LlmAnnotationAdapter adapter;
     private final TransactionTemplate transaction;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LocalAutoLabelClient localAutoLabelClient;
     private ScheduledExecutorService executor;
     private Long cachedRound;
     private String cachedTenant;
@@ -129,7 +131,7 @@ public class SmartAnnotationLlmWorker {
 
     private Claim claim(Long id) {
         SmartAnnotationTask task = service.taskForUpdate(id);
-        if (!"llm".equals(task.getMode()) || !(task.llmQueueState().equals(task.getTaskState())
+        if (!SmartAnnotationService.isVisionApiMode(task.getMode()) || !(task.llmQueueState().equals(task.getTaskState())
             || task.llmRunningState().equals(task.getTaskState()))) return null;
         SmartAnnotationRound round = service.current(task);
         SmartAnnotationCandidate running = candidates.selectOne(candidateScope(round).eq("review_state", "RUNNING").last("LIMIT 1"));
@@ -157,11 +159,14 @@ public class SmartAnnotationLlmWorker {
         Outcome outcome = new Outcome();
         String stage = "校验模型授权";
         try {
-            providers.verifyBinding(data.tenant(), task.getSourceId(), task.getModelName(), task.getLlmProviderFingerprint());
-            if (!Integer.valueOf(LlmAnnotationAdapter.PROMPT_VERSION).equals(task.getLlmPromptVersion())) {
-                outcome.stopRemaining = true;
-                outcome.error = "任务提示词版本不可用，请重新创建任务";
-                return outcome;
+            boolean isRemoteLlm = "llm".equals(task.getMode());
+            if (isRemoteLlm) {
+                providers.verifyBinding(data.tenant(), task.getSourceId(), task.getModelName(), task.getLlmProviderFingerprint());
+                if (!Integer.valueOf(LlmAnnotationAdapter.PROMPT_VERSION).equals(task.getLlmPromptVersion())) {
+                    outcome.stopRemaining = true;
+                    outcome.error = "任务提示词版本不可用，请重新创建任务";
+                    return outcome;
+                }
             }
             stage = "核对任务快照";
             loadSnapshot(claim);
@@ -184,9 +189,43 @@ public class SmartAnnotationLlmWorker {
             outcome.width = dimensions.getWidth(); outcome.height = dimensions.getHeight();
             if (!matchesDimension(image.getMediaWidth(), outcome.width) || !matchesDimension(image.getMediaHeight(), outcome.height))
                 return Outcome.failed("图片实际尺寸与本轮快照不一致");
+            if (!stillClaimed(claim)) return Outcome.failed("任务已取消或执行权已失效");
+
+            if ("local_vlm".equals(task.getMode()) || "local_onnx".equals(task.getMode())) {
+                if (localAutoLabelClient == null) {
+                    throw new ServiceException("本地自动标注客户端未启用", 503);
+                }
+                List<String> labelNames = frozen.getLabels().stream()
+                    .map(com.ruoyi.vlstream.test.vlstream.pojo.entity.AnnotationLabel::getName)
+                    .collect(Collectors.toList());
+                double acceptThreshold = task.getAcceptThreshold() == null ? 0.75 : task.getAcceptThreshold().doubleValue();
+                double reviewThreshold = task.getReviewThreshold() == null ? 0.25 : task.getReviewThreshold().doubleValue();
+                stage = "local_vlm".equals(task.getMode()) ? "调用本地视觉大模型" : "调用本地 ONNX 推理";
+                String mimeType = detectImageMime(bytes);
+                List<Map<String, Object>> preds = "local_vlm".equals(task.getMode())
+                    ? localAutoLabelClient.predictWithLocalVlm(bytes, mimeType, labelNames, task.getLlmPrompt(), acceptThreshold, reviewThreshold)
+                    : localAutoLabelClient.predictWithOnnxWorker(task.getModelPath(), image.getLocalPath(), labelNames, acceptThreshold, reviewThreshold);
+                outcome.raw = data.writeJson(preds);
+                List<SmartAnnotationRequests.Box> mapped = mapLocalPredictions(preds, outcome.width, outcome.height);
+                outcome.boxes = mapped;
+                boolean needsReview = preds.stream().anyMatch(p ->
+                    "HUMAN_REVIEW".equals(String.valueOf(p.get("route"))) || Boolean.TRUE.equals(p.get("classConflict")));
+                boolean hasConflict = preds.stream().anyMatch(p -> Boolean.TRUE.equals(p.get("classConflict")));
+                if (hasConflict) {
+                    outcome.error = "检测到异类高重叠目标框冲突，请逐图复核";
+                } else if (needsReview) {
+                    outcome.error = "存在低置信度候选框（低于自动确认阈值），请人工复核";
+                } else if (mapped.isEmpty()) {
+                    outcome.error = "未检测到匹配目标，请人工确认或跳过";
+                } else {
+                    outcome.error = "";
+                }
+                outcome.state = "PENDING";
+                return outcome;
+            }
+
             stage = "准备标注请求";
             String prompt = adapter.prompt(frozen, task.getLlmPrompt(), outcome.width, outcome.height);
-            if (!stillClaimed(claim)) return Outcome.failed("任务已取消或执行权已失效");
             stage = "等待模型服务返回";
             outcome.raw = providers.annotate(data.tenant(), task.getSourceId(), task.getModelName(), task.getLlmProviderFingerprint(), prompt, bytes);
             stage = "复查模型授权";
@@ -207,6 +246,52 @@ public class SmartAnnotationLlmWorker {
             outcome.error = "标注失败步骤：" + stage;
         }
         return outcome;
+    }
+
+    private List<SmartAnnotationRequests.Box> mapLocalPredictions(List<Map<String, Object>> preds, int width, int height) {
+        if (preds == null || preds.isEmpty()) return Collections.emptyList();
+        Map<String, Long> labelByName = new java.util.HashMap<String, Long>();
+        for (com.ruoyi.vlstream.test.vlstream.pojo.entity.AnnotationLabel label : frozen.getLabels()) {
+            labelByName.put(label.getName(), label.getId());
+        }
+        List<SmartAnnotationRequests.Box> out = new java.util.ArrayList<SmartAnnotationRequests.Box>();
+        for (Map<String, Object> p : preds) {
+            String labelName = String.valueOf(p.getOrDefault("label", ""));
+            Long labelId = labelByName.get(labelName);
+            if (labelId == null) continue;
+            double x = p.get("x") instanceof Number ? ((Number) p.get("x")).doubleValue() : 0.0;
+            double y = p.get("y") instanceof Number ? ((Number) p.get("y")).doubleValue() : 0.0;
+            double w = p.get("width") instanceof Number ? ((Number) p.get("width")).doubleValue() : 0.0;
+            double h = p.get("height") instanceof Number ? ((Number) p.get("height")).doubleValue() : 0.0;
+            double conf = p.get("confidence") instanceof Number ? ((Number) p.get("confidence")).doubleValue() : 0.5;
+            double px = Math.max(0.0, x * width);
+            double py = Math.max(0.0, y * height);
+            double pw = Math.min(width - px, Math.max(1.0, w * width));
+            double ph = Math.min(height - py, Math.max(1.0, h * height));
+            SmartAnnotationRequests.Box box = new SmartAnnotationRequests.Box();
+            box.setLabelId(labelId);
+            box.setClassName(labelName);
+            box.setX(px);
+            box.setY(py);
+            box.setWidth(pw);
+            box.setHeight(ph);
+            box.setConfidence(conf);
+            out.add(box);
+        }
+        return out;
+    }
+
+    private static String detectImageMime(byte[] bytes) {
+        if (bytes != null && bytes.length >= 12) {
+            if ((bytes[0] & 0xFF) == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47) {
+                return "image/png";
+            }
+            if (bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+                    && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P') {
+                return "image/webp";
+            }
+        }
+        return "image/jpeg";
     }
 
     private boolean stillClaimed(Claim claim) {

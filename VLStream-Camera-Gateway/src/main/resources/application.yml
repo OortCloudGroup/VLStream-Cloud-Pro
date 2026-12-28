@@ -1,0 +1,100 @@
+server:
+  port: ${SERVER_PORT:8095}
+
+spring:
+  application:
+    name: vlstream-camera-gateway
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 15MB
+  jackson:
+    time-zone: Asia/Shanghai
+    default-property-inclusion: non_null
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    com.oortcloud.vlstream.gateway: INFO
+
+ai-camera:
+  sink:
+    url: ${VLS_GATEWAY_EVENT_SINK_URL:${VLS_EVENT_SINK_URL:http://127.0.0.1:8080/vlsCameraGateway/internal/events}}
+    token: ${VLS_GATEWAY_TOKEN:}
+    tenant-id: ${VLS_SINK_TENANT_ID:000000}
+    timeout-ms: 8000
+    queue-capacity: 2000
+    max-retries: 3
+    circuit-failure-threshold: 5
+    circuit-open-seconds: 60
+    spool-dir: ${VLS_GATEWAY_SPOOL_DIR:./data/spool}
+
+  isup:
+    enabled: ${ISUP_ENABLED:false}
+    lib-dir: ${ISUP_LIB_DIR:/opt/isup-lib}
+    listen-ip: ${ISUP_LISTEN_IP:0.0.0.0}
+    cms-port: ${ISUP_CMS_PORT:7660}
+    alarm-port: ${ISUP_ALARM_PORT:7663}
+    alarm-udp-port: ${ISUP_ALARM_UDP_PORT:7662}
+    alarm-server-type: ${ISUP_ALARM_SERVER_TYPE:2}
+    alarm-use-cms-port: ${ISUP_ALARM_USE_CMS_PORT:false}
+    pic-port: ${ISUP_PIC_PORT:6011}
+    pic-server-type: 2
+    public-host: ${ISUP_PUBLIC_HOST:}
+    public-cms-port: ${ISUP_PUBLIC_CMS_PORT:7660}
+    public-alarm-port: ${ISUP_PUBLIC_ALARM_PORT:7663}
+    public-alarm-udp-port: ${ISUP_PUBLIC_ALARM_UDP_PORT:7662}
+    public-pic-port: ${ISUP_PUBLIC_PIC_PORT:6011}
+    isup-key: ${ISUP_KEY:}
+    cloud-ak: ${ISUP_CLOUD_AK:vls}
+    cloud-sk: ${ISUP_CLOUD_SK:vls12345}
+    pic-dir: ${ISUP_PIC_DIR:./data/isup-pic}
+    sdk-log-dir: ${ISUP_SDK_LOG_DIR:./data/sdklog}
+    ss-data-dir: ${ISUP_SS_DATA_DIR:./data/ss}
+    snapshot-on-no-picture: ${ISUP_SNAPSHOT_ON_NO_PICTURE:true}
+    snapshot-ffmpeg: ${ISUP_SNAPSHOT_FFMPEG:}
+    zlm-http-base: ${VLS_GATEWAY_ZLM_HTTP_BASE:${ZLM_HTTP_BASE:http://127.0.0.1:80}}
+    zlm-secret: ${VLS_GATEWAY_ZLM_SECRET:${ZLM_SECRET:}}
+    live-enabled: ${ISUP_LIVE_ENABLED:true}
+    sms-port: ${ISUP_SMS_PORT:7665}
+    public-sms-port: ${ISUP_PUBLIC_SMS_PORT:0}
+    live-stream-type: ${ISUP_LIVE_STREAM_TYPE:1}
+    zlm-rtp-host: ${ZLM_RTP_HOST:127.0.0.1}
+    zlm-rtp-port: ${ZLM_RTP_PORT:10000}
+    live-idle-seconds: ${ISUP_LIVE_IDLE_SECONDS:300}
+    sdk-log-level: 3
+    picture-fetch-retries: 4
+    picture-fetch-interval-ms: 800
+    picture-max-bytes: 5242880
+    ignore-vendor-event-types: vmd,motiondetection,heartbeat,videomotion,gisinfo
+    traffic-event-devices: ${ISUP_TRAFFIC_EVENT_DEVICES:}
+    device-code-mapping: {}
+
+  dahua:
+    mode: ${DAHUA_MODE:off}
+    lib-dir: ${DAHUA_LIB_DIR:/opt/dahua-lib}
+    listen-ip: ${DAHUA_LISTEN_IP:0.0.0.0}
+    register-port: ${DAHUA_REGISTER_PORT:9500}
+    default-username: ${DAHUA_DEFAULT_USERNAME:admin}
+    default-password: ${DAHUA_DEFAULT_PASSWORD:}
+    http-push-enabled: ${DAHUA_HTTP_PUSH_ENABLED:true}
+    http-push-token: ${DAHUA_HTTP_PUSH_TOKEN:}
+    live-enabled: ${DAHUA_LIVE_ENABLED:true}
+    live-stream-type: ${DAHUA_LIVE_STREAM_TYPE:1}
+    zlm-rtp-host: ${ZLM_RTP_HOST:127.0.0.1}
+    zlm-rtp-port: ${ZLM_RTP_PORT:10000}
+    zlm-http-base: ${VLS_GATEWAY_ZLM_HTTP_BASE:${ZLM_HTTP_BASE:http://127.0.0.1:80}}
+    zlm-secret: ${VLS_GATEWAY_ZLM_SECRET:${ZLM_SECRET:}}
+    live-idle-seconds: ${DAHUA_LIVE_IDLE_SECONDS:300}
+    picture-max-bytes: 5242880
+    ignore-vendor-event-types: videomotion,motiondetection,vmd,heartbeat
+    device-code-mapping: {}
+    event-mapping: {}

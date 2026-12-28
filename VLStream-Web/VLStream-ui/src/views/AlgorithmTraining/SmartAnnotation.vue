@@ -63,6 +63,7 @@
         <el-button v-if="!llmTask && detail.task.taskState === 'FAILED'" :disabled="busy" type="primary" @click="perform(retrySmartTask)">{{ $tp('重试本轮') }}</el-button>
         <template v-if="detail.task.taskState === 'REVIEW'">
           <el-button v-if="detail.task.mode === 'active' && detail.canUseRoundModel !== false" :disabled="busy || detail.pendingHard > 0 || detail.task.roundNumber >= detail.maxRounds || !detail.counts.ACCEPTED" @click="next">{{ $tp('继续下一轮') }}</el-button>
+          <el-button type="success" plain :loading="freezing" :disabled="busy" @click="handleQuickFreeze">{{ $tp('一键冻结划分') }}</el-button>
           <el-button type="primary" :disabled="busy || detail.pendingSpotChecks > 0" @click="finish">{{ $tp('完成任务') }}</el-button>
           <span v-if="detail.pendingSpotChecks > 0" class="hint">{{ $tp('完成任务前请处理待抽检图片。') }}</span>
         </template>
@@ -118,6 +119,8 @@
           <el-radio-group v-model="form.mode" :disabled="busy" @change="changeMode">
             <el-radio value="active">{{ $tp('主动学习') }}</el-radio>
             <el-radio value="model">{{ $tp('指定模型') }}</el-radio>
+            <el-radio value="local_vlm">{{ $tp('本地视觉大模型') }} {{ localCaps.localVlmAvailable ? '(可用)' : '(未配置)' }}</el-radio>
+            <el-radio value="local_onnx">{{ $tp('本地 ONNX') }} {{ localCaps.localOnnxAvailable ? '(可用)' : '(未配置)' }}</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item :label="$tp('数据集')">
@@ -140,7 +143,7 @@
           </p>
           <p v-else-if="datasetIssue" id="llm-dataset-issue" class="hint" role="status">{{ $tp(datasetIssue) }}</p>
         </el-form-item>
-        <el-form-item v-if="form.mode !== 'llm'" :label="$tp('GPU 设备')"><div style="width:100%"><TrainingComputeSelector v-model="form.computeNodeId" :nodes="compatibleNodes" :loading="computeLoading" :disabled="busy" :node-label="node => node.name || String(node.id)" @reload="loadCompute" /><el-button link :disabled="computeLoading" @click="loadCompute">{{ $tp('刷新') }}</el-button><p v-if="form.computeNodeId && !selectedCompute?.schedulable" class="hint">{{ $tp('请先在算力市场完成开机与环境检查') }}</p></div></el-form-item>
+        <el-form-item v-if="!['llm', 'local_vlm', 'local_onnx'].includes(form.mode)" :label="$tp('GPU 设备')"><div style="width:100%"><TrainingComputeSelector v-model="form.computeNodeId" :nodes="compatibleNodes" :loading="computeLoading" :disabled="busy" :node-label="node => node.name || String(node.id)" @reload="loadCompute" /><el-button link :disabled="computeLoading" @click="loadCompute">{{ $tp('刷新') }}</el-button><p v-if="form.computeNodeId && !selectedCompute?.schedulable" class="hint">{{ $tp('请先在算力市场完成开机与环境检查') }}</p></div></el-form-item>
         <el-form-item :label="$tp('任务名称')"><el-input v-model="form.taskName" maxlength="80" :disabled="busy" /></el-form-item>
         <template v-if="form.mode === 'llm'">
           <el-form-item :label="$tp('大模型提供商')">
@@ -164,6 +167,21 @@
           </el-form-item>
           <el-form-item :label="$tp('标注要求')">
             <el-input v-model="form.prompt" type="textarea" :rows="3" :maxlength="2000" show-word-limit :disabled="busy" :placeholder="$tp('可选。描述标签的判断标准，例如遮挡时只标可见部分。')" />
+          </el-form-item>
+        </template>
+        <template v-else-if="form.mode === 'local_vlm' || form.mode === 'local_onnx'">
+          <el-form-item v-if="form.mode === 'local_vlm'" :label="$tp('标注要求')">
+            <el-input v-model="form.prompt" type="textarea" :rows="3" :maxlength="2000" show-word-limit :disabled="busy"
+              :placeholder="$tp('可选。描述标签判断标准；调用本地 OpenAI-compatible 视觉大模型生成候选框。')" />
+          </el-form-item>
+          <el-form-item v-else :label="$tp('ONNX 模型标识')">
+            <el-input v-model="form.modelName" maxlength="255" :disabled="busy"
+              :placeholder="$tp('可选。留空则使用本地 ONNX 自动标注服务默认模型')" />
+          </el-form-item>
+          <el-form-item :label="$tp('引擎状态')">
+            <el-tag :type="(form.mode === 'local_vlm' ? localCaps.localVlmAvailable : localCaps.localOnnxAvailable) ? 'success' : 'warning'" size="small">
+              {{ (form.mode === 'local_vlm' ? localCaps.localVlmAvailable : localCaps.localOnnxAvailable) ? $tp('服务已配置') : $tp('未配置服务地址，请先设置环境变量') }}
+            </el-tag>
           </el-form-item>
         </template>
         <el-form-item v-else :label="$tp('模型来源')"><el-select v-model="sourceKey" :placeholder="$tp('请选择模型')" style="width:100%" filterable><el-option v-for="source in sources" :key="`${source.type}:${source.id}`" :label="sourceLabel(source)" :value="`${source.type}:${source.id}`" /></el-select></el-form-item>
@@ -281,11 +299,31 @@ const typeNames = { image_classification: '图像分类', object_detection: '物
 const datasetLabel = (name, type) => typeNames[type] ? `${name} · ${uiText(typeNames[type])}` : name
 const countUnits = { image_classification: '个类别', object_detection: '个预测框', instance_segmentation: '个实例', semantic_segmentation: '类区域' }
 const reviewStates = { PENDING: '待确认', ACCEPTED: '已确认', SKIPPED: '已跳过', FAILED: '预标注失败' }
-const modeNames = { active: '主动学习', model: '指定模型', llm: '大模型标注' }
+import { getLocalAutoLabelCapabilities, quickFreezeSmartAnnotation } from '@/api/fineTune'
+const localCaps = ref({ localVlmAvailable: false, localOnnxAvailable: false })
+const freezing = ref(false)
+getLocalAutoLabelCapabilities().then(res => { if (res?.data) localCaps.value = res.data }).catch(() => {})
+const handleQuickFreeze = async () => {
+  if (!detail.value?.task?.id) return
+  freezing.value = true
+  try {
+    const res = await quickFreezeSmartAnnotation(detail.value.task.id, { trainPercent: 80 })
+    if (res?.data?.status === 'CONFIRMING_QUEUED') {
+      ElMessage.info(res.data.message || '候选结果正在后台批量确认中，请完成后再点击一键冻结划分')
+    } else {
+      ElMessage.success(`已冻结划分：${res?.data?.versionName || '快照'}（训练 ${res?.data?.trainCount || 0} / 验证 ${res?.data?.validationCount || 0}）`)
+    }
+  } catch (err) {
+    ElMessage.error(err?.message || '冻结划分失败')
+  } finally {
+    freezing.value = false
+  }
+}
+const modeNames = { active: '主动学习', model: '指定模型', llm: '大模型标注', local_vlm: '本地视觉大模型', local_onnx: '本地ONNX' }
 const modeName = mode => uiText(modeNames[mode] || mode)
-const stateName = (state, mode) => uiText(mode === 'llm' && state === 'QUEUED' ? '等待模型调用' : states[state] || state)
+const stateName = (state, mode) => uiText(['llm', 'local_vlm', 'local_onnx'].includes(mode) && state === 'QUEUED' ? '等待自动标注' : states[state] || state)
 const stateType = state => ({ COMPLETED: 'success', FAILED: 'danger', REVIEW: 'warning', PILOT_REVIEW: 'warning' }[state] || 'info')
-const llmTask = computed(() => detail.value?.task.mode === 'llm')
+const llmTask = computed(() => ['llm', 'local_vlm', 'local_onnx'].includes(detail.value?.task.mode))
 const pilotStage = computed(() => llmTask.value && detail.value?.round.progressStage === 'llm_pilot')
 const pilotReview = computed(() => llmTask.value && detail.value?.task.taskState === 'PILOT_REVIEW')
 const confirming = computed(() => ['CONFIRMING', 'AUTO_CONFIRMING'].includes(detail.value?.task.taskState))
@@ -326,6 +364,8 @@ const ready = computed(() => {
         && Number.isInteger(form.llmReviewPercent) && form.llmReviewPercent >= 0 && form.llmReviewPercent <= 100
       ))
   }
+  if (form.mode === 'local_vlm') return localCaps.value.localVlmAvailable && Boolean(options.value?.labelCounts?.length)
+  if (form.mode === 'local_onnx') return localCaps.value.localOnnxAvailable && Boolean(options.value?.labelCounts?.length)
   return !computeLoading.value && selectedCompute.value?.schedulable && sourceKey.value
     && (!activeLearning.value || (options.value.datasetGenerated === true
       && options.value.unlabeled >= options.value.minUnlabeledImages
@@ -336,7 +376,7 @@ const confirmable = computed(() => predictions.value.filter(row => {
   if (row.predictionQuality?.classConflict || row.predictionQuality?.manualReview || row.candidate.llmReviewKind) return false
   const boxes = JSON.parse(row.candidate.boxesJson || '[]')
   return row.candidate.reviewState === 'PENDING' && boxes.length
-    && boxes.every(box => box.labelId && (llmTask.value
+    && boxes.every(box => box.labelId && (['llm', 'local_vlm', 'local_onnx'].includes(detail.value?.task.mode)
       ? Number.isFinite(box.confidence) && box.confidence > detail.value.task.confidence
       : box.confidence >= detail.value.task.confidence))
 }))
@@ -346,7 +386,7 @@ const canConfirmRound = computed(() => {
   return pending > (llmTask.value ? detail.value.pendingHard || 0 : 0)
 })
 const showPredictions = result => ['REVIEW', 'COMPLETED'].includes(result.task.taskState)
-  || (result.task.mode === 'llm' && ['PILOT_REVIEW', 'FAILED'].includes(result.task.taskState))
+  || (['llm', 'local_vlm', 'local_onnx'].includes(result.task.mode) && ['PILOT_REVIEW', 'FAILED'].includes(result.task.taskState))
 const handleError = error => { if (error !== 'cancel' && error !== 'close') ElMessage.error(error?.message || uiText('操作失败')) }
 const run = async operation => { if (busy.value) return; busy.value = true; try { await operation() } catch (error) { handleError(error) } finally { busy.value = false } }
 let predictionRequest
@@ -450,7 +490,7 @@ const refresh = (() => {
       else {
         const result = await listSmartTasks({ page: taskPage.value, datasetId: route.query.dataset, mode: props.llmOnly ? 'llm' : 'compute' })
         if (disposed || current !== sequence || detail.value) return
-        tasks.value = result.records.filter(task => props.llmOnly ? task.mode === 'llm' : ['active', 'model'].includes(task.mode))
+        tasks.value = result.records.filter(task => props.llmOnly ? task.mode === 'llm' : ['active', 'model', 'local_vlm', 'local_onnx'].includes(task.mode))
         // Keep pagination usable if an older server returns mixed pages and an unfiltered total.
         if (tasks.value.length < result.records.length) unfilteredTaskPage.value = true
         taskTotal.value = result.total
@@ -636,7 +676,10 @@ const changeDataset = () => {
 const changeMode = async () => {
   datasets.value = []
   const sequence = resetOptions()
-  const resourceRequest = form.mode === 'llm' ? loadLlmProviders() : loadCompute()
+  if (['local_vlm', 'local_onnx'].includes(form.mode)) {
+    form.confidence = Number(localCaps.value.defaultAcceptThreshold || 0.75)
+  }
+  const resourceRequest = form.mode === 'llm' ? loadLlmProviders() : (['local_vlm', 'local_onnx'].includes(form.mode) ? Promise.resolve() : loadCompute())
   await searchDatasets('')
   if (sequence === optionSequence && creating.value) await loadOptions()
   await resourceRequest
@@ -669,6 +712,9 @@ const create = () => run(async () => {
       payload.llmPilotSize = form.llmPilotEnabled ? form.llmPilotSize : 0
       payload.llmReviewPercent = form.llmReviewPercent
     }
+  } else if (mode === 'local_vlm' || mode === 'local_onnx') {
+    payload = { ...common, prompt: form.prompt.trim(), confidence: form.confidence,
+      modelName: form.modelName || undefined }
   } else {
     await loadCompute()
     if (!selectedCompute.value?.schedulable) throw new Error(uiText('所选 GPU 设备尚未就绪，请刷新后重试'))

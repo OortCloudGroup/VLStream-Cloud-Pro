@@ -1,0 +1,148 @@
+/*
+ * VLStream-Cloud 统一现代视觉令牌与精炼样式
+ * 覆盖：大屏暗色 / 后台浅色、状态胶囊、圆角卡片、按钮加载态与窄屏适配
+ */
+:root {
+  --vls-primary: #2563eb;
+  --vls-primary-hover: #1d4ed8;
+  --vls-success: #10b981;
+  --vls-success-deep: #059669;
+  --vls-info: #0ea5e9;
+  --vls-warning: #f59e0b;
+  --vls-danger: #ef4444;
+  --vls-ai: #6366f1;
+  --vls-slate-900: #0f172a;
+  --vls-slate-800: #1e293b;
+  --vls-slate-600: #475569;
+  --vls-slate-400: #94a3b8;
+  --vls-slate-100: #f1f5f9;
+  --vls-surface: #ffffff;
+  --vls-radius-card: 12px;
+  --vls-radius-pill: 9999px;
+  --vls-shadow-card: 0 2px 12px rgba(15, 23, 42, 0.06);
+  --vls-shadow-float: 0 8px 28px rgba(15, 23, 42, 0.14);
+}
+
+/* 统一视频窗口状态胶囊 */
+.vls-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--vls-radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.vls-status-pill::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.92;
+  flex: none;
+}
+
+.vls-status-pill.is-live {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.92), rgba(5, 150, 105, 0.92));
+}
+.vls-status-pill.is-live::before {
+  background: #d1fae5;
+  animation: vls-pulse-dot 1.8s ease-in-out infinite;
+}
+
+.vls-status-pill.is-playback {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.92), rgba(37, 99, 235, 0.92));
+}
+.vls-status-pill.is-playback::before {
+  background: #e0f2fe;
+}
+
+.vls-status-pill.is-rec {
+  background: rgba(239, 68, 68, 0.92);
+}
+.vls-status-pill.is-rec::before {
+  background: #fee2e2;
+  animation: vls-pulse-dot 1.4s ease-in-out infinite;
+}
+
+.vls-status-pill.is-ai {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.92), rgba(124, 58, 237, 0.92));
+}
+.vls-status-pill.is-ai::before {
+  background: #e0e7ff;
+}
+
+.vls-status-pill.is-connecting {
+  background: rgba(245, 158, 11, 0.9);
+}
+
+.vls-status-pill.is-offline {
+  background: rgba(71, 85, 105, 0.88);
+}
+.vls-status-pill.is-offline::before {
+  background: #cbd5e1;
+}
+
+@keyframes vls-pulse-dot {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.75); opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vls-status-pill.is-live::before,
+  .vls-status-pill.is-rec::before {
+    animation: none;
+  }
+}
+
+/* 现代卡片与操作列 */
+.vls-page-card {
+  background: var(--vls-surface);
+  border-radius: var(--vls-radius-card);
+  box-shadow: var(--vls-shadow-card);
+  border: 1px solid #e2e8f0;
+  padding: 16px 20px;
+}
+
+.vls-table-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.vls-step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--vls-primary);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* 全局去除浏览器原生 button 黑框焦点残留 */
+button:focus:not(:focus-visible) {
+  outline: none;
+}
+
+@media (max-width: 1400px) {
+  .vls-page-card {
+    padding: 12px 14px;
+  }
+}

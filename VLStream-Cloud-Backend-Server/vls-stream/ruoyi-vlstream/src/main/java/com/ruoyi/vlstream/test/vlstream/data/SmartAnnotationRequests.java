@@ -13,7 +13,7 @@ public final class SmartAnnotationRequests {
         @NotNull private Long datasetId;
         private Long computeNodeId;
         @NotBlank @Size(max = 100) private String taskName;
-        @NotNull @Pattern(regexp = "active|model|llm") private String mode;
+        @NotNull @Pattern(regexp = "active|model|llm|local_vlm|local_onnx") private String mode;
         @Pattern(regexp = "algorithm|model|round|system") private String sourceType;
         private Long sourceId;
         private Long providerId;

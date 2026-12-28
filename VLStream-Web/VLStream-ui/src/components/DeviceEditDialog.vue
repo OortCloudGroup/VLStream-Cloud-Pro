@@ -99,7 +99,7 @@
                 :placeholder="$tp('输入纬度')"
                 class="coordinate-item"
               />
-              <el-button type="primary" class="locate-btn">{{ $tp('地图选点') }}</el-button>
+              <el-button type="primary" class="locate-btn" @click="mapPickerVisible = true">{{ $tp('地图选点') }}</el-button>
             </div>
           </el-form-item>
 
@@ -149,6 +149,14 @@
       </div>
     </template>
   </el-dialog>
+
+  <el-dialog v-model="mapPickerVisible" :title="$tp('地图选点')" width="720px" append-to-body destroy-on-close>
+    <MapLocation
+      :position="deviceForm.longitude && deviceForm.latitude ? [Number(deviceForm.longitude), Number(deviceForm.latitude)] : null"
+      :toponym="deviceForm.address || ''"
+      @update-value="handleMapPicked"
+    />
+  </el-dialog>
 </template>
 
 <script setup>
@@ -156,6 +164,7 @@ import { translatePhrase as uiText } from '@/i18n'
 
 import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import MapLocation from '@/components/MapLocation/index.vue'
 
 const props = defineProps({
   modelValue: {
@@ -171,6 +180,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'save'])
 
 const visible = ref(false)
+const mapPickerVisible = ref(false)
 const deviceFormRef = ref()
 
 const deviceForm = ref({
@@ -231,6 +241,14 @@ const showTagInput = () => {
 
 const handleClose = () => {
   visible.value = false
+}
+
+const handleMapPicked = (val) => {
+  deviceForm.value.longitude = Number(val.lng).toFixed(7)
+  deviceForm.value.latitude = Number(val.lat).toFixed(7)
+  if (val.address) deviceForm.value.address = val.address
+  mapPickerVisible.value = false
+  ElMessage.success(uiText('坐标已回填'))
 }
 
 const handleSave = async () => {

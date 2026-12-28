@@ -240,9 +240,15 @@
       <el-tab-pane v-if="canAnnotation" :label="$tp('数据标注')" name="annotation">
         <div class="annotation-section">
           <div class="coming-soon">
-            <el-icon size="64" color="#c0c4cc"><Tools /></el-icon>
-            <h3>{{ $tp('数据标注工具') }}</h3>
-            <p>{{ $tp('该功能正在开发中，敬请期待...') }}</p>
+            <el-icon size="52" color="#2563eb"><Tools /></el-icon>
+            <h3>{{ $tp('四步 AI 闭环工作台') }}</h3>
+            <p>{{ $tp('请从下方入口进入已上线的完整标注、自动预标注、微调训练与模型管理功能。') }}</p>
+            <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 12px">
+              <el-button type="primary" @click="$router.push('/data-management')">{{ $tp('1. 数据管理') }}</el-button>
+              <el-button type="success" @click="$router.push('/smart-annotation')">{{ $tp('2. 智能/自动标注') }}</el-button>
+              <el-button type="warning" @click="$router.push('/model-finetune')">{{ $tp('3. 一键微调') }}</el-button>
+              <el-button @click="$router.push('/algorithm-model')">{{ $tp('4. 模型库与下发') }}</el-button>
+            </div>
           </div>
         </div>
       </el-tab-pane>

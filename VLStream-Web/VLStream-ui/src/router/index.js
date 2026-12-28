@@ -39,7 +39,7 @@ const routes = [
   {
     path: '/',
     component: () => import('@/layout/index.vue'),
-    redirect: cms ? '/ai' : '/workspace',
+    redirect: cms ? '/ai' : '/video-square',
     meta: { requiresAuth: true },
     children: [
       ...(cms ? [{
@@ -385,6 +385,12 @@ const routes = [
         name: 'AlgorithmTraining',
         component: () => import('@/views/AlgorithmTraining/AlgorithmTraining.vue'),
         meta: { title: '算法训练', icon: '算法训练' }
+      },
+      {
+        path: '/model-finetune',
+        name: 'ModelFineTuneWorkspace',
+        component: () => import('@/views/AlgorithmTraining/ModelFineTuneWorkspace.vue'),
+        meta: { title: '一键微调', icon: '算法训练', parentMenu: 'algorithm-warehouse' }
       },
       {
         path: '/ssh-connection',

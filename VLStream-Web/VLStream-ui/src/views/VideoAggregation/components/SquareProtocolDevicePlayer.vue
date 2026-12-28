@@ -6,7 +6,10 @@
     <div v-show="directUrl && !directRtsp && !directCamera" ref="directContainer" class="direct-player" />
     <div v-if="error" class="preview-error" role="status">
       <p>{{ $tp(compactStatus ? '无信号' : error) }}</p>
-      <el-button v-if="!compactStatus" @click="connect">{{ $tp('重新连接') }}</el-button>
+      <div class="preview-error-actions">
+        <el-button size="small" type="primary" @click.stop="connect">{{ $tp('重新连接') }}</el-button>
+        <el-button v-if="canPlaybackFallback" size="small" @click.stop="emit('open-playback')">{{ $tp('查看回放') }}</el-button>
+      </div>
     </div>
   </div>
 </template>
@@ -15,6 +18,7 @@
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { usePreviewReconnect } from '@/composables/usePreviewReconnect'
 import request from '@/utils/wvpRequest'
+import { openGatewayLive, stopGatewayLive } from '@/api/cameraGateway'
 import { getCustomDevice } from '@/api/customDevice'
 import { startPlay } from '@/api/wvp/push'
 import { ZLMRTCClient } from '@/components/rtcPlayer/js/ZLMRTCClient'
@@ -25,11 +29,12 @@ import Hikvision from '@/components/Hikvision/index.vue'
 import CameraRtcPlayer from '@/components/CameraRtcPlayer.vue'
 import { parseCameraRtcConfig } from '@/utils/oplayer'
 
-const props = defineProps({ source: { type: Object, required: true }, deviceName: { type: String, default: '' }, compactStatus: { type: Boolean, default: false } })
+const props = defineProps({ source: { type: Object, required: true }, deviceName: { type: String, default: '' }, compactStatus: { type: Boolean, default: false }, canPlaybackFallback: { type: Boolean, default: false } })
+const emit = defineEmits(['open-playback'])
 const video = ref(null), directContainer = ref(null), directUrl = ref(''), directRtsp = ref('')
 const directCamera = ref(null)
 const loading = ref(false), error = ref('')
-let generation = 0, player = null, lease = null, heartbeat = null, connectionTimeout = null, unregisterLease = null
+let generation = 0, player = null, lease = null, gatewayRowId = null, heartbeat = null, connectionTimeout = null, unregisterLease = null
 const release = session => session ? request({ url: `/custom/device/${session.deviceId}/preview/${session.id}`, method: 'delete', silentError: true })
   .catch(() => { /* Expiry retries cleanup without stopping another viewer or recording. */ }) : Promise.resolve()
 
@@ -42,6 +47,11 @@ function disconnect() {
   if (video.value) video.value.srcObject = null
   if (directContainer.value) directContainer.value.innerHTML = ''
   directUrl.value = ''; directRtsp.value = ''; directCamera.value = null
+  if (gatewayRowId) {
+    const id = gatewayRowId
+    gatewayRowId = null
+    stopGatewayLive(id).catch(() => {})
+  }
   const previous = lease; lease = null
   unregisterLease?.(); unregisterLease = null
   return release(previous)
@@ -56,7 +66,22 @@ async function connect() {
   loading.value = true; error.value = ''
   try {
     let response
-    if (source.protocol === 'CUSTOM') {
+    let fallbackDirectUrl = ''
+    if (['ISUP', 'DAHUA'].includes(source.protocol)) {
+      const liveRes = (await openGatewayLive(source.rowId, { silentError: props.compactStatus }))?.data || {}
+      if (current !== generation) { stopGatewayLive(source.rowId).catch(() => {}); return }
+      gatewayRowId = source.rowId
+      const rtcUrl = liveRes.webrtcUrl || liveRes.webrtc || liveRes.rtcs || liveRes.rtc
+      const directStream = liveRes.flvUrl || liveRes.flv || liveRes.hlsUrl || liveRes.hls || liveRes.url
+      if (rtcUrl) {
+        response = { streamInfo: { rtc: rtcUrl, rtcs: liveRes.rtcs || rtcUrl } }
+        fallbackDirectUrl = directStream || ''
+      } else if (directStream) {
+        response = { playMode: 'DIRECT', url: directStream }
+      } else {
+        throw new Error('网关未返回可播放流地址')
+      }
+    } else if (source.protocol === 'CUSTOM') {
       try {
         const start = () => request({ url: `/custom/device/${source.rowId}/preview`, method: 'post',
           params: { lease: true }, timeout: 35000, silentError: props.compactStatus })
@@ -110,8 +135,26 @@ async function connect() {
       player = new ZLMRTCClient.Endpoint({ element: video.value, debug: false,
         zlmsdpUrl: resolveZlmPlaybackUrl(url), useCamera: false, audioEnable: true, videoEnable: true,
         recvOnly: true, usedatachannel: false })
-      const fail = () => {
+      const fail = async () => {
         if (current !== generation) return
+        if (fallbackDirectUrl) {
+          const urlToTry = fallbackDirectUrl
+          fallbackDirectUrl = ''
+          clearTimeout(connectionTimeout)
+          if (player?.close) player.close()
+          player = null
+          if (video.value) video.value.srcObject = null
+          try {
+            directUrl.value = urlToTry
+            await Promise.all([ensureOPlayer(), nextTick()])
+            if (current !== generation) return
+            const { playerConfig, playConfig } = createOPlayerOptions(urlToTry)
+            player = new window.OToolBox.OPlayer(directContainer.value, playerConfig)
+            player.play({ ...playConfig, name: props.deviceName })
+            loading.value = false
+            return
+          } catch { /* fall through to error state */ }
+        }
         error.value = 'WebRTC 连接失败'; loading.value = false; disconnect()
       }
       player.on(ZLMRTCClient.Events.WEBRTC_OFFER_ANWSER_EXCHANGE_FAILED, fail)
@@ -145,6 +188,7 @@ usePreviewReconnect({ enabled: () => props.compactStatus && !directCamera.value,
 video { display: block; width: 100%; max-height: 65vh; }
 .direct-player { width: 100%; min-height: 240px; }
 .preview-error { color: white; padding: 40px 16px; text-align: center; }
+.preview-error-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 8px; }
 .square-protocol-player.is-compact-status { position: relative; height: 100%; min-height: 0; }
 .is-compact-status .preview-error { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; }
 </style>

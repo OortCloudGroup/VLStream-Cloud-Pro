@@ -43,6 +43,9 @@ public class SmartAnnotationTask extends TenantEntity {
     private Integer bulkAccepted;
     private Integer bulkConflicts;
     private String bulkError;
+    private String autoLabelEngine;
+    private java.math.BigDecimal acceptThreshold;
+    private java.math.BigDecimal reviewThreshold;
 
     String llmQueueState() {
         return (llmPilotSize != null && llmPilotSize > 0) || (llmReviewPercent != null && llmReviewPercent > 0)

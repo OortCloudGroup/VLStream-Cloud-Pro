@@ -29,7 +29,7 @@ public class CloudDeviceService {
 
     @org.springframework.beans.factory.annotation.Value("${token.tenant-type:single}")
     private String executionMode;
-    String executionScope() {
+    public String executionScope() {
         String executionEnvironment = queue.executionEnvironment();
         if (executionEnvironment == null || !executionEnvironment.matches("[A-Za-z0-9_-]{1,64}")
                 || !("single".equals(executionMode) || "multi".equals(executionMode)))

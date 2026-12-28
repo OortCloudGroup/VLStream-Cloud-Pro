@@ -84,4 +84,17 @@ public class VlsSmartAnnotationController {
     @PostMapping("/{id}/retry") public R<Boolean> retry(@PathVariable Long id) { service.retry(id); return R.data(true); }
     @PostMapping("/{id}/cancel") public R<Boolean> cancel(@PathVariable Long id) { service.cancel(id); return R.data(true); }
     @GetMapping("/{id}/logs") public R<String> logs(@PathVariable Long id) { return R.data(worker.logs(id)); }
+
+    @GetMapping("/local-capabilities")
+    public R<Map<String, Object>> localCapabilities() {
+        return R.data(service.localCapabilities());
+    }
+
+    @PostMapping("/{id}/quick-freeze")
+    public R<Map<String, Object>> quickFreeze(
+            @PathVariable Long id,
+            @RequestParam(required = false, defaultValue = "80") Integer trainPercent,
+            @RequestParam(required = false) String versionName) {
+        return R.data(service.quickFreeze(id, trainPercent, versionName));
+    }
 }
