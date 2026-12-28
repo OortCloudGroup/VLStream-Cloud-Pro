@@ -59,9 +59,18 @@ export function summarizeRules(devices, history = false) {
     }
     if (active) cameraCount++
   }
+  const formatGroupLabel = group => {
+    if (group.states.size === 1) return [...group.states][0]
+    if (group.runningCount) return '部分运行'
+    const states = [...group.states]
+    if (states.some(s => s === '故障' || s === '音频服务异常' || s === '采集故障')) return '存在异常'
+    if (states.every(s => s === '离线' || s === '未知')) return '离线/未知'
+    if (states.every(s => s === '未启用' || s === '已暂停' || s === '未配置' || s === '离线' || s === '未知')) return '未运行'
+    return '待就绪'
+  }
   const models = [...groups.values()].map(group => ({
     ...group,
-    label: group.states.size === 1 ? [...group.states][0] : group.runningCount ? '部分运行' : '多种状态'
+    label: formatGroupLabel(group)
   })).sort((a, b) => b.runningCount - a.runningCount || b.devices.length - a.devices.length
     || a.name.localeCompare(b.name, 'zh-CN') || a.id.localeCompare(b.id))
   return { models, onlineCount, reported, stale, instanceCount, cameraCount,

@@ -61,7 +61,7 @@
           </el-form-item>
           <el-form-item label="自动标注引擎">
             <el-radio-group v-model="form.autoLabelMode">
-              <el-radio value="LOCAL_VLM">本地 VLM {{ localCaps.localVlmAvailable ? '(在线)' : '(未配置)' }}</el-radio>
+              <el-radio value="LOCAL_VLM">本地 VLM {{ localCaps.localVlmAvailable ? `· ${localCaps.localVlmModel || 'VLM'} (在线)` : '(未配置)' }}</el-radio>
               <el-radio value="LOCAL_ONNX">本地 ONNX {{ localCaps.localOnnxAvailable ? '(在线)' : '(未配置)' }}</el-radio>
               <el-radio value="CLOUD_LLM">云端视觉大模型</el-radio>
               <el-radio value="NONE">跳过预标注</el-radio>
@@ -99,6 +99,15 @@
           </div>
           <div class="ft-row">
             <el-button @click="step = 0">返回上一步</el-button>
+            <el-button
+              type="success"
+              plain
+              :loading="autoLabeling"
+              :disabled="!activeSession?.sourceDatasetId"
+              @click="handleOneClickAutoLabel"
+            >
+              一键大模型自动标注
+            </el-button>
             <el-button type="primary" :disabled="!activeSession?.sourceDatasetId" @click="step = 2">下一步：冻结并启动</el-button>
           </div>
         </div>
@@ -184,6 +193,7 @@ import {
   startFineTuneSession,
   getLocalAutoLabelCapabilities
 } from '@/api/fineTune'
+import { createSmartTask } from '@/api/smartAnnotation'
 
 const router = useRouter()
 const step = ref(0)
@@ -191,12 +201,13 @@ const loadingSessions = ref(false)
 const loadingDetail = ref(false)
 const creating = ref(false)
 const starting = ref(false)
+const autoLabeling = ref(false)
 
 const sessions = ref([])
 const datasets = ref([])
 const algorithms = ref([])
 const computeNodes = ref([])
-const localCaps = ref({ localVlmAvailable: false, localOnnxAvailable: false })
+const localCaps = ref({ localVlmAvailable: false, localOnnxAvailable: false, localVlmModel: '' })
 const nextVersionInfo = ref({ currentVersion: '', nextVersion: '' })
 
 const activeSession = ref(null)
@@ -234,7 +245,10 @@ async function loadOptions() {
     datasets.value = pickList(dsRes)
     algorithms.value = pickList(algRes)
     computeNodes.value = pickList(nodeRes)
-    if (capRes.status === 'fulfilled' && capRes.value?.data) localCaps.value = capRes.value.data
+    if (capRes.status === 'fulfilled' && capRes.value?.data) {
+      localCaps.value = capRes.value.data
+      form.value.autoLabelMode = capRes.value.data.localVlmAvailable ? 'LOCAL_VLM' : 'CLOUD_LLM'
+    }
   } catch { /* ignore partial option errors */ }
 }
 
@@ -320,6 +334,38 @@ async function handleRemoveSample(img) {
     await refreshActiveDetail()
   } catch (err) {
     ElMessage.error(err?.message || '剔除失败')
+  }
+}
+
+async function handleOneClickAutoLabel() {
+  const datasetId = activeSession.value?.sourceDatasetId
+  if (!datasetId) return ElMessage.warning('请先关联包含样本的数据集')
+  const effectiveMode = activeSession.value?.autoLabelMode || form.value.autoLabelMode
+  if (effectiveMode === 'CLOUD_LLM' || !localCaps.value.localVlmAvailable) {
+    await router.push({ path: '/llm-smart-annotation', query: { dataset: String(datasetId) } })
+    return
+  }
+  autoLabeling.value = true
+  try {
+    const taskName = `${activeSession.value.sessionName || '微调样本'}-自动标注`.slice(0, 80)
+    const rawThreshold = Number(localCaps.value.defaultAcceptThreshold ?? 0.75)
+    const confidence = Math.min(0.95, Math.max(0.05, Number.isFinite(rawThreshold) ? rawThreshold : 0.75))
+    const result = await createSmartTask({
+      datasetId,
+      taskName,
+      mode: 'local_vlm',
+      modelName: localCaps.value.localVlmModel || undefined,
+      confidence
+    })
+    ElMessage.success('已创建自动标注任务，正在跳转进度与复核页面')
+    await router.push({
+      path: '/smart-annotation',
+      query: { task: String(result.id), dataset: String(datasetId) }
+    })
+  } catch (err) {
+    ElMessage.error(err?.message || '启动自动标注失败')
+  } finally {
+    autoLabeling.value = false
   }
 }
 

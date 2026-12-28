@@ -26,14 +26,12 @@
 .square-floating-tools { position:absolute; top:20px; left:20px; right:20px; display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:12px 20px; z-index:60; pointer-events:none; }
 .square-floating-tools > * { pointer-events:auto; }
 .square-view-tools { display:flex; align-items:center; flex:0 0 auto; }
-/* MasterGo 257:28183 — 视图切换：232×42 @20,20，gap20，图标 24×24，激活 #2278FF */
-.square-view-switch { display: flex; gap: 20px; align-items: center; margin:0; padding: 9px 16px; width: fit-content; border-radius: 4px; background: #f2f7ff; }
+/* 扁平 5 视图切换（视频 / 地图 / 列表 / 拓扑 / BIM） */
+.square-view-switch { display: flex; gap: 16px; align-items: center; margin:0; padding: 9px 16px; width: fit-content; border-radius: 4px; background: #f2f7ff; }
 .square-view-switch button { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding:0; border: 0; border-radius: 2px; background: transparent; color: #778da2; cursor: pointer; }
 .square-view-icon { display:block; width:24px; height:24px; background:currentColor; mask-size:contain; mask-repeat:no-repeat; mask-position:center; }
 .square-view-switch button.active { color: #2278ff; }
 .square-view-switch button:focus-visible { outline: 2px solid #2278ff; outline-offset: 2px; }
-.square-view-switch .square-more-view-btn { font-size: 16px; font-weight: 700; line-height: 1; border: 0; background: transparent; color: #778da2; }
-.square-view-switch .square-more-view-btn:hover { color: #2278ff; }
 .video-square :deep(.map-top-controls) { position:relative; top:auto; left:auto; right:auto; padding:0; gap:10px; flex:1 1 600px; min-width:0; max-width:100%; z-index:auto; }
 /* 工具栏几何由 VideoLayoutControls 组件自身按设计稿实现，此处仅保留窄屏换行兜底 */
 .video-square :deep(.layout-button-group) { max-width: 100%; flex-wrap: wrap; justify-content: center; }

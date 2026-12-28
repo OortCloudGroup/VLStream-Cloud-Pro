@@ -146,3 +146,7 @@ button:focus:not(:focus-visible) {
     padding: 12px 14px;
   }
 }
+
+.el-message {
+  top: 66px !important;
+}

@@ -89,6 +89,9 @@ const routeAliases = {
   '/design-drawing': ['/scene-governance'],
   '/scene-edit': ['/scene-governance'],
   '/active-safety/events/secure': ['/event-management'],
+  '/active-safety/work-orders/todo': ['/active-safety/work-orders/pending'],
+  '/active-safety/work-orders/done': ['/active-safety/work-orders/completed'],
+  '/active-safety/settings/active-safety': ['/active-safety/settings/secure'],
   '/workOrderDetails': workOrderPages,
   // These screens are placeholders, not separate implemented permissions.
   '/system/data-scopes': ['/system/menus'],

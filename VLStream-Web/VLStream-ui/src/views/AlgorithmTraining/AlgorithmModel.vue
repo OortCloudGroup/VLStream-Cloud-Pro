@@ -54,11 +54,13 @@
             <template #default="{ row }"><el-tag size="small" :type="row.audio ? 'success' : 'info'">{{ $tp(row.audio ? '音频' : '视频') }}</el-tag> {{ $tp(row.annotationTypeLabel) }}</template>
           </el-table-column>
           <el-table-column prop="version" :label="$tp('版本')" align="center" width="90" />
-          <el-table-column :label="$tp('产物格式')" align="center" width="160">
+          <el-table-column :label="$tp('产物格式')" align="center" width="180">
             <template #default="{ row }">
-              <el-tag size="small" :type="(row.originalData?.modelPath || row.modelPath) ? 'success' : 'info'" style="margin-right: 4px">PT</el-tag>
-              <el-tag size="small" :type="(row.originalData?.onnxModelPath || row.onnxModelPath) ? 'success' : 'info'" style="margin-right: 4px">ONNX</el-tag>
-              <el-tag size="small" :type="(row.originalData?.omModelOutputPath || row.omModelOutputPath) ? 'success' : 'info'">OM</el-tag>
+              <div style="display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap;">
+                <el-tag size="small" :type="(row.originalData?.modelPath || row.modelPath) ? 'success' : 'info'">PT</el-tag>
+                <el-tag size="small" :type="(row.originalData?.onnxModelPath || row.onnxModelPath) ? 'success' : 'info'">ONNX</el-tag>
+                <el-tag size="small" :type="(row.originalData?.omModelOutputPath || row.omModelOutputPath) ? 'success' : 'info'">OM</el-tag>
+              </div>
             </template>
           </el-table-column>
           <el-table-column prop="downloadCount" :label="$tp('下载次数')" align="center" />

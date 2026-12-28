@@ -518,6 +518,13 @@ function cubicPath(x1, y1, x2, y2) {
   return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
 }
 
+function gridEdgePath(x1, y1, x2, y2, rowTopY, rowGap, colGap) {
+  const corridorY = rowTopY - Math.max(10, Math.round(rowGap / 2))
+  const turnX = x1 + Math.max(24, Math.round(colGap * 0.32))
+  const entryX = x2 - 12
+  return `M ${x1} ${y1} L ${turnX} ${y1} L ${turnX} ${corridorY} L ${entryX} ${corridorY} L ${entryX} ${y2} L ${x2} ${y2}`
+}
+
 export function layoutUnifiedTopology(filteredGraph, {
   nodeWidth = 228,
   nodeHeight = 68,
@@ -525,8 +532,9 @@ export function layoutUnifiedTopology(filteredGraph, {
   hubHeight = 62,
   coreWidth = 196,
   coreHeight = 76,
-  colGap = 92,
-  rowGap = 22
+  colGap = 80,
+  rowGap = 24,
+  gridColGap = 24
 } = {}) {
   const nodes = Array.isArray(filteredGraph?.nodes) ? filteredGraph.nodes : []
   const nodeMap = new Map(nodes.map(n => [n.deviceId, n]))
@@ -645,13 +653,46 @@ export function layoutUnifiedTopology(filteredGraph, {
   }
 
   const hubPlacedList = []
+  let maxRightX = colX.main + nodeWidth
   for (const bucket of hubBuckets) {
     const meta = HUB_CATALOG[bucket] || HUB_CATALOG.CUSTOM
     const groupRoots = hubGroups.get(bucket)
+    const leafRoots = groupRoots.filter(r => (childrenMap.get(r.deviceId) || []).length === 0)
+    const treeRoots = groupRoots.filter(r => (childrenMap.get(r.deviceId) || []).length > 0)
     const groupStartY = cursorY
     const placedGroupRoots = []
 
-    for (const root of groupRoots) {
+    if (leafRoots.length > 0) {
+      const gridCols = leafRoots.length <= 2 ? leafRoots.length : Math.min(4, Math.ceil(Math.sqrt(leafRoots.length)))
+      const gridRows = Math.ceil(leafRoots.length / gridCols)
+      leafRoots.forEach((root, idx) => {
+        const colIdx = idx % gridCols
+        const rowIdx = Math.floor(idx / gridCols)
+        const x = colX.main + colIdx * (nodeWidth + gridColGap)
+        const y = cursorY + rowIdx * rowStep
+        maxRightX = Math.max(maxRightX, x + nodeWidth)
+        const isHighlighted = highlightedIds.size > 0 && highlightedIds.has(root.deviceId)
+        const isMatched = matchedIds.size > 0 && matchedIds.has(root.deviceId)
+        const placed = {
+          ...root,
+          kind: 'device',
+          x,
+          y: Math.round(y),
+          width: nodeWidth,
+          height: nodeHeight,
+          layer: 2,
+          gridCol: colIdx,
+          collapsed: collapsedSet.has(root.deviceId),
+          highlighted: isHighlighted,
+          matched: isMatched
+        }
+        laidNodes.push(placed)
+        placedGroupRoots.push(placed)
+      })
+      cursorY += gridRows * rowStep
+    }
+
+    for (const root of treeRoots) {
       const rows = countLeafRows(root.deviceId)
       const rootPlaced = placeSubtree(root, 2, cursorY)
       placedGroupRoots.push(rootPlaced)
@@ -682,6 +723,10 @@ export function layoutUnifiedTopology(filteredGraph, {
     hubPlacedList.push(hubNode)
 
     for (const rp of placedGroupRoots) {
+      const useGridElbow = (rp.gridCol || 0) > 0
+      const path = useGridElbow
+        ? gridEdgePath(hubNode.x + hubNode.width, hubNode.y + hubNode.height / 2, rp.x, rp.y + rp.height / 2, rp.y, rowGap, colGap)
+        : cubicPath(hubNode.x + hubNode.width, hubNode.y + hubNode.height / 2, rp.x, rp.y + rp.height / 2)
       laidEdges.push({
         id: `${hubNode.id}->${rp.deviceId}`,
         from: hubNode.id,
@@ -689,10 +734,10 @@ export function layoutUnifiedTopology(filteredGraph, {
         relation: 'PROTOCOL_ACCESS',
         online: rp.onlineStatus === 'ONLINE',
         highlighted: highlightedIds.size > 0 && rp.highlighted,
-        path: cubicPath(hubNode.x + hubNode.width, hubNode.y + hubNode.height / 2, rp.x, rp.y + rp.height / 2)
+        path
       })
     }
-    cursorY += 18
+    cursorY += 20
   }
 
   const totalHeight = Math.max(360, cursorY + 24)
@@ -726,7 +771,10 @@ export function layoutUnifiedTopology(filteredGraph, {
     })
   }
 
-  const rightMostX = maxDepthCol >= 4 ? colX.sub2 + nodeWidth : (maxDepthCol === 3 ? colX.sub1 + nodeWidth : colX.main + nodeWidth)
+  const rightMostX = Math.max(
+    maxRightX,
+    maxDepthCol >= 4 ? colX.sub2 + nodeWidth : (maxDepthCol === 3 ? colX.sub1 + nodeWidth : colX.main + nodeWidth)
+  )
   const columns = ['平台核心', '协议接入域', '联网 / 视频主设备']
   if (maxDepthCol >= 3) columns.push('一级子设备')
   if (maxDepthCol >= 4) columns.push('二级级联子设备')

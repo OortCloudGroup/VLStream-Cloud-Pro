@@ -6,12 +6,13 @@ function clamp(value, min, max) {
     return Math.min(Math.max(value, min), upper)
 }
 
-function readCompactMode(storage) {
+function readCompactMode(storage, defaultCompactMode = 'capsule') {
+    const fallback = COMPACT_MODES.has(defaultCompactMode) ? defaultCompactMode : 'capsule'
     try {
         const saved = storage?.getItem?.(STORAGE_KEY)
-        return COMPACT_MODES.has(saved) ? saved : 'capsule'
+        return COMPACT_MODES.has(saved) ? saved : fallback
     } catch {
-        return 'capsule'
+        return fallback
     }
 }
 
@@ -24,8 +25,8 @@ function writeCompactMode(storage, mode) {
     }
 }
 
-export function createAssistantShellState({ storage, onChange } = {}) {
-    let compactMode = readCompactMode(storage)
+export function createAssistantShellState({ storage, onChange, defaultCompactMode = 'capsule' } = {}) {
+    let compactMode = readCompactMode(storage, defaultCompactMode)
     let mode = compactMode
     let panelReady = false
     let pending = false

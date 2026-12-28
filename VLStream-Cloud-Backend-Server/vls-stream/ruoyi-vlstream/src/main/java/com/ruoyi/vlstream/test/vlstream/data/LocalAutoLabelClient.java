@@ -21,6 +21,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -105,6 +106,7 @@ public class LocalAutoLabelClient {
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
         payload.put("model", StringUtils.defaultIfBlank(properties.getVlmModel(), "Qwen3-VL-4B-Instruct"));
         payload.put("temperature", 0.1);
+        payload.put("max_tokens", 4096);
         payload.put("messages", Collections.singletonList(message));
 
         String endpoint = baseUrl.endsWith("/chat/completions") ? baseUrl : baseUrl + "/v1/chat/completions";
@@ -221,14 +223,23 @@ public class LocalAutoLabelClient {
         return kept;
     }
 
-    private List<Map<String, Object>> parseVlmBoxes(String text, List<String> allowedLabels) {
+    List<Map<String, Object>> parseVlmBoxes(String text, List<String> allowedLabels) {
         List<Map<String, Object>> boxes = new ArrayList<Map<String, Object>>();
         try {
-            String cleaned = StringUtils.trimToEmpty(text);
+            String cleaned = extractJsonArrayCandidate(text);
             int start = cleaned.indexOf('[');
             int end = cleaned.lastIndexOf(']');
             if (start < 0 || end <= start) {
                 return boxes;
+            }
+            Map<String, String> canonicalLabels = null;
+            if (allowedLabels != null && !allowedLabels.isEmpty()) {
+                canonicalLabels = new HashMap<String, String>();
+                for (String allowed : allowedLabels) {
+                    if (StringUtils.isNotBlank(allowed)) {
+                        canonicalLabels.put(allowed.trim().toLowerCase(Locale.ROOT), allowed);
+                    }
+                }
             }
             JsonNode arr = objectMapper.readTree(cleaned.substring(start, end + 1));
             if (!arr.isArray()) {
@@ -239,18 +250,32 @@ public class LocalAutoLabelClient {
                 if (StringUtils.isBlank(label)) {
                     continue;
                 }
-                if (allowedLabels != null && !allowedLabels.isEmpty() && !allowedLabels.contains(label)) {
-                    continue;
+                if (canonicalLabels != null) {
+                    String canonical = canonicalLabels.get(label.toLowerCase(Locale.ROOT));
+                    if (canonical == null) {
+                        continue;
+                    }
+                    label = canonical;
                 }
-                double conf = n.path("confidence").asDouble(0.6);
+                double conf = readConfidence(n.path("confidence"), 0.6);
                 JsonNode bb = n.path("bbox");
                 if (!bb.isArray() || bb.size() != 4) {
                     continue;
                 }
-                double rawX1 = bb.get(0).asDouble(0) / 1000.0;
-                double rawY1 = bb.get(1).asDouble(0) / 1000.0;
-                double rawX2 = bb.get(2).asDouble(0) / 1000.0;
-                double rawY2 = bb.get(3).asDouble(0) / 1000.0;
+                double b0 = readFiniteNumber(bb.get(0));
+                double b1 = readFiniteNumber(bb.get(1));
+                double b2 = readFiniteNumber(bb.get(2));
+                double b3 = readFiniteNumber(bb.get(3));
+                if (!Double.isFinite(b0) || !Double.isFinite(b1) || !Double.isFinite(b2) || !Double.isFinite(b3)) {
+                    continue;
+                }
+                boolean unitScale = b0 >= 0.0 && b1 >= 0.0 && b2 >= 0.0 && b3 >= 0.0
+                        && b0 <= 1.0 && b1 <= 1.0 && b2 <= 1.0 && b3 <= 1.0;
+                double scale = unitScale ? 1.0 : 1000.0;
+                double rawX1 = b0 / scale;
+                double rawY1 = b1 / scale;
+                double rawX2 = b2 / scale;
+                double rawY2 = b3 / scale;
                 double x1 = Math.max(0.0, Math.min(1.0, Math.min(rawX1, rawX2)));
                 double y1 = Math.max(0.0, Math.min(1.0, Math.min(rawY1, rawY2)));
                 double x2 = Math.max(0.0, Math.min(1.0, Math.max(rawX1, rawX2)));
@@ -273,6 +298,50 @@ public class LocalAutoLabelClient {
             log.warn("解析本地 VLM 标注输出失败：{}", ex.getMessage());
         }
         return boxes;
+    }
+
+    private static double readFiniteNumber(JsonNode node) {
+        if (node == null || !node.isNumber()) {
+            return Double.NaN;
+        }
+        double value = node.doubleValue();
+        return Double.isFinite(value) ? value : Double.NaN;
+    }
+
+    private static double readConfidence(JsonNode node, double fallback) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return fallback;
+        }
+        double value = node.isNumber() ? node.doubleValue() : Double.NaN;
+        return Double.isFinite(value) ? value : fallback;
+    }
+
+    private static String extractJsonArrayCandidate(String text) {
+        String cleaned = StringUtils.trimToEmpty(text);
+        int searchFrom = 0;
+        String firstBlock = null;
+        while (true) {
+            int fenceStart = cleaned.indexOf("```", searchFrom);
+            if (fenceStart < 0) {
+                break;
+            }
+            int firstLine = cleaned.indexOf('\n', fenceStart);
+            int fenceEnd = firstLine >= 0 ? cleaned.indexOf("```", firstLine + 1) : -1;
+            if (firstLine < 0 || fenceEnd <= firstLine) {
+                break;
+            }
+            String block = cleaned.substring(firstLine + 1, fenceEnd).trim();
+            if (firstBlock == null) {
+                firstBlock = block;
+            }
+            int arrStart = block.indexOf('[');
+            int arrEnd = block.lastIndexOf(']');
+            if (arrStart >= 0 && arrEnd > arrStart) {
+                return block;
+            }
+            searchFrom = fenceEnd + 3;
+        }
+        return firstBlock != null ? firstBlock : cleaned;
     }
 
     private JsonNode postJson(String url, Map<String, Object> payload) throws IOException {

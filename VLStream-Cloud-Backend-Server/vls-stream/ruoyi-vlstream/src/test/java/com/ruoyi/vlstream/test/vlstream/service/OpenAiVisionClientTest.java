@@ -166,10 +166,74 @@ class OpenAiVisionClientTest {
 
 		assertEquals("vision-model", json.getStr("model"));
 		assertEquals(Boolean.FALSE, json.getBool("stream"));
+		assertEquals(Integer.valueOf(2048), json.getInt("max_tokens"));
 		assertEquals("review", json.getByPath("messages[0].content[0].text"));
 		assertTrue(String.valueOf(json.getByPath("messages[0].content[1].image_url.url"))
 			.startsWith("data:image/jpeg;base64,"));
 		assertEquals("low", json.getByPath("messages[0].content[1].image_url.detail"));
+	}
+
+	@Test
+	void parsesDecisionJsonWrappedInProseOrEmbeddedFenceWithoutRelaxingValidation() {
+		OpenAiVisionClient.VisionDecision embedded = client.parseDecision(
+			"分析说明如下：\n```json\n{\"decision\":\"rejected\",\"confidence\":0.88,\"reason\":\"未见目标\"}\n```\n结论完毕。");
+		assertEquals("REJECTED", embedded.getDecision());
+		assertEquals(0, new BigDecimal("0.88").compareTo(embedded.getConfidence()));
+		assertEquals("未见目标", embedded.getReason());
+
+		OpenAiVisionClient.VisionDecision proseWrapped = client.parseDecision(
+			"核对结果：{\"decision\":\"uncertain\",\"confidence\":0.42,\"reason\":\"遮挡严重\"} 以上。");
+		assertEquals("UNCERTAIN", proseWrapped.getDecision());
+		assertEquals(0, new BigDecimal("0.42").compareTo(proseWrapped.getConfidence()));
+
+		assertThrows(ServiceException.class, () -> client.parseDecision(
+			"结果：{\"decision\":\"invalid\",\"confidence\":0.9,\"reason\":\"bad\"}"));
+		assertThrows(ServiceException.class, () -> client.parseDecision(
+			"结果：{\"decision\":\"confirmed\",\"confidence\":1.5,\"reason\":\"bad\"}"));
+
+		OpenAiVisionClient.VisionDecision multiFence = client.parseDecision(
+			"```text\n参考说明\n```\n```json\n{\"decision\":\"confirmed\",\"confidence\":0.93,\"reason\":\"清晰\"}\n```");
+		assertEquals("CONFIRMED", multiFence.getDecision());
+		assertEquals(0, new BigDecimal("0.93").compareTo(multiFence.getConfidence()));
+
+		OpenAiVisionClient.VisionDecision trailingBackticks = client.parseDecision(
+			"```json\n{\"decision\":\"rejected\",\"confidence\":0.77,\"reason\":\"误报\"}\n```\n补充：```备注```");
+		assertEquals("REJECTED", trailingBackticks.getDecision());
+
+		OpenAiVisionClient.VisionDecision proseBraces = client.parseDecision(
+			"注意 {cam-1} 区域，结论：{\"decision\":\"confirmed\",\"confidence\":0.81,\"reason\":\"命中\"}");
+		assertEquals("CONFIRMED", proseBraces.getDecision());
+		assertEquals(0, new BigDecimal("0.81").compareTo(proseBraces.getConfidence()));
+	}
+
+	@Test
+	void setsHigherMaxTokensForOriginalImageAnnotationRequests() throws Exception {
+		com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+			new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+		java.util.concurrent.atomic.AtomicReference<JSONObject> sent = new java.util.concurrent.atomic.AtomicReference<>();
+		server.createContext("/v1/chat/completions", exchange -> {
+			byte[] req = org.apache.commons.io.IOUtils.toByteArray(exchange.getRequestBody());
+			sent.set(JSONUtil.parseObj(new String(req, StandardCharsets.UTF_8)));
+			byte[] resp = "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"[]\"}}]}".getBytes(StandardCharsets.UTF_8);
+			exchange.sendResponseHeaders(200, resp.length);
+			try (java.io.OutputStream output = exchange.getResponseBody()) { output.write(resp); }
+		});
+		server.start();
+		try {
+			BufferedImage image = new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB);
+			ByteArrayOutputStream png = new ByteArrayOutputStream();
+			ImageIO.write(image, "png", png);
+			LlmProvider provider = new LlmProvider();
+			provider.setEnabled(true);
+			provider.setApiKeyCiphertext("ciphertext");
+			provider.setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/v1");
+			when(apiKeyCipher.decrypt("ciphertext")).thenReturn("fixture-key");
+
+			client.annotate(provider, "vision-model", "detect", png.toByteArray());
+			assertEquals(Integer.valueOf(16384), sent.get().getInt("max_tokens"));
+		} finally {
+			server.stop(0);
+		}
 	}
 
 	@Test

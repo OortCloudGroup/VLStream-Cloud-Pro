@@ -72,7 +72,7 @@
                   <el-icon class="BtnImg">
                     <Plus />
                   </el-icon> {{ $tp('新建') }} </button>
-                <el-button type="success" plain @click="$router.push('/model-finetune')" style="margin-left: 8px">{{ $tp('一键微调工作台') }}</el-button>
+                <el-button type="success" plain @click="$router.push('/model-finetune')" style="margin-left: 8px">{{ $tp('一键微调') }}</el-button>
                 <button-group :button-list="toolbarButtonList" />
               </div>
           </div>

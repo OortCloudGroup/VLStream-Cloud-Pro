@@ -119,7 +119,7 @@
           <el-radio-group v-model="form.mode" :disabled="busy" @change="changeMode">
             <el-radio value="active">{{ $tp('主动学习') }}</el-radio>
             <el-radio value="model">{{ $tp('指定模型') }}</el-radio>
-            <el-radio value="local_vlm">{{ $tp('本地视觉大模型') }} {{ localCaps.localVlmAvailable ? '(可用)' : '(未配置)' }}</el-radio>
+            <el-radio value="local_vlm">{{ $tp('本地视觉大模型') }} {{ localCaps.localVlmAvailable ? (localCaps.localVlmModel ? `(${localCaps.localVlmModel} 可用)` : '(可用)') : '(未配置)' }}</el-radio>
             <el-radio value="local_onnx">{{ $tp('本地 ONNX') }} {{ localCaps.localOnnxAvailable ? '(可用)' : '(未配置)' }}</el-radio>
           </el-radio-group>
         </el-form-item>
@@ -180,7 +180,7 @@
           </el-form-item>
           <el-form-item :label="$tp('引擎状态')">
             <el-tag :type="(form.mode === 'local_vlm' ? localCaps.localVlmAvailable : localCaps.localOnnxAvailable) ? 'success' : 'warning'" size="small">
-              {{ (form.mode === 'local_vlm' ? localCaps.localVlmAvailable : localCaps.localOnnxAvailable) ? $tp('服务已配置') : $tp('未配置服务地址，请先设置环境变量') }}
+              {{ form.mode === 'local_vlm' ? (localCaps.localVlmAvailable ? `${localCaps.localVlmModel || '本地 VLM'} (在线)` : $tp('未配置服务地址，请先设置环境变量')) : (localCaps.localOnnxAvailable ? $tp('服务已配置') : $tp('未配置服务地址，请先设置环境变量')) }}
             </el-tag>
           </el-form-item>
         </template>
@@ -300,7 +300,7 @@ const datasetLabel = (name, type) => typeNames[type] ? `${name} · ${uiText(type
 const countUnits = { image_classification: '个类别', object_detection: '个预测框', instance_segmentation: '个实例', semantic_segmentation: '类区域' }
 const reviewStates = { PENDING: '待确认', ACCEPTED: '已确认', SKIPPED: '已跳过', FAILED: '预标注失败' }
 import { getLocalAutoLabelCapabilities, quickFreezeSmartAnnotation } from '@/api/fineTune'
-const localCaps = ref({ localVlmAvailable: false, localOnnxAvailable: false })
+const localCaps = ref({ localVlmAvailable: false, localOnnxAvailable: false, localVlmModel: '' })
 const freezing = ref(false)
 getLocalAutoLabelCapabilities().then(res => { if (res?.data) localCaps.value = res.data }).catch(() => {})
 const handleQuickFreeze = async () => {
@@ -575,7 +575,8 @@ const loadLlmProviders = async () => {
     if (sequence !== llmProviderSequence || !llmDialogOpen()) return
     llmProviders.value = providers
     if (!providers.some(item => String(item.id) === form.providerId)) {
-      form.providerId = providers.length === 1 ? String(providers[0].id) : ''
+      const preferred = providers.find(item => item.enabled !== false && String(item.name || '').trim().toLowerCase() !== 'oortcloud')
+      form.providerId = preferred ? String(preferred.id) : (providers.length === 1 ? String(providers[0].id) : '')
     }
     await changeLlmProvider()
   } catch (error) {

@@ -278,7 +278,7 @@ const prefetchBusinessAssistant = () => {
   return businessAssistantChunk
 }
 const BusinessAssistant = defineAsyncComponent(prefetchBusinessAssistant)
-const assistantAnchor = shallowRef(null)
+const assistantAnchor = shallowRef({ dock: 'right', edgeOffset: 18, xRatio: 0.97, bottomOffset: 18 })
 const panelTransformOrigin = ref('50% 100%')
 const assistantVisited = ref(false)
 const assistantOrb = ref(null)
@@ -296,6 +296,7 @@ const capsuleSubmission = ref('')
 watch(hosting.active, () => { capsuleSubmission.value = '' }, { flush:'sync' })
 const assistantShell = createAssistantShellState({
   storage: typeof window === 'undefined' ? null : window.localStorage,
+  defaultCompactMode: 'orb',
 })
 const initialShell = assistantShell.getState()
 const businessAssistantOpen = ref(initialShell.panelVisible)
@@ -924,8 +925,13 @@ const getActiveMenuByRoute = (routePath) => {
     return 'video-aggregation'
   }
   for (const menuKey of Object.keys(menuRoutesMap)) {
-    const routes = getMenuRoutes(menuKey)
+    const routes = tenantMode.value === 'loading' ? (menuRoutesMap[menuKey] || []) : getMenuRoutes(menuKey)
     if (menuContainsPath(routes, routePath)) {
+      return menuKey
+    }
+  }
+  for (const menuKey of Object.keys(menuRoutesMap)) {
+    if (menuContainsPath(menuRoutesMap[menuKey] || [], routePath)) {
       return menuKey
     }
   }
@@ -933,7 +939,7 @@ const getActiveMenuByRoute = (routePath) => {
 }
 
 // , Set menu
-watch(() => route.path, (newPath) => {
+watch([() => route.path, tenantMode, menuPermissions], ([newPath]) => {
   const activeMenu = getActiveMenuByRoute(newPath)
   if (activeMenu !== activeTopMenu.value) {
     activeTopMenu.value = activeMenu

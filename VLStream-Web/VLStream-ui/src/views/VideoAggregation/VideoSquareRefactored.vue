@@ -54,22 +54,10 @@
           <div ref="floatingTools" class="square-floating-tools">
             <div class="square-view-tools">
               <nav class="square-view-switch" :aria-label="$tp('视图')">
-                <button v-for="view in primarySquareViews" :key="view.value" :class="{ active: viewMode === view.value }"
+                <button v-for="view in squareViews" :key="view.value" :class="{ active: viewMode === view.value }"
                   :title="$tp(view.label)" :aria-label="$tp(view.label)" :aria-pressed="viewMode === view.value" @click="setSquareView(view.value)">
                   <span class="square-view-icon" :style="{ maskImage: `url(${view.icon})`, WebkitMaskImage: `url(${view.icon})` }" aria-hidden="true"></span>
                 </button>
-                <el-dropdown trigger="click" @command="setSquareView">
-                  <button type="button" class="square-more-view-btn" :class="{ active: isSceneView }" :title="$tp('更多视图')" :aria-label="$tp('更多视图')">
-                    ⋯
-                  </button>
-                  <template #dropdown>
-                    <el-dropdown-menu>
-                      <el-dropdown-item v-for="view in extraSquareViews" :key="view.value" :command="view.value">
-                        {{ $tp(view.label) }}
-                      </el-dropdown-item>
-                    </el-dropdown-menu>
-                  </template>
-                </el-dropdown>
               </nav>
             </div>
             <VideoLayoutControls
@@ -108,8 +96,9 @@
             <Teleport v-for="dialog in layoutDialogs" :key="'layout-' + dialog.id"
               :to="bottomWorkspace || 'body'" :disabled="!bottomWorkspace">
             <VideoLayoutDialog
+              v-show="!layoutClosed"
               :dialog="dialog"
-              active
+              :active="!layoutClosed"
               :presentation-mode="presentationMode"
               :thumbnail-devices="previewDevices" :show-thumbnails="!layoutClosed"
               :auto-preview="defaultAutoPreview"
@@ -456,7 +445,7 @@ const openSharing = device => {
   sharingOwnerId.value = String(device?.sources?.find(source=>source.protocol==='VLSTREAM')?.rowId || '')
   showSharing.value = true
 }
-// 精简主视图：视频 / 地图 / 列表；拓扑与 BIM 折叠进「更多视图」
+// 扁平展示全部 5 个视图：视频 / 地图 / 列表 / 拓扑 / BIM
 const squareViews = [
   { value: 'video', label: '视频展示', icon: videoViewIcon },
   { value: 'map', label: '地图模式', icon: mapViewIcon },
@@ -464,8 +453,6 @@ const squareViews = [
   { value: 'topology', label: '拓扑视图', icon: topologyViewIcon },
   { value: 'bim', label: 'BIM视图', icon: bimViewIcon },
 ]
-const primarySquareViews = squareViews.slice(0, 3)
-const extraSquareViews = squareViews.slice(3)
 const activeScheduleMap = ref({})
 const refreshActiveSchedules = async () => {
   try {
@@ -473,12 +460,83 @@ const refreshActiveSchedules = async () => {
     if (res?.data && typeof res.data === 'object') activeScheduleMap.value = res.data
   } catch { /* ignore when scene schedule table not yet initialized */ }
 }
+let restoreVideoOverlayOnReturn = false
+let savedVideoWorkspaceBeforeScene = null
+const snapshotVideoWorkspace = () => {
+  const open = layoutDialogs.value.filter(dialog => dialog.layoutCount > 0)
+  if (!open.length) return null
+  return {
+    presentation: presentationMode.value,
+    layout: { ...layoutChoice.value },
+    autoPreview: defaultAutoPreview.value,
+    dialogs: open.map(dialog => ({
+      id: dialog.id,
+      count: dialog.layoutCount,
+      variant: dialog.layoutVariant,
+      active: dialog.activeWindowIndex || 0,
+      cameraIds: dialog.cameras.map(camera => camera?.id ?? null)
+    }))
+  }
+}
+const restoreWorkspaceSnapshot = snapshot => {
+  if (!snapshot) return false
+  const allowed = new Map(visibleDevices.value.map(device => [device.id, device]))
+  presentationMode.value = snapshot.presentation
+  layoutChoice.value = { ...snapshot.layout }
+  for (const saved of snapshot.dialogs) {
+    const dialog = layoutDialogs.value.find(item => item.id === saved.id)
+    if (!dialog) continue
+    resizeVideoLayout(dialog, saved.count, saved.variant)
+    dialog.cameras = saved.cameraIds.map(id => (id != null && allowed.has(id)) ? catalogVideoCamera(allowed.get(id)) : null)
+    dialog.activeWindowIndex = saved.active
+    dialog.pointPreview = false
+  }
+  defaultAutoPreview.value = snapshot.autoPreview
+  return true
+}
+const clearTemporaryPointPreview = () => {
+  if (videoDialogs.value.length) videoDialogs.value = []
+  let cleared = false
+  for (const dialog of layoutDialogs.value) {
+    if (dialog.pointPreview) {
+      dialog.pointPreview = false
+      clearLayoutWindows(dialog)
+      cleared = true
+    }
+  }
+  return cleared
+}
 const setSquareView = async value => {
   const view = squareViews.find(item => item.value === value)
   if (!view) return
+  const prevView = viewMode.value
   if (sceneModes.includes(value)) visitedScenes.value[value] = true
-  if (viewMode.value === 'map' && value !== 'map') mapInstance?.closePopup()
-  if (viewMode.value !== value) assistantOpen.value = false
+  if (prevView === 'map' && value !== 'map') mapInstance?.closePopup()
+  if (prevView !== value) assistantOpen.value = false
+  if (prevView === 'video' && value !== 'video') {
+    restoreVideoOverlayOnReturn = !layoutClosed.value
+    savedVideoWorkspaceBeforeScene = !layoutClosed.value ? snapshotVideoWorkspace() : null
+    clearTemporaryPointPreview()
+    layoutClosed.value = true
+  } else if (value !== 'video') {
+    clearTemporaryPointPreview()
+    layoutClosed.value = true
+  } else if (prevView !== 'video' && value === 'video') {
+    const clearedPointPreview = clearTemporaryPointPreview()
+    if (restoreVideoOverlayOnReturn) {
+      const hasOpen = layoutDialogs.value.some(dialog => dialog.layoutCount > 0)
+      if ((clearedPointPreview || !hasOpen) && savedVideoWorkspaceBeforeScene) {
+        restoreWorkspaceSnapshot(savedVideoWorkspaceBeforeScene)
+      } else if (!hasOpen) {
+        restoreLayoutWindows()
+      }
+      layoutClosed.value = false
+    } else if (clearedPointPreview || !layoutDialogs.value.some(dialog => dialog.layoutCount > 0)) {
+      layoutClosed.value = true
+    }
+    restoreVideoOverlayOnReturn = false
+    savedVideoWorkspaceBeforeScene = null
+  }
   viewMode.value = value
   devicePanelCollapsed.value = true
   devicePanelFront.value = false
@@ -1075,115 +1133,106 @@ const updateMapLayer = () => {
 
   // current layer
   if (currentTileLayer) {
+    currentTileLayer.off?.('tileerror')
     mapInstance.removeLayer(currentTileLayer)
+    currentTileLayer = null
   }
 
-  // service
+  const customTileUrl = import.meta.env?.VITE_OSM_TILE_URL || ''
   const lightTileServers = [
-  {
-      url: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png',
-      name: 'OpenStreetMap DE'
+    ...(customTileUrl ? [{ url: customTileUrl, name: 'Custom Tile Server' }] : []),
+    {
+      url: 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}',
+      name: 'AutoNavi Standard',
+      subdomains: ['1', '2', '3', '4'],
+      attribution: '&copy; 高德地图 AutoNavi'
     },
     {
       url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-      name: 'CartoDB Voyager (深蓝色)'
-    },
-    {
-      url: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png',
-      name: 'OpenStreetMap DE'
-    },
-    {
-      url: 'https://tiles.wmflabs.org/osm/{z}/{x}/{y}.png',
-      name: 'OpenStreetMap Wikimedia'
-    },
-    {
-      url: 'https://{s}.basemaps.cartocdn.com/positron/{z}/{x}/{y}{r}.png',
-      name: 'CartoDB Positron (蓝色)'
+      name: 'CartoDB Voyager',
+      subdomains: 'abcd',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
     },
     {
       url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-      name: 'OpenStreetMap (蓝色)'
+      name: 'OpenStreetMap',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
     }
   ]
 
   const darkTileServers = [
-  {
-      url: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png',
-      name: 'OpenStreetMap DE (蓝色)'
+    ...(customTileUrl ? [{ url: customTileUrl, name: 'Custom Tile Server' }] : []),
+    {
+      url: 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}',
+      name: 'AutoNavi Standard (Dark)',
+      subdomains: ['1', '2', '3', '4'],
+      attribution: '&copy; 高德地图 AutoNavi'
     },
     {
       url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-      name: 'CartoDB Dark Matter (推荐)'
+      name: 'CartoDB Dark Matter',
+      subdomains: 'abcd',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
     },
     {
-      url: 'https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png',
-      name: 'CartoDB Dark No Labels'
-    },
-    {
-      url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
-      name: 'CartoDB Light'
-    },
-    {
-      url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-      name: 'CartoDB Voyager (深蓝色)'
-    },
-    {
-      url: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png',
-      name: 'OpenStreetMap DE (蓝色)'
+      url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      name: 'OpenStreetMap',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
     }
   ]
 
   const satelliteServers = [
     {
-      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      name: 'Esri World Imagery'
+      url: 'https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}',
+      name: 'AutoNavi Satellite',
+      subdomains: ['1', '2', '3', '4'],
+      attribution: '&copy; 高德卫星影像 AutoNavi'
     },
     {
-      url: 'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
-      name: 'Google Satellite'
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      name: 'Esri World Imagery',
+      attribution: '&copy; <a href="https://www.esri.com/">Esri</a> contributors'
     }
   ]
 
-  // service
-  const tileServers = isDarkMode.value ? darkTileServers : lightTileServers
+  const servers = mapViewMode.value === 'satellite'
+    ? satelliteServers
+    : (isDarkMode.value ? darkTileServers : lightTileServers)
 
-  // layer
-  if (mapViewMode.value === 'satellite') {
-    // layer
-    const server = satelliteServers[0]
-    currentTileLayer = L.tileLayer(server.url, {
-      attribution: '&copy; <a href="https://www.esri.com/">Esri</a> contributors',
-      maxZoom: 18
-    }).addTo(mapInstance)
-  } else {
-    // layer
-    const server = tileServers[0]
-
-    // to CartoDB service sub configuration
+  const mountTileLayer = index => {
+    const server = servers[index]
+    if (!server || !mapInstance) return
+    if (currentTileLayer) {
+      currentTileLayer.off?.('tileerror')
+      mapInstance.removeLayer(currentTileLayer)
+      currentTileLayer = null
+    }
     const tileLayerOptions = {
-      maxZoom: 18
+      maxZoom: 18,
+      attribution: server.attribution || '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
     }
-
-    // serviceSet attribution
-    if (server.url.includes('cartodb') || server.url.includes('cartocdn')) {
+    if (server.subdomains) {
+      tileLayerOptions.subdomains = server.subdomains
+    } else if (server.url.includes('cartodb') || server.url.includes('cartocdn')) {
       tileLayerOptions.subdomains = 'abcd'
-      if (server.url.includes('dark_all')) {
-        tileLayerOptions.attribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-      } else if (server.url.includes('voyager')) {
-        tileLayerOptions.attribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-      } else if (server.url.includes('positron')) {
-        tileLayerOptions.attribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-      } else {
-        tileLayerOptions.attribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-      }
-    } else {
-      tileLayerOptions.attribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
     }
-
-    currentTileLayer = L.tileLayer(server.url, tileLayerOptions).addTo(mapInstance)
+    let errorCount = 0
+    let switched = false
+    const layer = L.tileLayer(server.url, tileLayerOptions)
+    layer.on('tileerror', () => {
+      if (currentTileLayer !== layer || !mapInstance) return
+      errorCount += 1
+      if (!switched && errorCount >= 3 && index + 1 < servers.length) {
+        switched = true
+        console.warn(`地图瓦片加载失败，自动切换备用源: ${servers[index + 1].name}`)
+        mountTileLayer(index + 1)
+      }
+    })
+    currentTileLayer = layer.addTo(mapInstance)
   }
 
-  console.log(`地图服务已更新: ${mapViewMode.value === '卫星' ? '卫星' : '标准'}视图，${isDarkMode.value ? '深色' : '浅色'}主题`)
+  mountTileLayer(0)
+  console.log(`地图服务已更新: ${mapViewMode.value === 'satellite' ? '卫星' : '标准'}视图，${isDarkMode.value ? '深色' : '浅色'}主题`)
 }
 
 const updateMapMarkers = () => {
