@@ -8,18 +8,22 @@
 <template>
   <div class="map-top-controls">
     <!-- controlbutton - in -->
-    <div class="layout-button-group">
-      <!-- 现代化绿色胶囊视频徽标：彻底消除浏览器默认黑边，支持显示在线/总数 -->
-      <button type="button" class="video-badge" :aria-label="$tp('选择视频')" @click="$emit('open-devices')">
-        <span class="video-badge-dot" aria-hidden="true"></span>
+    <div class="layout-button-group" v-floating-drag>
+      <button type="button" class="floating-drag-handle" data-drag-handle aria-label="拖动工具栏" title="拖动工具栏">⠿</button>
+      <!-- MasterGo 309:32968 / 309:32903 — 视频徽标 + 分隔线 -->
+      <button type="button" class="video-badge" aria-label="选择视频" @click="$emit('open-devices')">
+        <img :src="videoBadgeIcon" width="24" height="24" alt="" />
         <span class="video-badge-text">{{ $tp('视频') }}</span>
-        <span v-if="totalCount !== null" class="video-badge-count">{{ onlineCount }}/{{ totalCount }}</span>
       </button>
       <span class="toolbar-divider" aria-hidden="true"></span>
       <template v-if="showPresentation">
         <el-button class="layout-btn presentation-btn" :type="presentationMode === 'default' ? 'primary' : 'default'"
           :title="$tp('默认展示')" :aria-label="$tp('默认展示')" :aria-pressed="presentationMode === 'default'" @click="$emit('presentation-select', 'default')">
           <span class="design-toolbar-icon default-presentation-icon" :style="{ maskImage: `url(${defaultPresentationIcon})` }"></span>
+        </el-button>
+        <el-button class="layout-btn presentation-btn" :type="presentationMode === 'bottom' ? 'primary' : 'default'"
+          :title="$tp('底部排列')" :aria-label="$tp('底部排列')" :aria-pressed="presentationMode === 'bottom'" @click="$emit('presentation-select', 'bottom')">
+          <span class="design-toolbar-icon" :style="{ maskImage: `url(${bottomPresentationIcon})` }"></span>
         </el-button>
       </template>
       <el-button
@@ -39,6 +43,24 @@
         class="layout-btn four-grid-btn"
       >
         <img :src="fourLayoutIcon" alt="" class="layout-mode-icon" />
+      </el-button>
+      <el-button
+        :type="presentationMode === 'grid' && layoutMode === '3x3' ? 'primary' : 'default'"
+        size="small"
+        @click="handleLayoutSelect(6)"
+        :title="$tp('六分屏视频播放')"
+        class="layout-btn"
+      >
+        <img :src="mode3Icon" :alt="$tp('六分屏')" class="layout-mode-icon" />
+      </el-button>
+      <el-button
+        :type="presentationMode === 'grid' && layoutMode === '4x4' ? 'primary' : 'default'"
+        size="small"
+        @click="handleLayoutSelect(8)"
+        :title="$tp('八分屏视频播放')"
+        class="layout-btn"
+      >
+        <img :src="mode4Icon" :alt="$tp('八分屏')" class="layout-mode-icon" />
       </el-button>
       <el-button
         :type="presentationMode === 'grid' && layoutMode === '5x5' ? 'primary' : 'default'"
@@ -61,7 +83,7 @@
       <el-button
         size="small"
         @click="$emit('extended-layout')"
-        :title="$tp('自定义分屏布局')"
+        :title="$tp('扩展布局选项')"
         class="layout-btn extended-layout-btn"
         :class="{ active: showExtendedLayout }"
       >
@@ -141,14 +163,6 @@ const props = defineProps({
   openWindowCount: {
     type: Number,
     default: 0
-  },
-  onlineCount: {
-    type: Number,
-    default: 0
-  },
-  totalCount: {
-    type: Number,
-    default: null
   }
 })
 
@@ -177,62 +191,27 @@ const handleLayoutSelect = (count) => {
 .design-toolbar-icon { display: block; width: 24px; height: 24px; background: currentColor; mask-size: contain; mask-position: center; mask-repeat: no-repeat; }
 .default-presentation-icon { width: 18px; height: 18px; }
 .close-all-videos-btn :deep(span) { gap: 2px; }
-/* 绿色胶囊「视频」徽标：无黑边、呼吸圆点、渐变质感、内嵌在线/总数计数 */
+/* MasterGo 309:32968 — 绿色「视频」徽标：高 24、r4、padding 0 8、gap 4、文字 12px 白 */
 .video-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex: 0 0 auto;
-  height: 28px;
-  padding: 0 12px;
-  border: 0 !important;
-  outline: none !important;
-  appearance: none;
-  -webkit-appearance: none;
-  border-radius: 9999px;
-  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  background: #36D94B;
   color: #FFFFFF;
-  cursor: pointer;
-  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-  transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease;
 }
-.video-badge:hover {
-  filter: brightness(1.06);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+.video-badge-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  mask: url('@/assets/mastergo/video-square/view-video.svg') center / contain no-repeat;
+  -webkit-mask: url('@/assets/mastergo/video-square/view-video.svg') center / contain no-repeat;
 }
-.video-badge:active {
-  transform: translateY(0);
-}
-.video-badge:focus-visible {
-  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.35), 0 2px 10px rgba(16, 185, 129, 0.35);
-}
-.video-badge-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #d1fae5;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28);
-  animation: vls-badge-pulse 2s ease-in-out infinite;
-}
-@keyframes vls-badge-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.5; transform: scale(0.8); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .video-badge-dot { animation: none; }
-}
-.video-badge-text { font-size: 12px; font-weight: 600; line-height: 1; letter-spacing: 0.02em; }
-.video-badge-count {
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  padding: 2px 6px;
-  border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.22);
-  color: #ffffff;
-  font-variant-numeric: tabular-nums;
-}
+.video-badge-text { font-size: 12px; line-height: 18px; }
 
 /* MasterGo 309:32903 — 1×21.5 rgba(0,0,0,.2) 竖分隔线 */
 .toolbar-divider { flex: 0 0 auto; width: 1px; height: 21.5px; background: rgba(0, 0, 0, 0.2); }
