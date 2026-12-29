@@ -4,8 +4,8 @@ import { worldToPlan } from './bim3d/bimCoordinates.mjs'
 export const BIM_THEMES = {
   day: {
     id: 'day',
-    skyTop: '#3e8de0', skyHorizon: '#dff0ff', fogColor: '#cfe6fa', fogDensity: 0.00046, sunElevation: 30,
-    hemiIntensity: 1.1, sunIntensity: 2.1, sunColor: '#fff5e4', envIntensity: 0.95, exposure: 1.05, bloomStrength: 0, bloomThreshold: 1, wireframe: false,
+    skyTop: '#3e8de0', skyHorizon: '#dff0ff', fogColor: '#c9ddec', fogDensity: 0.00039, sunElevation: 30,
+    hemiIntensity: 0.76, sunIntensity: 4.1, sunColor: '#fff0d8', envIntensity: 0.95, exposure: 0.98, bloomStrength: 0, bloomThreshold: 1, wireframe: false,
     label: '白昼工程态',
     bg: 'linear-gradient(160deg, #eff5ff 0%, #e1ecf8 55%, #d6e4f3 100%)',
     gridStroke: 'rgba(37, 99, 235, 0.09)',
@@ -23,8 +23,8 @@ export const BIM_THEMES = {
   },
   night: {
     id: 'night',
-    skyTop: '#081830', skyHorizon: '#1e4273', fogColor: '#102747', fogDensity: 0.00062, sunElevation: 22,
-    hemiIntensity: 0.85, sunIntensity: 0.95, sunColor: '#9ec5ff', envIntensity: 0.72, exposure: 1.18, bloomStrength: 0.42, bloomThreshold: 0.9, wireframe: false,
+    skyTop: '#081830', skyHorizon: '#1e4273', fogColor: '#182f51', fogDensity: 0.00079, sunElevation: 32,
+    hemiIntensity: 0.84, sunIntensity: 1.66, sunColor: '#89baff', envIntensity: 0.72, exposure: 1.21, bloomStrength: 0.22, bloomThreshold: 1.1, wireframe: false,
     label: '暗夜数字孪生',
     bg: 'radial-gradient(circle at 30% 20%, #102446 0%, #070e1d 65%, #040812 100%)',
     gridStroke: 'rgba(56, 189, 248, 0.12)',

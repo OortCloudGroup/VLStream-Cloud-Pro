@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { Water } from 'three/addons/objects/Water.js'
-import { loadOfflineTexture, waterColors } from './materials.js'
+import { applyShallows, loadOfflineTexture, waterColors } from './materials.js'
 
 const reflecting = new WeakSet()
 const sunColors = { day: '#fff5e4', night: '#9ec5ff', blueprint: '#b7d4ff' }
@@ -21,9 +21,17 @@ export function disposeWater(water) {
   }
 }
 
-export function createRealisticWater({ x, y, z, w, d, round = false, themeId = 'night', ctx }) {
+export function createRealisticWater({ x, y, z, w, d, round = false, themeId = 'night', ctx, shallow }) {
   const geometry = round ? new THREE.CircleGeometry(1, 64).scale(w / 2, d / 2, 1) : new THREE.PlaneGeometry(w, d)
-  const fallback = ctx.mats.water
+  if (shallow) {
+    const vertices = geometry.attributes.position
+    const shoal = new THREE.BufferAttribute(new Float32Array(vertices.count * 2), 2)
+    for (let i = 0; i < vertices.count; i++) {
+      shoal.setXY(i, vertices.getX(i) - shallow.x, -vertices.getY(i) - shallow.z)
+    }
+    geometry.setAttribute('shoal', shoal)
+  }
+  const fallback = shallow ? ctx.mats.pondWater : ctx.mats.water
   let water, animate
   if (
     ctx.enableReflectiveWater === true &&
@@ -32,8 +40,8 @@ export function createRealisticWater({ x, y, z, w, d, round = false, themeId = '
     typeof WebGL2RenderingContext !== 'undefined'
   ) {
     water = new Water(geometry, {
-      textureWidth: 512,
-      textureHeight: 512,
+      textureWidth: ctx.quality === 'low' ? 320 : 512,
+      textureHeight: ctx.quality === 'low' ? 320 : 512,
       distortionScale: 3.4,
       alpha: 0.96,
       fog: true,
@@ -43,15 +51,34 @@ export function createRealisticWater({ x, y, z, w, d, round = false, themeId = '
     const shader = water.material,
       target = shader.uniforms.mirrorSampler?.value?.renderTarget
     shader.transparent = true
+    if (shallow) {
+      shader.onBeforeCompile = applyShallows
+      shader.depthWrite = false
+    }
     const mirror = water.onBeforeRender
-    let released = false
+    let released = false, lastTime = -Infinity
+    const lastView = new THREE.Matrix4(), lastProjection = new THREE.Matrix4()
     water.onBeforeRender = function (renderer, scene, camera) {
-      if (released || !shader.uniforms.normalSampler.value || reflecting.has(renderer)) return
+      if (released || this.material === fallback || !shader.uniforms.normalSampler.value || reflecting.has(renderer)) return
+      const now = performance.now()
+      // Animated normals keep moving between captures of a stationary view.
+      if (now - lastTime < 200 && lastView.equals(camera.matrixWorld) && lastProjection.equals(camera.projectionMatrix)) return
       reflecting.add(renderer)
       try {
         mirror.call(this, renderer, scene, camera)
+        lastView.copy(camera.matrixWorld)
+        lastProjection.copy(camera.projectionMatrix)
+        lastTime = now
       } finally {
         reflecting.delete(renderer)
+      }
+    }
+    water.userData.setReflectionActive = (active, theme, sun) => {
+      if (released || active === (water.material === shader)) return
+      water.material = active ? shader : fallback
+      if (active) {
+        lastTime = -Infinity
+        syncWaterTheme(water, theme, sun)
       }
     }
     const release = () => {
@@ -71,8 +98,9 @@ export function createRealisticWater({ x, y, z, w, d, round = false, themeId = '
       release,
     )
     syncWaterTheme(water, themeId, ctx.sunDir)
-    animate = (delta) => {
-      if (!released) shader.uniforms.time.value += delta * 0.55
+    animate = (delta, time) => {
+      if (!released && water.material === shader) shader.uniforms.time.value += delta * 0.55
+      else fallback.map?.offset.set((time * 0.017) % 1, (time * 0.009) % 1)
     }
   } else {
     water = new THREE.Mesh(geometry, fallback)

@@ -1,6 +1,46 @@
 import { definePrimitive, each, grid, TAU, animate } from './core.js'
 import { panelField } from './energy.js'
 import { tree } from './props.js'
+import { plantReeds } from '../vegetation.js'
+import { pondKeeper } from './pondKeeper.js'
+import { stockShoals } from './crabShoals.js'
+
+function monitoringDeck(kit, x, y, z, run) {
+  const pier = kit.part('pond service pier', x, y, z)
+  pier.box(0, -0.28, 0, 6, 0.42, 5, 'concrete')
+  pier.box(0, 0, 0, 6, 0.16, 5, 'dockBoards')
+  const span = run - 2.5
+  pier.box(0, -0.15, -2.5 - span / 2, 2, 0.38, span, 'dockBoards')
+  for (const side of [-1, 1]) {
+    const px = side * 2.8
+    for (const pz of [-2.3, 2.3]) {
+      pier.cyl(px, -y / 2, pz, 0.24, 0.31, y, 'concrete')
+      pier.cyl(px, 0.89, pz, 0.043, 0.043, 1.68, 'metal')
+      pier.cyl(px, 0.14, pz, 0.16, 0.16, 0.11, 'steel')
+    }
+    pier.cyl(px, 0.89, 0, 0.043, 0.043, 1.68, 'metal')
+    for (const py of [0.82, 1.72]) {
+      pier.rod([px, py, -2.3], [px, py, 2.3], 0.043, 'metal')
+      pier.rod([side, py, -2.3], [px, py, -2.3], 0.043, 'metal')
+    }
+    each(Math.ceil(span / 3), (_, f) => pier.cyl(side * 0.8, -y / 2, -2.5 - span * (0.5 + f), 0.14, 0.15, y, 'wood'))
+  }
+  pier.cyl(-2.8, 1.46, -2.3, 0.1, 0.11, 6.2, 'metal')
+  pier.box(-2.8, 3.46, -2.25, 0.82, 1.1, 0.53, 'ivory')
+  pier.box(-2.8, 3.46, -1.97, 0.61, 0.81, 0.05, 'trim')
+  pier.rod([-2.8, 4.4, -2.3], [-4, 4.4, -2.3], 0.06, 'steel')
+  pier.rod([-4, 4.4, -2.3], [-4, -y, -2.3], 0.04, 'ink')
+  for (const sign of [-1, 1]) pier.cyl(1.62 + sign * 0.47, 0.66, -1.4, 0.08, 0.08, 1.3, 'steel')
+  pier.box(1.62, 2, -1.4, 1.36, 1.8, 0.76, 'trim')
+  pier.box(1.62, 2, -1, 1.22, 1.64, 0.06, 'ivory')
+  pier.box(2.07, 2, -0.94, 0.07, 0.32, 0.07, 'dark')
+  pier.box(1.62, 2.94, -1.4, 1.5, 0.09, 0.96, 'metal')
+  pier.rod([1.6, 0.57, 0], [3.75, 0.57, 0], 0.25, 'steel')
+  pier.oval(3.75, 0.57, 0, 0.26, 0.26, 0.26, 'steel')
+  pier.cyl(3.75, (0.57 - y) / 2, 0, 0.25, 0.25, 0.57 + y, 'steel')
+  for (const py of [0.14, 0.24, -0.88]) pier.cyl(3.75, py, 0, 0.36, 0.36, 0.07, 'metal')
+  return pier
+}
 
 function barns(
   { w, d, h, barns = 1, fans = 4, curtain, pens = 10, cutaway, tiers = 1, rows = 2 },
@@ -192,9 +232,17 @@ export const agriculture = {
       const width = w / columns,
         depth = d / rows,
         dy = Math.max(0.65, h * 0.8)
-      grid(rows, columns, w, d, (x, z) => {
-        kit.box(x, 0.16, z, width * 0.98, 0.32, depth * 0.98, aquaticGrass ? 'crabPondBottom' : 'earth')
-        kit.water(x, dy * 0.4, z, width * 0.96, depth * 0.96)
+      const reeds = [], shoals = []
+      grid(rows, columns, w, d, (x, z, row, col) => {
+        const waterY = dy * 0.4
+        const bottom = Math.min(0.32, waterY - 0.25)
+        kit.box(x, bottom / 2, z, width * 0.98, bottom, depth * 0.98, aquaticGrass ? 'crabPondBottom' : 'earth')
+        const deck = width > 36 && depth > 26 && ((row === 0 && col === 0) || (row === rows - 1 && col === columns - 1))
+        const pierX = -Math.min(10, width * 0.23), pierZ = -2
+        const shallow = deck ? { x: pierX - 3.25, z: pierZ + 6.2 }
+          : width > 15 && depth > 18 ? { x: 0, z: 6 - depth * 0.46 } : null
+        if (shallow) shoals.push({ x: x + shallow.x, y: waterY, z: z + shallow.z, deck })
+        kit.water(x, waterY, z, width * 0.96, depth * 0.96, false, shallow)
         const side = z + depth * 0.33
         kit.box(x, dy + 0.26, side, width * 0.77, 0.36, 1.45, 'boardwalk')
         for (const end of [-1,1]) {
@@ -208,14 +256,23 @@ export const agriculture = {
             kit.cyl(x + pos * width * 0.77, dy * 0.56, side + sign * 0.59, 0.16, 0.22, dy * 1.15, 'wood')
         })
         kit.box(x + width * 0.36, dy + 0.22, z + depth * 0.39, 1.6, 0.37, depth * 0.18, 'wood')
-        if (aquaticGrass)
-          each(26, (index, pos) => {
-            const xx = x + pos * width * 0.78,
-              zz = z + depth * (0.16 + Math.sin(index * 0.46)*0.07) * (index%2?1:-1)
-            kit.oval(xx, dy * 0.39, zz, width * 0.028, 0.24, depth * 0.017, 'leafLight')
-            kit.rod([xx,dy*0.32,zz],[xx+0.35,dy*0.64,zz+0.38],0.13,'olive')
-          })
+        if (deck) {
+          const pier = monitoringDeck(kit, x + pierX, dy + 0.45, z + pierZ, depth * 0.5 + pierZ)
+          const drop = dy + 0.45 - waterY
+          pondKeeper(pier, drop, col === 0 ? 3.6 : 0)
+          // Keep the inspection point attached to the deck when a patch
+          // rotates, resizes or relocates the entire pond.
+          kit.parent.userData.pondStation = pier.moving('pond station', 0, -drop, 0).parent
+        }
+        if (aquaticGrass) each(Math.ceil(width * 0.96), (i, pos) => {
+          const xx = x + pos * width * 0.93
+          const zz = z - depth / 2 + Math.min(depth * 0.04, 2.2)
+          reeds.push([xx, dy * 0.34, zz + 0.4 * Math.sin(i * 5 + x)])
+          reeds.push([xx, dy * 0.96, zz - 1.43 + 0.35 * Math.sin(i * 3)])
+        })
       })
+      stockShoals(kit, shoals, aquaticGrass ? reeds : null)
+      plantReeds(kit.parent, kit.mats, reeds)
       for (let col = 0; col <= columns; col++)
         bank(kit, (col / columns - 0.5) * w, 0, Math.min(width * 0.08, 4.4), d, dy)
       for (let row = 0; row <= rows; row++)
@@ -223,25 +280,42 @@ export const agriculture = {
     },
   ),
   paddle_aerator: definePrimitive('paddle_aerator', ({ w, d, h, paddles = 2 }, kit) => {
-    kit.emitter('aerator_splash', { y: h * 0.24, w, d, h: h * 1.12 })
-    for (const sign of [-1, 1])
-      kit.oval(0, h * 0.24, sign * d * 0.29, w * 0.45, h * 0.2, d * 0.095, 'industrialWater')
-    kit.box(0, h * 0.46, 0, w * 0.71, 0.3, d * 0.65, 'steel')
-    kit.box(0, h * 0.65, 0, w * 0.22, h * 0.32, d * 0.28, 'gas')
-    kit.rod([-w * 0.46, h * 0.55, 0], [w * 0.46, h * 0.55, 0], 0.15, 'metal')
+    kit.emitter('aerator_splash', { y: h * 0.215, w, d, h: h * 0.87 })
+    for (const sign of [-1, 1]) {
+      const x = sign * w * 0.393
+      kit.oval(x, h * 0.27, 0, w * 0.076, h * 0.22, d * 0.49, 'cobalt')
+      kit.box(x, h * 0.43, 0, w * 0.1, 0.14, d * 0.63, 'cobalt')
+      kit.box(0, h * 0.48, sign * d * 0.24, w * 0.84, 0.17, 0.22, 'metal')
+      for (const px of [x, sign * w * 0.116]) {
+        kit.box(px, h * 0.52, 0, 0.2, 0.16, d * 0.56, 'metal')
+        kit.box(px, h * 0.58, 0, 0.3, 0.42, 0.49, 'dark')
+        kit.cyl(px, h * 0.64, 0, 0.27, 0.27, 0.38, 'steel').rotation.z = Math.PI / 2
+      }
+    }
+    kit.rod([-w * 0.43, h * 0.62, 0], [w * 0.43, h * 0.62, 0], 0.115, 'metal')
+    kit.box(0, 1.66, 0, 1.94, 0.32, 3.97, 'steel')
+    kit.box(0, 2.05, 0, 1.45, 0.81, 1.49, 'cobalt')
+    kit.cyl(0, 2.91, 0, 0.69, 0.72, 1.26, 'cobalt', 24)
+    each(18, (i) => {
+      const a = TAU * i / 18
+      kit.box(Math.sin(a) * 0.72, 2.91, Math.cos(a) * 0.72, 0.054, 1.05, 0.14, 'cobalt').rotation.y = a
+    })
+    kit.cyl(0, 3.61, 0, 0.69, 0.78, 0.21, 'cobalt')
+    kit.cyl(0, 3.74, 0, 0.53, 0.53, 0.06, 'rackGrille')
+    kit.box(0.74, 2.88, 0.23, 0.5, 0.49, 0.64, 'cobalt')
     each(paddles, (_, pos) => {
-      const rotor = kit.moving('paddle drum', pos * w * 0.98, h * 0.55, 0)
+      const rotor = kit.moving('paddle drum', pos * w * 0.98, h * 0.62, 0)
       each(8, (index) => {
         const blade = rotor.part('scoop')
         blade.parent.rotation.x = (index * TAU) / 8
-        blade.box(0, h * 0.25, 0, w * 0.17, h * 0.47, 0.16, 'cobalt')
-        blade.box(0, h * 0.45, 0.1, w * 0.19, 0.12, 0.35, 'ivory')
+        blade.box(0, h * 0.19, 0, 0.23, h * 0.36, 0.15, 'cobalt')
+        blade.box(0, h * 0.38, 0, w * 0.152, h * 0.22, 0.11, 'cobalt')
+        blade.box(0, h * 0.49, 0.09, w * 0.152, 0.074, 0.28, 'industrialWater')
       })
       animate(kit.ctx, 'paddle-aerator', (_, time) => {
         rotor.parent.rotation.x = time * 8
       })
     })
-    kit.ring(0, 0.16, 0, w * 0.49, d * 0.46, 0.16, 'glassRoof')
   }),
   escape_fence: definePrimitive('escape_fence', ({ w, d, h }, kit) => {
     for (const sign of [-1, 1]) {

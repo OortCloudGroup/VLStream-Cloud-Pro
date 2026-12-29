@@ -3,7 +3,17 @@
     <input ref="glbInputRef" type="file" accept=".glb,.gltf" style="display:none" @change="handleGlbFileChange" />
 
     <div class="studio-viewport" v-loading="iotLoading || layoutLoading || starting">
-      <div ref="container" class="studio-canvas" :aria-label="$tp(effectiveTemplate.name)" />
+      <div v-show="!showPondArt" ref="container" class="studio-canvas" :aria-label="$tp(effectiveTemplate.name)" />
+      <img v-if="showPondArt" class="pond-art" :src="pondArtUrl" :alt="$tp('养殖员在浅水区检查河蟹的 AI 场景图')"
+        @error="changeCamera('pond-work')" />
+      <div v-if="inPondView" class="pond-views" role="group" :aria-label="$tp('蟹塘视角')">
+        <span>{{ $tp(showPondArt ? 'AI 场景图' : '三维演示') }}</span>
+        <button v-for="shot in pondCameras" :key="shot.id" type="button"
+          :aria-pressed="cameraMode === shot.id" @click="changeCamera(shot.id)">
+          {{ $tp(shot.label) }}
+        </button>
+        <button type="button" @click="changeCamera('overview')">{{ $tp('返回全塘') }}</button>
+      </div>
 
       <div v-if="editMode" class="edit-banner" role="status">
         <span>{{ $tp('拖动点位调整位置，完成后保存') }}</span>
@@ -278,7 +288,7 @@
         </Transition>
       </div>
 
-    <BimTemplateGalleryDialog v-model="galleryVisible" :active-template-id="activeTemplateId" @select="handleSelectTemplate" />
+    <BimTemplateGalleryDialog v-model="galleryVisible" :active-template-id="activeTemplateId" :theme="stylePreset" @select="handleSelectTemplate" />
   </div>
 </template>
 
@@ -319,8 +329,8 @@ const activeTemplateId = ref(readStoredTemplateId())
 const baseTemplate = computed(() => getBimTemplateById(activeTemplateId.value))
 const patchedResult = computed(() => applyBimTemplatePatch(baseTemplate.value, props.templatePatch))
 const effectiveTemplate = computed(() => patchedResult.value.template)
-let manualStylePreset = 'night'
-const stylePreset = ref('night')
+let manualStylePreset = 'day'
+const stylePreset = ref(manualStylePreset)
 const activeFloorIndex = ref(null)
 const filterCategory = ref('ALL')
 const galleryVisible = ref(false)
@@ -436,6 +446,12 @@ async function loadSavedLayout(templateId) {
 
 const container = ref(null), starting = ref(true), buildings = ref([]), cameraMode = ref('overview'), focusedBuilding = ref(null)
 const cameras = [{ id: 'overview', label: '全景' }, { id: 'top', label: '俯视' }, { id: 'orbit', label: '环绕' }]
+const pondCameras = [
+  { id: 'pond-work', label: '巡塘作业' }, { id: 'pond-crabs', label: '浅水观蟹' }, { id: 'pond-art', label: '写实特写' },
+]
+const inPondView = computed(() => pondCameras.some(shot => shot.id === cameraMode.value))
+const showPondArt = computed(() => cameraMode.value === 'pond-art')
+const pondArtUrl = import.meta.env.BASE_URL + 'bim-assets/pond-inspection.webp'
 let engine, unmounted = false, hoverTimer
 const glbInputRef = ref(null), customGlbName = ref(''), modelBusy = ref(false)
 let modelSequence = 0
@@ -503,15 +519,21 @@ function mountScene() {
   } catch (error) { unavailable(error) }
 }
 function changeCamera(id) {
-  const preset = cameras.some(item => item.id === id)
+  const wasShowingArt = showPondArt.value
+  const preset = cameras.some(item => item.id === id) || pondCameras.some(shot => shot.id === id)
   focusedBuilding.value = preset ? null : id; cameraMode.value = preset ? id : null
+  if (showPondArt.value) return
+  if (wasShowingArt) {
+    nextTick(() => { engine?.resize(); engine?.setCameraPreset(id) })
+    return
+  }
   engine?.setCameraPreset(id)
 }
 function holdInspector() { clearTimeout(hoverTimer) }
 function releaseInspector() { holdInspector(); hoverTimer = setTimeout(() => { hoveredPin.value = null }, 300) }
 function clearInspector() { holdInspector(); selectedPin.value = hoveredPin.value = null; emit('clear') }
 watch(activeTemplateId, nextId => {
-  manualStylePreset = stylePreset.value = 'night'
+  stylePreset.value = manualStylePreset
   activeFloorIndex.value = expandedClusterId.value = null
   clearInspector(); editMode.value = false
   pinOverrides.value = {}; hasUnsavedChanges.value = layoutSaved.value = false
@@ -536,7 +558,10 @@ watch([() => props.templatePatch, () => props.patchRevision], ([patch, revision]
 watch(stylePreset, id => engine?.setTheme(id))
 watch(activeFloorIndex, index => engine?.setActiveLevel(index))
 watch([placement, selectedPinId], syncPins)
-watch([editMode, savingLayout, layoutLoading], ([edit, saving, loading]) => engine?.setEditMode(edit && !saving && !loading))
+watch([editMode, savingLayout, layoutLoading], ([edit, saving, loading]) => {
+  if (edit && inPondView.value) changeCamera('overview')
+  engine?.setEditMode(edit && !saving && !loading)
+})
 watch(filterCategory, () => { expandedClusterId.value = null; clearInspector() })
 watch(() => props.active, isActive => {
   if (!isActive) return
@@ -555,6 +580,8 @@ onMounted(async () => {
       onUnavailable: unavailable, onPinClick: activatePin, onClusterClick: toggleCluster,
       onPinHover(pin) { holdInspector(); if (pin) hoveredPin.value = pin; else releaseInspector() },
       onBuildingClick(id) { focusedBuilding.value = id; cameraMode.value = null },
+      pondLabel: translatePhrase('巡塘作业'),
+      onPondVisit() { clearInspector(); focusedBuilding.value = null; cameraMode.value = 'pond-work' },
       onPinDrag(id, coords) {
         const pin = placement.value.pins.find(item => item.deviceId === id)
         pinOverrides.value = { ...pinOverrides.value, [id]: { ...coords, zoneLabel: String(pin?.zoneLabel || '自定义点位').slice(0, 64) } }
@@ -569,11 +596,16 @@ onBeforeUnmount(() => {
   unmounted = true; layoutLoadSeq++; holdInspector(); window.removeEventListener('beforeunload', beforeUnload)
   engine?.dispose(); engine = null
 })
-async function handleSelectTemplate(tpl) {
-  if (!tpl?.id || tpl.id === activeTemplateId.value || savingLayout.value) return
+async function handleSelectTemplate(tpl, previewTheme) {
+  if (!tpl?.id || savingLayout.value) return
+  if (tpl.id === activeTemplateId.value) {
+    if (previewTheme && stylePreset.value !== 'blueprint') changeTheme(previewTheme)
+    return
+  }
   if (hasUnsavedChanges.value) {
     try { await ElMessageBox.confirm(translatePhrase('当前模板有未保存的修改，仍要切换吗？')) } catch { return }
   }
+  manualStylePreset = previewTheme
   activeTemplateId.value = tpl.id
 }
 function changeTheme(presetId) {
@@ -656,7 +688,7 @@ async function handleResetLayout() {
     pinOverrides.value = {}
     layoutSaved.value = false
     hasUnsavedChanges.value = false
-    manualStylePreset = 'night'
+    manualStylePreset = 'day'
     stylePreset.value = patchedResult.value.stylePreset || manualStylePreset
     ElMessage.success(translatePhrase('已重置为模板自动落位默认布局'))
   } catch (err) {
@@ -1108,6 +1140,41 @@ function telemetryEntries(pin) {
 .theme-blueprint .studio-viewport { background: #0b1f3b; }
 .studio-canvas { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; z-index: 0; }
 .studio-canvas :deep(canvas) { display: block; }
+.studio-canvas :deep(.b3-station) {
+  pointer-events: auto; cursor: pointer; padding: 6px 10px; color: #fff; white-space: nowrap;
+  border: 1px solid #a9f6df; background: #006c5c; border-radius: 6px;
+  box-shadow: 0 2px 12px #041f2d75; font: 600 13px/1.25 system-ui;
+}
+.studio-canvas :deep(.b3-station)::after {
+  content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 2px 1px 8px;
+  border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg);
+}
+.studio-canvas :deep(.b3-station:hover) { background: #00816a; }
+.pond-art {
+  position: absolute; inset: 0; box-sizing: border-box; width: 100%; height: 100%;
+  object-fit: contain; background: #0b1c20; padding: 54px 0 70px;
+}
+.pond-views {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: 22px; z-index: 2;
+  display: flex; align-items: center; gap: 4px; padding: 5px; border-radius: 10px;
+  background: #082333ed; border: 1px solid #c9f0ff47; box-shadow: 0 4px 16px #061a2945;
+  white-space: nowrap; color: #f4fbff; max-width: calc(100% - 20px); overflow-x: auto;
+}
+.pond-views span { font-size: 12px; color: #b7d0dc; padding: 0 10px 0 8px; border-right: 1px solid #bfdcec52; }
+.pond-views button {
+  border: 0; border-radius: 6px; padding: 8px 12px; font: 600 13px/1.3 system-ui;
+  cursor: pointer; color: inherit; background: transparent;
+}
+.pond-views button:hover { background: #265364; }
+.pond-views button[aria-pressed=true] { background: #90ecce; color: #073832; }
+@container (min-width: 900px) {
+  .pond-views { left: 22px; transform: none; }
+}
+@container (max-width: 520px) {
+  .pond-views { bottom: 78px; flex-wrap: wrap; justify-content: center; width: max-content; }
+  .pond-views span { font-size: 11px; }
+  .pond-views button { padding-inline: 8px; }
+}
 .edit-banner {
   position: absolute;
   left: 20px;
@@ -1148,6 +1215,18 @@ function telemetryEntries(pin) {
 }
 .bim-inspector-card { bottom: 16px; left: 16px; }
 .studio-canvas :deep(.b3-building),.studio-canvas :deep(.b3-pin) { pointer-events: auto; cursor: pointer; color: #f1f5f9; background: #122438ed; border: 1px solid #adc6d6; border-radius: 6px; font: 600 11px/1.2 system-ui; padding: 3px 6px; white-space: nowrap; }
+.studio-canvas :deep(.b3-building) {
+  display: flex; gap: 6px; align-items: center; min-height: 24px; padding: 4px 8px;
+  background: linear-gradient(112deg, #092739f5, #0a2033e8);
+  border: 1px solid #c1e1e85c; box-shadow: 0 3px 8px #071c2f38;
+  color: #f6fbff; font-size: 12px; border-radius: 5px;
+}
+.studio-canvas :deep(.b3-building)::before {
+  content: ''; width: 5px; height: 5px; border-radius: 50%; background: #83ded7;
+}
+.studio-canvas :deep(.b3-building:hover),.studio-canvas :deep(.b3-building.is-focused) {
+  border-color: #6edbcd; background: #103b47;
+}
 .studio-canvas :deep(.b3-pin) { touch-action: none; display: grid; place-items: center; min-width: 24px; height: 24px; border-radius: 50%; color: var(--pin-color); border: 2px solid currentColor; padding: 2px; }
 .studio-canvas :deep(.b3-pin svg) { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .studio-canvas :deep(.b3-sub) { min-width: 22px; height: 22px; border-radius: 6px; }

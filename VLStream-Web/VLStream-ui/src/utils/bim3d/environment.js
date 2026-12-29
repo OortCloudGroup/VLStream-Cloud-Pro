@@ -1,10 +1,12 @@
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { Sky } from 'three/addons/objects/Sky.js'
-import { RGBELoader } from 'three/addons/loaders/RGBELoader.js'
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { BIM_THEMES } from '../bimTemplateCatalog.mjs'
 import { assetBase } from './materials.js'
+import { lightDirection } from './siteView.js'
+import { plantTrees } from './vegetation.js'
 
 const clamp = THREE.MathUtils.clamp
 
@@ -71,7 +73,7 @@ export function createWorldAtmosphere({ scene, renderer, themes = BIM_THEMES, qu
   scene.add(daylight, dome, stars)
   const fog = (scene.fog = new THREE.FogExp2(themes.night.fogColor, themes.night.fogDensity))
   const targets = new Map(),
-    pending = new Set()
+    pending = new Map()
   let generator,
     roomTarget,
     disposed = false,
@@ -94,8 +96,7 @@ export function createWorldAtmosphere({ scene, renderer, themes = BIM_THEMES, qu
     const cached = targets.get(id)
     scene.environment = (cached || roomTarget)?.texture || null
     if (!generator || cached || id === 'blueprint' || pending.has(id)) return
-    pending.add(id)
-    new RGBELoader()
+    const loading = new HDRLoader()
       .loadAsync(`${assetBase()}bim-assets/hdri/${id}.hdr`)
       .then((texture) => {
         try {
@@ -112,6 +113,7 @@ export function createWorldAtmosphere({ scene, renderer, themes = BIM_THEMES, qu
       })
       .catch(() => {})
       .finally(() => pending.delete(id))
+    pending.set(id, loading)
   }
   function paint(palette) {
     const day = palette.daylight ?? Number(selected === 'day')
@@ -124,17 +126,14 @@ export function createWorldAtmosphere({ scene, renderer, themes = BIM_THEMES, qu
     stars.visible = stars.material.opacity > 0.001
     fog.color.set(palette.fogColor)
     fog.density = palette.fogDensity
-    sunDir.setFromSphericalCoords(
-      1,
-      THREE.MathUtils.degToRad(90 - palette.sunElevation),
-      THREE.MathUtils.degToRad(48),
-    )
+    lightDirection(palette, sunDir)
     physical.sunPosition.value.copy(sunDir).multiplyScalar(450000)
   }
   setTheme('night')
   paint(themes.night)
   return {
     sunDir,
+    whenReady: id => pending.get(id),
     setTheme,
     paint,
     dispose() {
@@ -250,7 +249,8 @@ export function buildSurroundingContext(recipe, ctx) {
   function height(x, z) {
     const dist = edge(x, z),
       wave = 0.52 + 0.27 * Math.sin(x / 115 + z / 83) + 0.21 * Math.cos(z / 78 - x / 154)
-    if (kind === 'urban' || kind === 'studio') return -0.2
+    if (kind === 'studio') return -0.2
+    if (kind === 'urban') return -0.2 + smooth(dist, 32, 460) * (wave * 42 - 9)
     if (recipe.terrain.hydrology === 'impounded') return canyonHeight(x, z)
     if (kind === 'pastoral' || kind === 'hills') return meadowHeight(x, z, kind)
     if (watery) {
@@ -280,7 +280,7 @@ export function buildSurroundingContext(recipe, ctx) {
           z = minZ + (row * (maxZ - minZ)) / nz,
           y = height(x, z)
         positions.push(x, y, z)
-        const scale = kind === 'canyon' ? 88 : 10
+        const scale = kind === 'canyon' ? 88 : 360
         uvs.push(x / scale, -z / scale)
         landscapeTint(tint, groundTint, x, z, kind)
         if (kind === 'studio') tint.setScalar(1 - 0.83 * THREE.MathUtils.smoothstep(Math.hypot(x, z), 198, 360))
@@ -318,8 +318,8 @@ export function buildSurroundingContext(recipe, ctx) {
     if (group.length) geo.addGroup(offset, group.length, index)
     offset += group.length
   })
-  const baseMaterial = kind === 'studio' ? mats.studioFloor : mats.terrain
-  baseMaterial.vertexColors = true
+  const baseMaterial = kind === 'studio' ? mats.studioFloor : recipe.id === 'smart-agri-02' ? mats.riceFields : mats.terrain
+  baseMaterial.vertexColors = recipe.id !== 'smart-agri-02'
   if (kind === 'canyon') mats.cliff.vertexColors = true
   const ground = new THREE.Mesh(geo, [
     baseMaterial,
@@ -381,65 +381,9 @@ export function buildSurroundingContext(recipe, ctx) {
     sea.name = 'distant water'
     root.add(sea)
   }
-  const roads = [],
-    roadPieces = [],
-    towers = [],
-    vegetation = []
-  if (kind === 'urban') {
-    for (let avenue = -1050; avenue <= 1050; avenue += 150) {
-      for (const side of [-1, 1]) {
-        const gapX = Math.abs(avenue) < 124 ? 200 : 0,
-          gapZ = Math.abs(avenue) < 200 ? 124 : 0
-        roads.push(
-          [(side * (1200 + gapX)) / 2, -0.08, avenue, 1200 - gapX, 0.1, 7],
-          [avenue, -0.02, (side * (1200 + gapZ)) / 2, 7, 0.1, 1200 - gapZ],
-        )
-      }
-    }
-    const lots = []
-    for (let col = -6; col <= 6; col++)
-      for (let row = -6; row <= 6; row++) {
-        const x = col * 150 + 56,
-          z = row * 150 + 61
-        if (Math.abs(x) > 230 || Math.abs(z) > 158) lots.push([x, z])
-      }
-    for (let index = 0; index < 140; index++) {
-      const pick = index + Math.floor(random() * (lots.length - index))
-      ;[lots[index], lots[pick]] = [lots[pick], lots[index]]
-      const [x, z] = lots[index],
-        h = (12 + random() * 56) * clamp(1 - Math.hypot(x, z) / 1700, 0.25, 1)
-      towers.push([x, h / 2 - 0.2, z, 16 + random() * 27, h, 15 + random() * 24])
-    }
-    instances(root, 'city blocks', new THREE.BoxGeometry(), mats.cityBlock, towers)
-    instances(root, 'stepped penthouses', new THREE.BoxGeometry(), mats.dark,
-      towers.map(([x,y,z,w,h,d]) => [x,y+h*0.54,z,w*0.7,h*0.09,d*0.72]))
-    instances(root, 'parapet caps', new THREE.BoxGeometry(), mats.steel,
-      towers.map(([x,y,z,w,h,d]) => [x,y+h/2,z,w+0.5,0.55,d+0.5]))
-    instances(root, 'street podiums', new THREE.BoxGeometry(), mats.concrete,
-      towers.filter((_, index) => index % 3 !== 0).map(([x,,z,width,height,depth]) => [x+4,height*0.1-0.2,z-3,width+18,height*0.2,depth+12]))
-    instances(root, 'pocket gardens', new THREE.IcosahedronGeometry(1, 1), mats.leafLight,
-      towers.flatMap(([x,,z], index) => index % 3 ? [] : [[x+40,2.4,z,4,3,4],[x+45,3,z+5,4,3.5,3],[x+39,2,z+9,3,2.7,3]]))
-    const stripes = [], poles = [], lanterns = []
-    for (let x = -900; x <= 900; x += 150) for (let z = -900; z <= 900; z += 150) {
-      if (!edge(x,z)) continue
-      for (const sign of [-1,1]) {
-        poles.push([x+sign*6,3,z+sign*7,0.26,6.3,0.26]); lanterns.push([x+sign*5.4,6.2,z+sign*7,1.5,0.3,0.55])
-        for (let stripe=-3;stripe<=3;stripe++) stripes.push([x+stripe*0.9,0.12,z+sign*6,0.48,0.04,2.4],[x+sign*6,0.12,z+stripe*0.9,2.4,0.04,0.48])
-      }
-    }
-    instances(root,'crosswalks',new THREE.BoxGeometry(),mats.marking,stripes)
-    instances(root,'avenue poles',new THREE.BoxGeometry(),mats.steel,poles)
-    instances(root,'avenue lights',new THREE.BoxGeometry(),mats.lamp,lanterns)
-  } else if (kind === 'coast' && recipe.entities.some(entity => entity.type === 'port_gantry_quay')) {
-    const inland = -Math.sign(body?.z || 1), caps = [], poles = [], lights = []
-    for (let row = 0; row < 3; row++) for (let lot = -13; lot <= 13; lot++) {
-      const x = lot * 70 + random()*28, z = inland * (195 + row*125 + random()*45)
-      const width = 18 + random()*28, depth = 16 + random()*17, rise = 14 + random()*(25 + row*18), base = height(x,z)
-      towers.push([x,base+rise/2-2,z,width,rise+4,depth])
-      caps.push([x,base+rise,z+depth*0.5,width,0.65,0.45], [x-width*0.5,base+rise,z,0.45,0.65,depth])
-    }
-    instances(root,'harbor skyline',new THREE.BoxGeometry(),mats.cityBlock,towers)
-    instances(root,'harbor cornice lights',new THREE.BoxGeometry(),mats.lamp,caps)
+  const roadPieces = [], vegetation = []
+  if (kind === 'coast' && recipe.entities.some(entity => entity.type === 'port_gantry_quay')) {
+    const inland = -Math.sign(body?.z || 1), poles = [], lights = []
     const quayRoad = recipe.roads.find(road => road.quayside)
     if (quayRoad) for (const side of [-1, 1])
       for (let index = 0; index < 49; index++) {
@@ -462,31 +406,26 @@ export function buildSurroundingContext(recipe, ctx) {
     instances(root,'quay road lamps',new THREE.BoxGeometry(),mats.lamp,lights)
   }
   if (['pastoral','hills','canyon'].includes(kind)) {
-    const sunlit = [], trunks = []
     const canyon = kind === 'canyon'
-    for (let grove=0; grove<(canyon ? 320 : 105); grove++) {
-      const nearBank = canyon && grove >= 96, centerX=(random()-0.5)*(nearBank ? 900 : 1830)
+    for (let grove=0; grove<(canyon ? 104 : 24); grove++) {
+      const nearBank = canyon && grove >= 36, centerX=(random()-0.5)*(nearBank ? 900 : 1830)
       const centerZ=nearBank ? (grove%2 ? -1 : 1)*(66+random()*220) : (random()-0.5)*1600
       const angle=random()*Math.PI*2, spread=14+random()*28, aspect=0.48+random()*0.42
-      const count=8+Math.floor(random()*9)
+      const count=6+Math.floor(random()*6)
       for (let tree=0; tree<count; tree++) {
         const azimuth=random()*Math.PI*2, distance=Math.sqrt(random())*spread
         const along=distance*Math.cos(azimuth), across=distance*Math.sin(azimuth)*aspect
         const x=centerX+along*Math.cos(angle)-across*Math.sin(angle), z=centerZ+along*Math.sin(angle)+across*Math.cos(angle)
         if (Math.max(Math.abs(x),Math.abs(z)) >= reach) continue
-        const onSite=edge(x,z)===0, y=onSite ? ctx.siteElevation?.(x,z) : height(x,z)
-        if ((onSite && !canyon) || !Number.isFinite(y) || (canyon && y<=24)) continue
+        if (edge(x, z) < 14) continue
+        const y = height(x,z)
+        if (!Number.isFinite(y) || (canyon && y<=24)) continue
         const radius=2+random()*2.9, rise=radius*(1.25+random()*0.8)
-        trunks.push([x,y+rise*0.35,z,0.18*radius,rise*1.45,0.18*radius])
-        vegetation.push([x,y+rise,z,radius*1.24,rise*0.76,radius,azimuth])
-        sunlit.push([x+radius*0.45,y+rise*1.3,z-radius*0.25,radius*0.89,rise*0.69,radius,angle+tree])
+        vegetation.push([x, y - 0.3, z, radius * 2.7, rise * 2, radius * 2.7, azimuth])
       }
     }
-    instances(root,'grove trunks',new THREE.CylinderGeometry(1,1,1,5),mats.wood,trunks)
-    instances(root,'shelter belts',new THREE.IcosahedronGeometry(1,1),mats.leaf,vegetation)
-    instances(root,'upper canopy',new THREE.IcosahedronGeometry(1,1),mats.leafLight,sunlit)
+    plantTrees(root, mats, vegetation, 'shelter belts')
   }
-  instances(root, 'outer avenues', new THREE.BoxGeometry(), mats.asphalt, roads)
   if (roadPieces.length) {
     const lanes = new THREE.Mesh(mergeGeometries(roadPieces), mats.asphalt)
     root.add(lanes)

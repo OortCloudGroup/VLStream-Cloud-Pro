@@ -19,7 +19,7 @@ function softSprite() {
   return sprite
 }
 
-const budgets = { spillway_cascade: 850, aerator_splash: 130, fountain_jet: 230, flare_steam: 110 }
+const budgets = { spillway_cascade: 850, aerator_splash: 780, fountain_jet: 230, flare_steam: 110 }
 export function createParticleEmitter(
   kind,
   { x = 0, y = 0, z = 0, w = 20, d = 20, h = 20, count, color, scale = 1, flame = true },
@@ -88,12 +88,12 @@ export function createParticleEmitter(
     const mat = new THREE.MeshBasicMaterial({
       color: '#b3e1e6',
       transparent: true,
-      opacity: downstream ? 0.47 : 0.58,
+      opacity: downstream ? 0.47 : 0.12,
       depthWrite: false,
       side: THREE.DoubleSide,
     })
     materials.add(mat)
-    const rings = new THREE.InstancedMesh(new THREE.RingGeometry(0.91, 1, 40), mat, downstream ? 20 : 8)
+    const rings = new THREE.InstancedMesh(new THREE.RingGeometry(downstream ? 0.91 : 0.975, 1, 40), mat, downstream ? 20 : 8)
     const pose = new THREE.Object3D()
     pose.rotation.x = -Math.PI / 2
     rings.frustumCulled = false
@@ -183,23 +183,31 @@ export function createParticleEmitter(
     layer(
       'droplets',
       total,
-      aerator ? Math.max(1.65,h*0.84) : Math.max(0.42,h*0.11),
+      aerator ? Math.max(0.17, h * 0.11) : Math.max(0.26, h * 0.067),
       aerator ? (color ?? '#f7fdff') : spray,
-      0.78,
-      true,
+      aerator ? 1.12 : 0.78,
+      !aerator,
       (out, offset, index, phase, jitter, spread, grain) => {
         const angle = ((index % 12) * tau) / 12,
           side = index % 2 ? -1 : 1
         out[offset] = aerator
-          ? side * w * (0.17 + phase * 0.39) + jitter * w * 0.15
+          ? side * w * (0.245 + phase * 0.09) + jitter * w * (0.15 + phase * 0.21)
           : Math.cos(angle) * w * (0.38 - phase * 0.22) + jitter * 0.3
-        out[offset + 1] = 4 * phase * (1 - phase) * h * (0.72 + grain * 0.32)
+        out[offset + 1] = 4 * phase * (1 - phase) * h * (aerator ? 0.19 + grain * grain * 0.72 : 0.72 + grain * 0.32)
         out[offset + 2] = aerator
-          ? spread * d * (0.21 + phase)
+          ? d * (0.09 + phase * 0.6 + spread * (0.14 + phase * 0.38))
           : Math.sin(angle) * d * (0.38 - phase * 0.22) + spread * 0.3
       },
     )
-    if (aerator) ripples(false)
+    if (aerator) {
+      layer('wake', Math.ceil(total * 2.2), 0.64, '#d2f0ee', 0.52, false,
+        (out, offset, index, phase, jitter, spread, grain) => {
+          out[offset] = (index % 2 ? -1 : 1) * w * (0.26 + jitter * (0.17 + phase * 0.29))
+          out[offset + 1] = 0.05 + grain * 0.14
+          out[offset + 2] = d * (0.24 + phase * phase * 0.62 + spread * 0.21)
+        })
+      ripples(false)
+    }
   }
   function animate(delta) {
     if (disposed) return

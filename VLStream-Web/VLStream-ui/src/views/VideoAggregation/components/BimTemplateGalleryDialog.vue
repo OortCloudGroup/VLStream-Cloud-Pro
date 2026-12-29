@@ -130,7 +130,8 @@ defineOptions({ name: 'BimTemplateGalleryDialog' })
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
-  activeTemplateId: { type: String, default: 'smart-park-01' }
+  activeTemplateId: { type: String, default: 'smart-park-01' },
+  theme: { type: String, default: 'day' }
 })
 
 const emit = defineEmits(['update:modelValue', 'select'])
@@ -143,7 +144,10 @@ const selectedIndustry = ref('ALL')
 const keyword = ref('')
 const favoriteIds = ref(loadFavorites())
 const previewThemes = { night: '暗夜', day: '白昼' }
-const previewTheme = ref('night'), gridRef = ref(null)
+const previewTheme = ref('day'), gridRef = ref(null)
+watch(() => props.modelValue, open => {
+  if (open) previewTheme.value = props.theme === 'night' ? 'night' : 'day'
+}, { immediate: true })
 const cards = new Map(), requests = new Map(), failed = reactive(new Set()), thumbMap = reactive({})
 const thumbKey = (id, theme = previewTheme.value) => `${id}:${theme}`
 let observer, generation = 0
@@ -241,7 +245,7 @@ watch([() => props.modelValue, gridRef, filteredTemplates, previewTheme], async 
 onBeforeUnmount(() => { disconnect(); dispose() })
 
 function selectTemplate(tpl) {
-  emit('select', tpl)
+  emit('select', tpl, previewTheme.value)
   emit('update:modelValue', false)
 }
 </script>
@@ -363,7 +367,7 @@ function selectTemplate(tpl) {
 
 .tpl-preview {
   position: relative;
-  height: clamp(118px, 13vw, 148px);
+  aspect-ratio: 5 / 3;
   overflow: hidden;
   background: linear-gradient(155deg, #0b162c 0%, #172d56 100%);
 }

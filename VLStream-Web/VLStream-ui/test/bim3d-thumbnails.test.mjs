@@ -3,13 +3,13 @@ import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { createThumbnailRenderer } from '../src/utils/bim3d/thumbnailRenderer.js'
 
-function fixture() {
+function fixture(whenReady) {
   const frames = [], captures = [], releases = []
   const queue = createThumbnailRenderer({
     scheduleNext: fn => frames.push(fn), now: () => 0, getTemplate: id => ({ id }),
     createRenderer: () => ({ setSize() {}, render() {}, domElement: { toDataURL: () => `data:image/webp,${captures.at(-1)}` },
       dispose: () => releases.push('renderer'), forceContextLoss: () => releases.push('context') }),
-    createMaterialLib: theme => ({ theme, dispose: () => releases.push(theme) }),
+    createMaterialLib: theme => ({ theme, whenReady, dispose: () => releases.push(theme) }),
     buildScene({ id }, { quality, themeId, lib, sunDir }) {
       assert.equal(quality, 'low'); assert.equal(lib.theme, themeId); assert.ok(Math.abs(sunDir.length() - 1) < 1e-10)
       captures.push(id); return { root: new THREE.Group(), dispose: () => releases.push(id) }
@@ -33,6 +33,24 @@ test('card, batch and disposal cancellation settle promises without capturing ca
   const batch = ['a','c'].map(id => q.renderTemplateThumbnail(id)); q.cancelPendingThumbnails()
   assert.deepEqual(await Promise.all(batch), [null, null]); const last = q.renderTemplateThumbnail('d')
   q.dispose(); assert.equal(await last, null); q.step(); assert.deepEqual(q.captures, ['b'])
+})
+
+test('an in-flight texture load cannot populate the cache after cancellation', async () => {
+  let resolve
+  const load = new Promise(done => { resolve = done })
+  const q = fixture(() => load)
+  const first = q.renderTemplateThumbnail('first')
+  q.step()
+  q.cancelThumbnail('first')
+  const second = q.renderTemplateThumbnail('second')
+  assert.equal(await first, null)
+  resolve()
+  await new Promise(done => setImmediate(done))
+  assert.equal(q.getCachedThumbnail('first'), null)
+  assert.deepEqual(q.releases, ['first'])
+  q.step()
+  assert.equal(await second, 'data:image/webp,second')
+  q.dispose()
 })
 
 test('unavailable WebGL resolves null without repeatedly allocating contexts', async () => {

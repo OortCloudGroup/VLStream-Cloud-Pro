@@ -9,6 +9,7 @@ import { createWorldAtmosphere, surroundingKind } from '../src/utils/bim3d/envir
 import { createRealisticWater, disposeWater, syncWaterTheme } from '../src/utils/bim3d/waterSystem.js'
 import { normalizeImportedModel, parseGlbBuffer, saveCustomGlb, loadStoredGlb, deleteStoredGlb, MAX_GLB_BYTES } from '../src/utils/bim3d/glbImporter.js'
 import { siteIndex } from '../src/utils/bim3d/BimSceneEngine.js'
+import { measureOverview, placeCaptions, pondPose } from '../src/utils/bim3d/siteView.js'
 
 function triangleGlb() {
   const positions = new Float32Array([0,0,0, 0,0,1, 1,0,0])
@@ -67,7 +68,10 @@ test('six horizon types and authored emitters work without DOM, GPU or network',
       assert.ok(horizon && !site.models.includes(horizon)); assert.equal(site.models.length, recipe.entities.length)
       assert.equal(surroundingKind({ ...recipe, context: 'studio' }), 'studio')
       const extent = new THREE.Box3().setFromObject(horizon); assert.equal(extent.min.x,-1300); assert.equal(extent.max.z,1300)
-      if (kind === 'urban') assert.equal(horizon.getObjectByName('city blocks').count,140)
+      if (kind === 'urban' || kind === 'coast') {
+        assert.equal(horizon.getObjectByName('city blocks'), undefined)
+        assert.equal(horizon.getObjectByName('harbor skyline'), undefined)
+      }
       if (kind === 'canyon') assert.ok(site.root.getObjectByName('spillway_cascade'))
       if (kind === 'pastoral') assert.ok(site.root.getObjectByName('aerator_splash'))
       if (kind === 'studio') assert.ok(site.root.getObjectByName('antiStaticFloor'))
@@ -106,6 +110,11 @@ test('sharing PBR images does not share Water targets or revive disposed librari
   let freed=0; for(const owned of [shader,target,water.geometry]) owned.addEventListener('dispose',()=>freed++)
   motions[0](1); assert.equal(shader.uniforms.time.value,0.55)
   syncWaterTheme(water,'day',new THREE.Vector3(0,1,0)); assert.equal(shader.uniforms.sunDirection.value.y,1)
+  water.userData.setReflectionActive(false)
+  assert.equal(water.material, fallback)
+  water.userData.setReflectionActive(true, 'night', new THREE.Vector3(1, 0, 0))
+  assert.equal(water.material, shader)
+  assert.equal(shader.uniforms.sunDirection.value.x, 1)
   disposeWater(water); disposeWater(water); second.dispose()
   assert.equal(freed,3); assert.equal(sharedDisposed,0)
 })
@@ -119,7 +128,107 @@ function mockDocument(context) {
   context.after(() => { if (previous) globalThis.document = previous; else delete globalThis.document })
 }
 
-test('all 110 assembled sites switch palettes, advance animations and release owned render resources once', async context => {
+test('pond inspection follows the pier, moves the nets and keeps crabs below the clear water without device slots', context => {
+  mockDocument(context)
+  const recipe = structuredClone(BIM_TEMPLATES.find(t => t.id === 'smart-agri-02').recipe)
+  recipe.entities[0].rot = 0.65
+  recipe.entities[0].x += 17
+  recipe.entities[0].params.baseY += 2
+  const site = buildSceneFromTemplate(recipe, { quality: 'low', themeId: 'day' })
+  try {
+    site.root.updateMatrixWorld(true)
+    const grid = site.models[0], station = grid.userData.pondStation
+    const shells = grid.getObjectByName('mitten crabs')
+    const water = grid.children.filter(node => node.name === 'water')
+    const nets = grid.getObjectsByProperty('name', 'net inspection')
+    const lamp = station.parent.getObjectByName('inspection light').children.find(node => node.isPointLight)
+    assert.equal(site.buildings.length, recipe.entities.length)
+    assert.equal(nets.length, 2)
+    assert.equal(water.length, 6)
+    assert.equal(shells.count, 22)
+    assert.equal(lamp.visible, false)
+    const initial = shells.instanceMatrix.array.slice(), pose = nets[0].quaternion.clone()
+    site.ctx.themeId = 'night'
+    for (const move of site.animators) move(0.016, 2.3)
+    assert.equal(lamp.visible, true)
+    assert.ok(pose.angleTo(nets[0].quaternion) > 0.01)
+    assert.notDeepEqual(shells.instanceMatrix.array, initial)
+    const sample = new THREE.Matrix4(), p = new THREE.Vector3()
+    const stocked = new Set()
+    for (let i = 0; i < shells.count; i++) {
+      shells.getMatrixAt(i, sample)
+      p.setFromMatrixPosition(sample)
+      const cell = water.find(mesh => {
+        const { width, height } = mesh.geometry.parameters
+        return Math.abs(mesh.position.x - p.x) < width / 2 && Math.abs(mesh.position.z - p.z) < height / 2
+      })
+      assert.ok(cell && p.y + 0.17 < cell.position.y)
+      assert.equal(cell.material, site.lib.mats.pondWater)
+      const { shoal, position } = cell.geometry.attributes
+      const x = cell.position.x + position.getX(0) - shoal.getX(0)
+      const z = cell.position.z - position.getY(0) - shoal.getY(0)
+      assert.ok(Math.hypot(x - p.x, z - p.z) < 1.5)
+      stocked.add(cell)
+    }
+    assert.equal(stocked.size, 6)
+    for (const aspect of [0.81, 1.6]) {
+      const work = pondPose(station, 'pond-work', aspect), macro = pondPose(station, 'pond-crabs', aspect)
+      assert.ok(work.target.distanceTo(nets.at(-1).getWorldPosition(p)) < 4)
+      assert.ok(macro.target.distanceTo(work.target) > 1)
+      assert.ok(macro.position.distanceTo(macro.target) < work.position.distanceTo(work.target))
+      shells.getMatrixAt(shells.count - 5, sample)
+      assert.ok(macro.target.distanceTo(grid.localToWorld(p.setFromMatrixPosition(sample))) < 0.3)
+    }
+    const moveCrabs = site.animators.find(fn => fn.kind === 'mitten-crab')
+    moveCrabs(0, 3, { position: new THREE.Vector3(0, 500, 0) })
+    assert.equal(shells.count, 0)
+    moveCrabs(0, 3, pondPose(station, 'pond-crabs', 1.6))
+    assert.ok(shells.count >= 5 && shells.count < 22)
+  } finally { site.dispose() }
+})
+
+test('stacked rooftop captions make room for the device and each other', () => {
+  const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 1000)
+  camera.position.z = 80
+  camera.updateMatrixWorld()
+  const marker = () => Object.assign(new THREE.Object3D(), { element: { style: {} }, userData: { halfWidth: 42 } })
+  const roof = marker(), building = marker(), label = marker()
+  placeCaptions([roof, building], [{ label }], camera, 640, 640)
+  assert.notEqual(roof.element.style.translate, building.element.style.translate)
+  assert.equal(label.element.style.translate, undefined)
+  building.position.x = 18
+  building.updateMatrixWorld()
+  placeCaptions([roof, building], [], camera, 640, 640)
+  assert.equal(roof.element.style.translate, '')
+  assert.equal(building.element.style.translate, '')
+})
+
+function assertFraming(site, id) {
+  site.root.updateMatrixWorld(true)
+  const frame = measureOverview(site)
+  const point = new THREE.Vector3()
+  for (const [aspect, thumbnail] of [[5 / 3, true], [0.8, false], [1104 / 708, false], [1338 / 840, false]]) {
+    const camera = new THREE.PerspectiveCamera(34, aspect, 0.25, 3200)
+    const { position, target } = frame(aspect, camera.fov, thumbnail)
+    camera.position.copy(position)
+    camera.lookAt(target)
+    camera.updateMatrixWorld()
+    const projection = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    let extent = 0
+    for (const model of site.models) model.traverseVisible(node => {
+      if (!node.isMesh || node.material.visible === false || node.isInstancedMesh) return
+      const vertices = node.geometry.attributes.position
+      const matrix = new THREE.Matrix4().multiplyMatrices(projection, node.matrixWorld)
+      for (let i = 0; i < vertices.count; i += 9) {
+        point.fromBufferAttribute(vertices, i).applyMatrix4(matrix)
+        extent = Math.max(extent, Math.abs(point.x), Math.abs(point.y))
+      }
+    })
+    assert.ok(extent > 0.45 && extent < 1, id + ' screen extent ' + extent)
+  }
+}
+
+test('all templates fit the viewport, switch palettes, animate and release owned resources once', async context => {
   mockDocument(context)
   const saved = ['Image','WebGL2RenderingContext'].map(key => [key,globalThis[key]])
   for(const [key] of saved) globalThis[key]=class {}
@@ -135,6 +244,11 @@ test('all 110 assembled sites switch palettes, advance animations and release ow
     }
     try {
       await Promise.resolve()
+      assertFraming(site, template.id)
+      if (template.id === 'smart-park-09') {
+        assert.equal(site.root.getObjectByName('site canopy'), undefined)
+        assert.equal(site.root.getObjectByName('city blocks'), undefined)
+      }
       site.root.traverse(node=>{
         observe(node.geometry); if(node.isInstancedMesh) observe(node)
         for(const mat of Array.isArray(node.material)?node.material:[node.material]) observe(mat)

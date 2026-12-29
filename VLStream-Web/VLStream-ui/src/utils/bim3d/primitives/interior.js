@@ -7,6 +7,16 @@ function room(name, fit) {
     (params, shell, roof, inside) => {
       const { w, d, h } = params
       inside.parent.visible = true
+      if (params.variant === 'escalator') {
+        for (const side of [-1, 1]) {
+          const flight = inside.part('escalator bank', 0, 0.4, side * d * 0.23)
+          flight.parent.rotation.y = side * Math.PI / 2
+          flight.parent.scale.x = Math.min(1.9, d / 9)
+          escalator(flight, 0, 0, w * 0.85, h * 0.74)
+          flight.box(0, h * 0.74 - 0.2, w * 0.455, 3.3, 0.44, w * 0.075, 'metal')
+        }
+        return
+      }
       shell.box(0, 0.18, 0, w, 0.36, d, name === 'interior_datacenter' ? 'antiStaticFloor' : 'tile')
       for (const side of [-1, 1]) {
         shell.box(side * w * 0.49, h * 0.13, 0, 0.68, h * 0.26, d, 'ivory')
@@ -15,21 +25,49 @@ function room(name, fit) {
       shell.box(0, h * 0.27, -d * 0.49, w, h * 0.54, 0.85, 'ivory')
       shell.box(0, h * 0.54, -d * 0.49, w, 0.25, 1, 'steel')
       shell.box(0, 0.67, d * 0.49, w, 0.94, 0.8, 'concrete')
+      if (['interior_office', 'interior_medical', 'interior_command', 'interior_market'].includes(name)) {
+        const offices = name === 'interior_office', bays = Math.max(3, Math.round(w / 10))
+        const back = -d * 0.49 + 0.5
+        shell.box(0, h * 0.27, back, w * 0.975, h * 0.49, 0.22, offices ? 'timber' : 'plinth')
+        each(bays, (i, f) => {
+          shell.box(f * w * 0.97, h * 0.294, back + 0.18, w * 0.9 / bays, h * 0.34, 0.24, offices ? 'dark' : 'trim')
+          shell.box(f * w * 0.97, h * 0.294, back + 0.34, w * 0.86 / bays, h * 0.30, 0.16, offices ? 'glassRoof' : 'ivory')
+          if (i % 2 === 0) shell.box(f * w * 0.97, h * 0.49, back + 0.37, w * 0.72 / bays, 0.13, 0.2, 'lamp')
+        })
+        for (const s of [-1, 1]) {
+          shell.box(s * (w * 0.49 - 0.44), 0.64, 0, 0.25, 0.55, d * 0.96, 'plinth')
+          shell.box(s * w * 0.46, 0.387, 0, 0.32, 0.05, d * 0.92, 'plinth')
+        }
+      }
       fit(params, inside)
     },
     { building: true },
   )
 }
-function desk(kit, x, z, width = 4, angle = 0) {
-  const station = kit.part('workstation', x, 0.35, z)
+function chair(kit, x, z, yaw, scale = 1) {
+  const seat = kit.part('chair', x, 0, z)
+  seat.parent.rotation.y = yaw
+  seat.parent.scale.setScalar(scale)
+  seat.box(0, 1, 0, 1.45, 0.25, 1.35, 'dark')
+  seat.box(0, 1.64, 0.6, 1.45, 1.26, 0.24, 'ink').rotation.x = 0.13
+  seat.cyl(0, 0.55, 0, 0.12, 0.16, 1, 'metal')
+  seat.cyl(0, 0.11, 0, 0.51, 0.68, 0.18, 'steel', 6)
+  for (const s of [-1, 1]) seat.box(s * 0.72, 1.33, 0, 0.14, 0.18, 1.12, 'dark')
+}
+function desk(kit, x, z, width = 4, angle = 0, scale = 1) {
+  const station = kit.part('workstation', x, 0.43, z)
   station.parent.rotation.y = angle
-  station.box(0, 1.44, 0, width, 0.23, 2, 'wood')
-  for (const side of [-1, 1]) station.box(side * width * 0.38, 0.72, 0, 0.2, 1.44, 1.55, 'metal')
+  station.parent.scale.setScalar(scale)
+  station.box(0, 1.44, 0, width, 0.15, 2.25, 'timber')
+  station.box(0, 1.27, -0.96, width - 0.14, 1.47, 0.11, 'plinth')
+  station.box(width * 0.36, 0.72, 0, width * 0.21, 1.34, 1.72, 'ivory')
+  station.box(-width * 0.4, 0.72, 0, 0.17, 1.44, 1.88, 'metal')
+  station.box(0, 1.58, 0.55, width * 0.36, 0.09, 0.46, 'dark')
+  station.box(width * 0.27, 1.57, 0.55, 0.2, 0.09, 0.3, 'ink')
+  station.box(0, 1.73, -0.33, 0.18, 0.45, 0.12, 'metal')
   station.box(0, 2.13, -0.36, width * 0.46, 0.98, 0.18, 'dark')
   station.box(0, 2.16, -0.25, width * 0.4, 0.75, 0.05, 'display')
-  station.box(0, 1, 1.75, 1.45, 0.25, 1.35, 'dark')
-  station.box(0, 1.6, 2.35, 1.45, 1.26, 0.24, 'ink')
-  station.cyl(0, 0.55, 1.75, 0.18, 0.36, 1, 'metal')
+  chair(station, 0, 1.79, 0)
 }
 function escalator(kit, x, z, run, rise) {
   const width = 3.2
@@ -66,10 +104,28 @@ function placeCount(count, cols, width, depth, fn) {
 }
 export const interior = {
   interior_office: room('interior_office', ({ w, d, h, desks = 14, variant }, kit) => {
-    const count = variant === 'meeting' ? Math.min(desks, 8) : desks
-    placeCount(count, Math.ceil(Math.sqrt((count * w) / d)), w * 0.66, d * 0.8, (x, z) =>
-      desk(kit, x - w * 0.12, z, variant === 'reading' ? 5 : 3.7),
-    )
+    if (variant === 'meeting') {
+      const size = Math.min(2.1, d / 13, h / 4)
+      kit.box(0, 0.392, 0, w * 0.83, 0.06, d * 0.77, 'carpet')
+      kit.box(0, 0.4 + size * 1.53, 0, w * 0.62, 0.37, d * 0.25, 'timber')
+      kit.box(0, 0.63 + size * 1.53, 0, w * 0.5, 0.11, 0.76, 'metal')
+      kit.box(0, h * 0.35, -d * 0.44, w * 0.43, h * 0.49, 0.5, 'ink')
+      kit.box(0, h * 0.35, -d * 0.44 + 0.3, w * 0.41, h * 0.45, 0.18, 'display')
+      const seats = kit.part('meeting chairs', 0, 0.43, 0)
+      for (const s of [-1, 1]) {
+        kit.box(s * w * 0.22, 0.47 + size * 0.75, 0, 0.7, size * 1.5, d * 0.18, 'steel')
+        each(4, (_, f) => chair(seats, f * w * 0.58, s * d * 0.205, s === 1 ? 0 : Math.PI, size))
+      }
+      return
+    }
+    const cols = Math.ceil(Math.sqrt((desks * w) / d)), rows = Math.ceil(desks / cols)
+    const scale = Math.min(2.65, w * 0.146 / cols, d * 0.183 / rows, h * 0.22)
+    kit.box(-w * 0.12, 0.392, 0, w * 0.68, 0.06, d * 0.84, 'carpet')
+    placeCount(desks, cols, w * 0.65, d * 0.78, (x, z, row) => {
+      const px = x - w * 0.12, flip = row % 2 === 0
+      if (variant === 'core' && Math.abs(px) < w * 0.12 && Math.abs(z) < d * 0.18) return
+      desk(kit, px, z + (flip ? 1 : -1) * scale * 0.49, 4, flip ? Math.PI : 0, scale)
+    })
     const x = w * 0.33
     for (const side of [-1, 1]) {
       kit.box(-w * 0.12, h * 0.79, side * d * 0.24, w * 0.49, 0.16, 0.38, 'lamp')
@@ -77,23 +133,26 @@ export const interior = {
     for (const side of [-1, 1])
       kit.box(x + side * w * 0.115, h * 0.28, -d * 0.16, 0.27, h * 0.54, d * 0.48, 'glassRoof')
     kit.box(x, h * 0.28, -d * 0.39, w * 0.23, h * 0.54, 0.25, 'glassRoof')
-    kit.oval(x, 1.8, -d * 0.16, w * 0.082, 0.28, d * 0.13, 'wood')
+    kit.box(x, 0.39, -d * 0.16, w * 0.23, 0.055, d * 0.47, 'timber')
+    kit.oval(x, 1.4, -d * 0.16, w * 0.043, 1.02, d * 0.08, 'metal')
+    kit.oval(x, 2.55, -d * 0.16, w * 0.073, 0.28, d * 0.12, 'ivory')
+    const seats = kit.part('breakout', x, 0.42, -d * 0.16)
     each(6, (index) => {
       const angle = (index * TAU) / 6
-      kit.cyl(
-        x + w * 0.091 * Math.cos(angle),
-        1.05,
-        -d * 0.16 + d * 0.15 * Math.sin(angle),
-        0.78,
-        0.51,
-        1.2,
-        'ink',
-      )
+      chair(seats, w * 0.09 * Math.sin(angle), d * 0.16 * Math.cos(angle), angle, Math.min(1.53, d / 22))
     })
     const plant = kit.part('planter', w * 0.34, 0.3, d * 0.32)
     plant.parent.scale.setScalar(0.55)
     tree(plant)
-    if (variant === 'escalator') escalator(kit, 0, 0, d * 0.56, h * 0.75)
+    if (d > 50) {
+      kit.box(w * 0.34, 0.8, d * 0.32, 3.8, 1, 3.8, 'plinth')
+      kit.box(x, 0.4, d * 0.19, w * 0.21, 0.06, d * 0.17, 'carpet')
+      for (const s of [-1, 1]) {
+        kit.box(x + s * w * 0.071, 1.21, d * 0.19, 3.92, 1.58, d * 0.146, 'cobalt')
+        kit.box(x + s * w * 0.083, 2.11, d * 0.19, 0.69, 2.26, d * 0.146, 'dark')
+      }
+      kit.box(x, 1.3, d * 0.19, w * 0.056, 1.76, d * 0.097, 'timber')
+    }
     if (variant === 'core') {
       kit.box(0, h * 0.32, 0, w * 0.14, h * 0.64, d * 0.26, 'steel')
       kit.box(0, h * 0.24, d * 0.14, w * 0.08, h * 0.45, 0.3, 'dark')
@@ -153,6 +212,11 @@ export const interior = {
     })
   }),
   interior_medical: room('interior_medical', ({ w, d, h, variant = 'surgery', tables = 2, rows = 4 }, kit) => {
+    if (variant === 'corridor') {
+      for (const s of [-1, 1]) kit.box(0, 0.4, s * d * 0.3, w * 0.94, 0.06, 0.32, 'cobalt')
+      each(6, (_, f) => kit.box(f * w * 0.9, h * 0.26, -d * 0.37, w * 0.09, h * 0.5, 0.55, 'industrialWater'))
+      return
+    }
     if (['pharmacy', 'dispensing'].includes(variant)) {
       grid(rows, 5, w * 0.85, d * 0.78, (x, z) => {
         kit.box(x, h * 0.28, z, w * 0.125, h * 0.5, 2.5, 'ivory')
@@ -165,7 +229,10 @@ export const interior = {
       return
     }
     if (['ct', 'mri', 'imaging'].includes(variant)) {
-      const r = Math.min(h * 0.35, d * 0.18)
+      const r = Math.min(h * 0.4, d * 0.18)
+      kit.box(0, 0.4, 0, w * 0.46, 0.08, d * 0.7, 'plinth')
+      kit.box(0, r + 0.74, -d * 0.12, 3.45 * r, 2.27 * r, d * 0.17, 'trim')
+      kit.cyl(0, r + 1, -d * 0.04, r * 0.8, r * 0.8, 0.6, 'ink').rotation.x = Math.PI / 2
       const annulus = kit.ring(0, r + 1, -d * 0.05, r, r, r * 0.32, 'ivory')
       annulus.rotation.x = Math.PI / 2
       const trim = kit.ring(0, r + 1, -d * 0.05 + r * 0.29, r * 0.8, r * 0.8, r * 0.073, 'beaconCyan')
@@ -174,10 +241,26 @@ export const interior = {
       kit.box(0, 2.24, d * 0.14, 3.5, 0.48, d * 0.39, 'chalk')
       kit.box(-w * 0.28, h * 0.25, 0, 0.4, h * 0.5, d * 0.76, 'ivory')
       kit.box(-w * 0.28, h * 0.6, 0, 0.3, h * 0.23, d * 0.38, 'glassRoof')
-      desk(kit, -w * 0.38, 0)
+      desk(kit, -w * 0.38, 0, 4, 0, 2.3)
       return
     }
+    if (variant === 'operating') {
+      kit.box(0, h * 0.28, 0, 0.57, h * 0.56, d * 0.94, 'trim')
+      for (const side of [-1, 1]) kit.box(side * w * 0.22, h * 0.28, 0, w * 0.43, h * 0.56, 0.55, 'trim')
+    }
     placeCount(tables, Math.ceil(tables / 2), w * 0.7, d * 0.59, (x, z) => {
+      kit.box(x, 0.41, z, Math.min(w * 0.32, 32), 0.08, d * 0.26, 'plinth')
+      for (const s of [-1, 1]) {
+        kit.box(x + s * 10, 1.72, z - 3, 3.2, 2.57, 5.2, 'ivory')
+        kit.box(x + s * 10, 3.17, z - 3, 3.4, 0.33, 5.36, 'metal')
+        kit.box(x + s * 10, 4.25, z - 4, 2.84, 1.9, 0.32, 'display')
+      }
+      const table = kit.part('treatment bay', x, 0.42, z)
+      table.parent.scale.set(1.83, 1.21, 1.83)
+      operatingTable(table, h)
+    })
+    function operatingTable(kit, h) {
+      const x = 0, z = 0
       kit.cyl(x, 1, z, 0.68, 1.3, 1.6, 'steel')
       kit.box(x, 2, z, 2.8, 0.75, 5.7, 'cobalt')
       kit.box(x, 2.4, z - 1.7, 2.35, 0.32, 1.26, 'ivory')
@@ -197,8 +280,7 @@ export const interior = {
         ),
       )
       kit.box(x - 2.6, 2.5, z - 1, 1.28, 1.1, 0.25, 'display')
-    })
-    if (variant === 'corridor') kit.box(0, h * 0.21, 0, w * 0.78, h * 0.42, 0.45, 'glassRoof')
+    }
   }),
   interior_metro: room('interior_metro', ({ w, d, h }, kit) => {
     for (const side of [-1, 1]) {
@@ -248,6 +330,7 @@ export const interior = {
       })
   }),
   interior_command: room('interior_command', ({ w, d, h, screens = 12, desks = 10 }, kit) => {
+    kit.box(0, 0.39, d * 0.08, w * 0.94, 0.06, d * 0.76, 'carpet')
     const cols = Math.ceil(screens / 2)
     const banks = new Map()
     each(screens, (index) => {
@@ -280,8 +363,9 @@ export const interior = {
         kit,
         x,
         z + d * 0.15 + (x / w) ** 2 * d * 0.4,
-        Math.min(7, (w * 0.65) / Math.ceil(desks / 3)),
+        5.2,
         (x / w) * 0.69,
+        Math.min(2.9, w * 0.118 / Math.ceil(desks / 3), d * 0.044),
       ),
     )
   }),

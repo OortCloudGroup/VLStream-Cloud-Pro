@@ -1,93 +1,45 @@
 import * as THREE from 'three'
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
-import { getBimTemplateById } from '../bimTemplateCatalog.mjs'
+import { BIM_THEMES, getBimTemplateById } from '../bimTemplateCatalog.mjs'
 import { createMaterialLibrary } from './materials.js'
 import { buildSceneFromTemplate } from './sceneBuilder.js'
+import { createWorldAtmosphere } from './environment.js'
+import { applyLighting, configureSun, measureOverview } from './siteView.js'
 
-const WIDTH = 360, HEIGHT = 216
-const sunDir = new THREE.Vector3(65, 90, 45).normalize()
+const WIDTH = 480, HEIGHT = 288
 const keyFor = (id, theme = 'night') => `${id}:${theme}`
 const nextFrame = callback => typeof requestAnimationFrame === 'function'
   ? requestAnimationFrame(callback) : setTimeout(callback, 0)
 
 function createStage(renderer) {
-  const scene = new THREE.Scene()
-  const hemi = new THREE.HemisphereLight('#e0f1ff', '#8a94aa', 0.98)
-  const sun = new THREE.DirectionalLight(), rim = new THREE.DirectionalLight()
-  sun.position.copy(sunDir).multiplyScalar(120); rim.position.set(-60, 45, -30)
-  scene.fog = new THREE.FogExp2(0, 0.00065)
-  const uniforms = { topColor: { value: new THREE.Color() }, horizon: { value: new THREE.Color() } }
-  const sky = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-    uniforms, depthWrite: false, depthTest: false, toneMapped: false,
-    vertexShader: 'varying float altitude; void main(){altitude=uv.y;gl_Position=vec4(position.xy,1.,1.);}',
-    fragmentShader: `uniform vec3 topColor,horizon; varying float altitude;
-      void main(){gl_FragColor=vec4(mix(horizon,topColor,smoothstep(0.15,1.,altitude)),1.);
-      #include <colorspace_fragment>
-      }`,
-  }))
-  sky.frustumCulled = false; sky.renderOrder = -100
-  scene.add(sky, hemi, sun, rim)
-  let environment
-  function dispose() {
-    sky.geometry.dispose(); sky.material.dispose(); environment?.dispose()
+  const scene = new THREE.Scene(), hemi = new THREE.HemisphereLight(), sun = new THREE.DirectionalLight()
+  const sky = createWorldAtmosphere({ scene, renderer, quality: 'low' })
+  configureSun(sun, 1024)
+  if (renderer.shadowMap) {
+    renderer.shadowMap.enabled = true
+    renderer.shadowMap.type = THREE.PCFShadowMap
   }
-  try {
-    if (renderer.isWebGLRenderer) {
-      const room = new RoomEnvironment()
-      let generator
-      try {
-        generator = new THREE.PMREMGenerator(renderer)
-        environment = generator.fromScene(room)
-        scene.environment = environment.texture
-      } finally { room.dispose(); generator?.dispose() }
-    }
-    return { scene, dispose, setTheme(theme) {
-      const night = theme === 'night'
-      uniforms.topColor.value.set(night ? '#081c46' : '#63a7e3')
-      uniforms.horizon.value.set(night ? '#234879' : '#dceefb')
-      scene.fog.color.copy(uniforms.horizon.value)
-      sun.color.set(night ? '#a8ccff' : '#fff7e6'); sun.intensity = night ? 1.4 : 1.65
-      rim.color.set(night ? '#38bdf8' : '#eaf4ff'); rim.intensity = night ? 0.6 : 0.35
-      scene.environmentIntensity = night ? 1.2 : 1
-      renderer.toneMappingExposure = night ? 1.38 : 1.08
-    } }
-  } catch (error) { dispose(); throw error }
+  scene.add(hemi, sun)
+  return {
+    scene,
+    whenReady: sky.whenReady,
+    dispose() { sky.dispose(); sun.shadow.dispose() },
+    setTheme(theme, indoor) {
+      const palette = BIM_THEMES[theme]
+      sky.setTheme(theme)
+      sky.paint(palette)
+      sun.position.copy(sky.sunDir).multiplyScalar(420)
+      applyLighting(scene, renderer, hemi, sun, palette, indoor)
+      return sky.sunDir
+    },
+  }
 }
 
-function heroCamera(site, inspection) {
-  const camera = new THREE.PerspectiveCamera(34, WIDTH / HEIGHT, 0.1, 3000)
-  const direction = new THREE.Vector3().setFromSphericalCoords(1, inspection ? 0.94 : Math.PI / 3, THREE.MathUtils.degToRad(inspection ? 24 : 38))
-  camera.position.copy(direction); camera.lookAt(0, 0, 0); camera.updateMatrixWorld()
-  const box = new THREE.Box3(), toView = new THREE.Matrix4(), projected = []
-  function collect(node) {
-    if (!node.geometry || node.material?.visible === false || (Array.isArray(node.material) && !node.material.some(mat => mat.visible))) return
-    const source = node.isInstancedMesh ? node : node.geometry
-    if (!source.boundingBox) source.computeBoundingBox()
-    if (source.boundingBox.isEmpty()) return
-    toView.multiplyMatrices(camera.matrixWorldInverse, node.matrixWorld)
-    const bounds = source.boundingBox.clone().applyMatrix4(toView)
-    if (inspection && !node.isInstancedMesh) {
-      const point = new THREE.Vector3(), vertices = source.attributes.position
-      bounds.makeEmpty()
-      for (let index = 0; index < vertices.count; index++) {
-        bounds.expandByPoint(point.fromBufferAttribute(vertices, index).applyMatrix4(toView))
-      }
-    }
-    box.union(bounds); projected.push(bounds)
-  }
-  for (const model of site.models ?? []) model.traverseVisible(collect)
-  if (box.isEmpty()) site.root.traverseVisible(collect)
-  if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(1, 1, 1))
-  const center = box.getCenter(new THREE.Vector3()), slope = Math.tan(THREE.MathUtils.degToRad(17)) * (inspection ? 0.97 : 0.78)
-  let distance = 1
-  for (const { min, max } of projected) {
-    distance = Math.max(distance, max.z - center.z + Math.max(
-      (center.x - min.x) / camera.aspect, (max.x - center.x) / camera.aspect,
-      center.y - min.y, max.y - center.y) / slope)
-  }
-  center.applyMatrix4(camera.matrixWorld)
-  camera.position.copy(center).addScaledVector(direction, distance)
-  camera.far = Math.max(3000, distance * 5); camera.updateProjectionMatrix(); camera.updateMatrixWorld()
+function heroCamera(site) {
+  const camera = new THREE.PerspectiveCamera(34, WIDTH / HEIGHT, 0.25, 3200)
+  const { position, target } = measureOverview(site)(camera.aspect, camera.fov, true)
+  camera.position.copy(position)
+  camera.lookAt(target)
+  camera.updateMatrixWorld()
   return camera
 }
 
@@ -118,26 +70,33 @@ export function createThumbnailRenderer({ createRenderer = options => new THREE.
       return true
     } catch { unavailable = true; release(); return false }
   }
-  function capture({ id, theme }) {
+  function capture(job) {
+    const { id, theme } = job
     const template = getTemplate(id)
     if (!template || !ready()) return null
-    const scale = template.recipe?.presentation === 'inspection' ? 2 : 1
-    if (renderer.domElement?.width !== WIDTH * scale) renderer.setSize(WIDTH * scale, HEIGHT * scale, false)
     if (!libraries.has(theme)) libraries.set(theme, createMaterialLib(theme))
-    stage.setTheme(theme)
+    const sunDir = stage.setTheme(theme, template.recipe?.mode === 'cutaway')
     const { scene } = stage
-    const site = buildScene(template, { themeId: theme, quality: 'low', lib: libraries.get(theme), sunDir })
-    try {
+    const lib = libraries.get(theme)
+    const site = buildScene(template, { themeId: theme, quality: 'low', lib, sunDir })
+    function draw() {
+      if (pending.get(job.key) !== job || scene !== stage?.scene) return null
       scene.add(site.root)
       for (const animate of site.animators ?? []) animate(0.2, 0.2)
       scene.updateMatrixWorld(true)
-      renderer.render(scene, heroCamera(site, scale === 2))
+      renderer.render(scene, heroCamera(site))
       if (renderer.getContext?.().isContextLost?.()) return null
-      const canvas = renderer.domElement, webp = canvas.toDataURL('image/webp', 0.82)
+      const canvas = renderer.domElement, webp = canvas.toDataURL('image/webp', 0.91)
       return webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/png')
-    } finally {
-      scene.remove(site.root); site.dispose(); renderer?.renderLists?.dispose()
     }
+    function releaseSite() {
+      scene.remove(site.root); site.dispose()
+      if (stage?.scene === scene) renderer?.renderLists?.dispose()
+    }
+    // Don't permanently cache a frame with half-loaded textures on the first visit.
+    const loading = [lib.whenReady?.(), stage.whenReady(theme)].filter(Boolean)
+    if (loading.length) return Promise.all(loading).then(draw).finally(releaseSite)
+    try { return draw() } finally { releaseSite() }
   }
   function schedule() {
     if (scheduled || !queue.length) return
@@ -145,12 +104,18 @@ export function createThumbnailRenderer({ createRenderer = options => new THREE.
     scheduleNext(() => {
       queue.sort((left, right) => right.priority - left.priority || left.time - right.time)
       const job = queue.shift()
-      if (job) {
-        let image = null
-        try { image = capture(job); if (image) cache.set(job.key, image) } catch { /* use landmark fallback */ }
-        pending.delete(job.key); job.resolve(image)
+      function finish(image) {
+        if (job && pending.get(job.key) === job) {
+          if (image) cache.set(job.key, image)
+          pending.delete(job.key); job.resolve(image)
+        }
+        scheduled = false; schedule()
       }
-      scheduled = false; schedule()
+      try {
+        const result = job && capture(job)
+        if (result?.then) result.then(finish, () => finish(null))
+        else finish(result)
+      } catch { finish(null) }
     })
   }
   function renderTemplateThumbnail(id, { theme = 'night', priority = 0 } = {}) {
@@ -166,10 +131,13 @@ export function createThumbnailRenderer({ createRenderer = options => new THREE.
   }
   function cancel(job) { pending.delete(job.key); job.resolve(null) }
   function cancelThumbnail(id, theme) {
-    const index = queue.indexOf(pending.get(keyFor(id, theme)))
-    if (index >= 0) cancel(queue.splice(index, 1)[0])
+    const job = pending.get(keyFor(id, theme))
+    if (!job) return
+    const index = queue.indexOf(job)
+    if (index >= 0) queue.splice(index, 1)
+    cancel(job)
   }
-  function cancelPendingThumbnails() { queue.splice(0).forEach(cancel) }
+  function cancelPendingThumbnails() { queue.length = 0; pending.forEach(cancel) }
   function dispose({ clearCache = true } = {}) {
     cancelPendingThumbnails(); release(); if (clearCache) cache.clear()
   }

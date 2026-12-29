@@ -29,7 +29,7 @@ export function props(type, x, z, columns, rows, spacingX, spacingZ) {
 }
 
 const siteColors = {
-  flat: '#9daf99', hills: '#819663', valley: '#739477', coast: '#dcc99c', river: '#96ac83', mountain: '#829184'
+  flat: '#8fb470', hills: '#92aa68', valley: '#739477', coast: '#dcc99c', river: '#96ac83', mountain: '#829184'
 }
 
 const inspectionIndustries = new Set(['smart-construction', 'smart-water', 'wastewater', 'city-management', 'hazardous-production', 'open-kitchen', 'gas-station'])
@@ -85,16 +85,24 @@ function buildScene(industryId, code, name, hero, heroLabel, accent, config) {
   const inspection = inspectionIndustries.has(industryId)
   const focus = [main.x * 0.16, boundsHeight * 0.29, main.z * 0.16]
   const radius = mode === 'cutaway' ? 182 : 220 + boundsHeight * 0.42
-  const overview = inspection
-    ? { pos: [radius * 0.42, radius * (mode === 'cutaway' ? 0.95 : 0.72), radius], target: focus }
-    : { pos: [distance, distance * (mode === 'cutaway' ? 0.7 : 0.46), distance], target: [target[0], target[1] + (mode === 'cutaway' ? 0 : 3.5), target[2]] }
+  const [azimuth, elevation] = config.angle ?? (mode === 'cutaway' ? [24, 46] :
+    boundsHeight > 65 ? [34, 24] : inspection ? [23, 34] : [29, 29])
+  const yaw = azimuth * Math.PI / 180, pitch = elevation * Math.PI / 180
+  const overview = {
+    fit: true, target: focus,
+    pos: [focus[0] + radius * Math.sin(yaw), focus[1] + radius * Math.tan(pitch), focus[2] + radius * Math.cos(yaw)]
+  }
   return {
     id, industryId, name, hero, heroLabel, accent, mode,
     ...(inspection ? { presentation: 'inspection' } : {}),
     palette: { ground: mode === 'cutaway' ? '#c5cbd0' : siteColors[terrain], accent, glow: accent, buildingTint: config.tint ?? accent },
     terrain: { type: terrain, elevationSeed: [...id].reduce((seed, char) => (seed * 31 + char.charCodeAt(0)) >>> 0, 7), water: waters, ...(config.hydrology ? {hydrology:config.hydrology} : {}) },
     ...(config.scenery ? {scenery:config.scenery} : {}),
-    roads, entities, props: dressing, levels, zones,
+    // Keep the original indices for saved scene patches. Additional roads or
+    // props placed by an editor remain visible in a cutaway.
+    roads: mode === 'cutaway' && main.type !== 'interior_garage'
+      ? roads.map(segment => ({ ...segment, exteriorOnly: true })) : roads,
+    entities, props: mode === 'cutaway' ? dressing.map(prop => ({ ...prop, exteriorOnly: true })) : dressing, levels, zones,
     dynamics: [...new Set([...dynamics, ...(roads.some(segment => segment.traffic) ? ['traffic'] : [])])],
     camera: {
       overview: config.overview ?? overview,
@@ -106,6 +114,7 @@ function buildScene(industryId, code, name, hero, heroLabel, accent, config) {
 
 export const SCENE_RECIPES = [
   buildScene('smart-park', '01', '总部科技园', 'glass-tower-fountain-plaza', '错落玻璃塔群与中轴喷泉', '#249cc9', {
+    angle: [32, 23],
     terrain: 'flat', tint: '#c9ddea', strata: [['广场', 0], ['办公', 8], ['塔冠', 46]],
     entities: [
       entity('glass_tower', '总部主塔', -55, -28, 48, 44, 92, { taper: 0.76, helipad:true }),
@@ -113,8 +122,9 @@ export const SCENE_RECIPES = [
       entity('glass_tower', '创业塔', 89, 32, 31, 33, 48),
       entity('fountain_plaza', '入口喷泉广场', 0, 43, 65, 38, 2, {jetHeight:7.2})
     ],
-    roads: [...road(9,true,[-180,82],[150,82]), ...road(6,false,[-44,82],[-44,15],[32,15],[32,-77])],
-    props: [props('trees', -140, -78, 2, 8, 18, 18), {...props('trees',-37,29,2,4,74,11),variant:'uplight'}, props('streetLights', -105, 75, 8, 1, 30, 0)], dynamics: ['water-ripple', 'traffic'], waters: [{...water('pool', 0, 43, 22, 18), carveOnly:true}]
+    roads: [...road(9,true,[-180,82],[150,82]), ...road(6,false,[-44,82],[-44,15],[32,15],[32,-77]),
+      ...road(6, false, [-44,15], [-103,15], [-103,-77], [32,-77])],
+    props: [props('trees', -91, -44, 1, 4, 0, 14), {...props('trees',-37,29,2,4,74,11),variant:'uplight'}, props('streetLights', -105, 75, 8, 1, 30, 0)], dynamics: ['water-ripple', 'traffic'], waters: [{...water('pool', 0, 43, 22, 18), carveOnly:true}]
   }),
   buildScene('smart-park', '02', '研发双子楼', 'skybridge-sunken-court', '空中连廊双塔与下沉庭院', '#557ec4', {
     terrain: 'flat', tint: '#cbd5df', strata: [['下沉广场', -4], ['大堂', 0], ['连廊', 35]],
@@ -186,6 +196,7 @@ export const SCENE_RECIPES = [
     props: [props('fence', -155, -85, 22, 1, 14, 0), props('fence', 157, -85, 1, 12, 0, 14), props('containers', -128, -57, 3, 4, 15, 12)], dynamics: ['traffic']
   }),
   buildScene('smart-park', '09', '新能源示范园', 'wind-solar-charging-yard', '屋顶光伏双风机与充电车棚', '#669e3e', {
+    angle: [-18, 23],
     terrain: 'hills', tint: '#ddd5c3', strata: [['车棚', 0], ['设备层', 5], ['光伏屋面', 12]],
     entities: [
       entity('slab_building', '示范楼', -47, -24, 106, 45, 12),
@@ -194,8 +205,17 @@ export const SCENE_RECIPES = [
       entity('wind_turbine', '东风机', 118, -48, 31, 31, 65),
       entity('toll_canopy', '充电车棚', 62, 40, 67, 24, 7, { chargers: 8 })
     ],
-    roads: [...road(8, true, [-148, 78], [86, 78], [97, 48])],
-    props: [props('cars', 36, 40, 5, 1, 12, 0)], dynamics: ['wind-turbine', 'traffic']
+    roads: [
+      ...road(8, true, [-185, 78], [97, 78], [97, 19]),
+      ...road(6, false, [97, 19], [-113, 19], [-113, 78]),
+      ...road(6, false, [97, 19], [97, -48], [111, -48]),
+      ...road(7, false, [22, 78], [22, 19]),
+      ...road(5, false, [-113, 42], [-122, 42])
+    ],
+    props: [{
+      type: 'cars', count: 5, area: { x: 62, z: 49, w: 64, d: 6 },
+      items: [0, 1, 3, 5, 7].map(i => ({ x: 62 + (i - 3.5) * 67 / 8, y: 0.26, z: 49.1, rot: Math.PI / 2 }))
+    }], dynamics: ['wind-turbine', 'traffic']
   }),
   buildScene('smart-park', '10', '软件园中庭', 'atrium-ring-campus', '环形办公楼与玻璃中庭顶', '#537ebe', {
     terrain: 'flat', tint: '#d2d7d8', strata: [['中庭', 0], ['办公环廊', 7], ['采光顶', 23]],
@@ -232,7 +252,7 @@ export const SCENE_RECIPES = [
     entities: [
       entity('interior_office', '开放办公区', -24, 0, 142, 86, 13, { desks: 30, variant: 'islands' }),
       entity('interior_office', '玻璃会议室', 80, -18, 48, 43, 10, { variant: 'meeting' }),
-      entity('podium_hall', '共享茶歇台', 77, 36, 42, 26, 4)
+      entity('podium_hall', '共享茶歇台', 77, 36, 42, 26, 4, { variant: 'pantry' })
     ],
     roads: [...road(4, false, [-110, 60], [72, 60], [119, 38])],
     props: [props('trees', -122, -48, 1, 5, 0, 20)], dynamics: []
@@ -1142,6 +1162,7 @@ export const SCENE_RECIPES = [
     dynamics: ['barn-fan', 'traffic', 'water-ripple']
   }),
   buildScene('smart-agri', '02', '河蟹生态养殖塘', 'crab-pond-aerator-net', '网格蟹塘增氧机与防逃围网', '#418b78', {
+    angle: [22, 47],
     terrain: 'flat', tint: '#c8dfd1', strata: [['塘面', 0], ['围网巡检层', 2], ['管理层', 5]],
     entities: [
       entity('crab_pond_grid', '生态蟹塘土堤与水草', -28, -10, 208, 126, 2, { rows: 2, columns: 3, aquaticGrass: true }),
@@ -1153,7 +1174,7 @@ export const SCENE_RECIPES = [
     ],
     roads: [...road(6, false, [160, 94], [91, 73], [91, -82], [-140, -82])],
     waters: [{...water('lake', -28, -10, 204, 122),carveOnly:true}], props: [props('boats', 21, -46, 2, 1, 15, 0)],
-    dynamics: ['paddle-aerator', 'water-ripple']
+    dynamics: ['paddle-aerator', 'water-ripple', 'pond-inspection', 'mitten-crab']
   }),
   buildScene('smart-agri', '03', '奶牛牧场', 'dairy-rotary-parlor', '散栏牛舍与转盘挤奶厅', '#b5a16a', {
     terrain: 'flat', tint: '#e2d8b9', strata: [['散栏饲养区', 0], ['挤奶设备层', 5], ['精料塔顶层', 15]],

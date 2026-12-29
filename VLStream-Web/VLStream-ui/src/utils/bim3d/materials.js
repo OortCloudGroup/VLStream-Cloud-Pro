@@ -2,6 +2,28 @@ import * as THREE from 'three'
 
 export const waterColors = { day: '#175461', night: '#0a2234', blueprint: '#194b83' }
 
+// The same patch of shallows must stay clear as reflections switch on and off.
+export function applyShallows(shader) {
+  const caustics = shader.uniforms.time ? `
+    vec2 p = vShoal * 10. + vec2(time * 0.53, -time * 0.27);
+    p += 1.6 * sin(p.yx * 0.77 + time * 0.65 + cos(p * 0.54));
+    float beams = abs(sin(p.x + p.y) + 0.8 * cos(p.y - p.x) + 0.57 * sin(1.6 * p.y + time));
+    float light = (1. - smoothstep(0., 0.39, beams)) * (1. - shoalDepth);
+    gl_FragColor.rgb += (light * 0.46 + 0.028) * sunColor * vec3(0.95, 0.91, 0.64);
+    gl_FragColor.a += 0.11 * light;
+  ` : ''
+  shader.vertexShader = 'attribute vec2 shoal; varying vec2 vShoal;\n' +
+    shader.vertexShader.replace('void main() {', 'void main() {\n vShoal = shoal;')
+  shader.fragmentShader = 'varying vec2 vShoal;\n' +
+    shader.fragmentShader.replace('#include <tonemapping_fragment>', `
+      vec2 bank = vShoal + 0.14 * sin(3.4 * vShoal.yx + vShoal.xy);
+      float shoalDepth = smoothstep(1.20, 3.02, length(bank));
+      gl_FragColor.a *= mix(0.28, 1.0, shoalDepth);
+      ${caustics}
+      #include <tonemapping_fragment>
+    `)
+}
+
 export function assetBase() {
   const base = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/bus/vls-ui/'
   return base.endsWith('/') ? base : `${base}/`
@@ -16,15 +38,16 @@ export function loadOfflineTexture(path, onReady, onFailure) {
     entry = {}
     offline.set(url, entry)
     entry.pending = new THREE.TextureLoader().loadAsync(url).then(texture => {
-      texture.wrapS = texture.wrapT = THREE.RepeatWrapping
-      texture.colorSpace = path.endsWith('/diff.jpg') ? THREE.SRGBColorSpace : THREE.NoColorSpace
+      texture.wrapS = texture.wrapT = path === 'broadleaf.webp' ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping
+      if (['meadow.webp', 'pond-gravel.webp', 'rice-paddies.webp'].includes(path)) texture.wrapS = texture.wrapT = THREE.MirroredRepeatWrapping
+      texture.colorSpace = /diff\.jpg$|\.webp$/.test(path) ? THREE.SRGBColorSpace : THREE.NoColorSpace
       texture.anisotropy = 8
       entry.texture = texture
       return texture
     }).catch(() => { offline.delete(url); return null })
   }
   if (entry.texture) onReady(entry.texture)
-  else entry.pending.then(texture => texture ? onReady(texture) : onFailure?.())
+  else return entry.pending.then(texture => texture ? onReady(texture) : onFailure?.())
 }
 
 function solidPixel() {
@@ -71,30 +94,50 @@ function atlas(width, height, paint) {
 
 function windows(lights = 0) {
   return atlas(1024, 512, (brush, rect, random) => {
-    rect(lights ? '#02050a' : '#253d51', 0, 0, 1024, 512)
+    rect(lights ? '#010407' : '#29475a', 0, 0, 1024, 512)
     for (let skip = 0; skip < lights * 17; skip++) random()
     for (let row = 0; row < 8; row++) {
-      const y = row * 64, lit = random() > 0.32, warm = random() > 0.25
-      const band = brush.createLinearGradient(0, y, 18, y + 64)
-      band.addColorStop(0, lights ? '#171d25' : '#98b5c4')
-      band.addColorStop(0.46, lights ? '#131925' : '#56788e')
-      band.addColorStop(1, lights ? '#050910' : '#243f56')
-      if (!lights || lit) rect(band, 0, y + 2, 1024, 54)
-      if (lights && lit) {
-        const start = 64 * Math.floor(random() * 4), span = 640 + 64 * Math.floor(random() * 6)
-        rect(warm ? '#8e724e' : '#697e8d', start, y + 7, span, 13)
-        rect(warm ? '#ffcf7a' : '#d8ecff', start, y + 8, span, 5)
-      }
-      rect(lights ? '#080d13' : '#8296a0', 0, y + 55, 1024, 4)
+      const y = row * 64
+      let lit, warm
       for (let col = 0; col < 16; col++) {
-        rect(lights ? '#060a11' : '#263d4b', col * 64, y, 4, 64)
-        if (!lights) rect('#9eafb4', col * 64 + 4, y, 2, 58)
+        if (!col || random() < 0.43) { lit = random() < 0.54; warm = random() < 0.7 }
+        const x = col * 64
+        if (lights && !lit) continue
+        const pane = brush.createLinearGradient(0, y, 12, y + 54)
+        pane.addColorStop(0, lights ? warm ? '#eece98' : '#b1d9ef' : '#a5c8de')
+        pane.addColorStop(0.35, lights ? warm ? '#ba885c' : '#7798af' : '#638ca6')
+        pane.addColorStop(1, lights ? '#21222c' : '#385366')
+        rect(pane, x + 2, y + 2, 60, 51)
+        rect(lights ? warm ? '#fff0c9' : '#e4f7ff' : '#bed2dc', x + 6, y + 6, 48, lights ? 3 : 1)
+        rect(lights ? '#1b2127' : '#35576c', x + 31, y, 2, 54)
+        if (!lights) {
+          rect('#b1c5cf', x, y, 1.5, 64)
+          rect('#748e9f', x, y + 54, 64, 2)
+        }
+        // Roller blinds, worktops and irregular reflected panes break the repeated grid.
+        if (random() < 0.36) rect(lights ? '#624f42' : '#849ba8', x + 3, y + 2, 58, 6 + random() * 24)
+        rect('rgba(10,22,34,0.52)', x + random() * 36, y + 34, 18, 18)
+        rect('rgba(12,30,42,0.45)', x + 2, y + 45, 60, 4)
+        rect('rgba(8,27,48,' + random() * 0.42 + ')', x + 2, y + 2, 60, 50)
       }
     }
   })
 }
 
 const finishes = {
+  contact(brush, rect) {
+    const falloff = brush.createRadialGradient?.(64, 64, 0, 64, 64, 64)
+    if (!falloff) return
+    falloff.addColorStop(0, '#101d28')
+    falloff.addColorStop(0.52, 'rgba(14,29,38,.6)')
+    falloff.addColorStop(1, 'rgba(14,29,38,0)')
+    rect(falloff, 0, 0, 128, 128)
+  },
+  timber(brush, rect, random) {
+    rect('#c28f62', 0, 0, 128, 128)
+    for (let i = 0; i < 240; i++) rect(i % 2 ? '#a4755055' : '#eec99550', random() * 128, random() * 128, 60, 1)
+    for (let y = 0; y < 128; y += 16) rect('#906044', 0, y, 128, 1)
+  },
   rackGrille(brush, rect) {
     rect('#354550', 0, 0, 128, 128)
     for (let row = 0; row < 24; row++) for (let col = 0; col < 18; col++)
@@ -153,12 +196,18 @@ const finishes = {
     for (let index = 0; index < 3200; index++)
       rect(index % 2 ? '#525b60' : '#727a7d', random() * 128, random() * 128, 1, 1)
   },
-  tile(brush, rect) {
-    rect('#aebdc3', 0, 0, 128, 128)
-    for (let index = 0; index < 128; index += 16) {
-      rect('#788c94', index, 0, 1, 128)
-      rect('#81969d', 0, index, 128, 1)
+  tile(brush, rect, random) {
+    rect('#adb2b2', 0, 0, 128, 128)
+    for (let index = 0; index < 128; index += 32) {
+      for (let j = 0; j < 128; j += 32) {
+        const tone = 192 + Math.floor(random() * 12)
+        rect('rgb(' + tone + ',' + (tone + 1) + ',' + (tone - 2) + ')', index, j, 31, 31)
+      }
     }
+  },
+  carpet(brush, rect, random) {
+    rect('#465963', 0, 0, 128, 128)
+    for (let i = 0; i < 2400; i++) rect(i % 2 ? '#516672' : '#3a505f', random() * 128, random() * 128, 4, 1)
   },
   hazard(brush, rect) {
     rect('#f9c54b', 0, 0, 128, 128)
@@ -177,22 +226,25 @@ const finishes = {
       brush.stroke()
     }
   },
-  ripple(brush, rect) {
-    rect('#90c9cd', 0, 0, 128, 128)
-    for (let row = 0; row < 18; row++) {
-      brush.strokeStyle = row % 3 ? '#a6d4d6' : '#cee9e4'
-      brush.beginPath()
-      for (let x = 0; x <= 128; x += 2) {
-        const y = row * 8 + 2.5 * Math.sin((x * Math.PI) / 32 + row)
-        if (x === 0) brush.moveTo(x, y)
-        else brush.lineTo(x, y)
-      }
-      brush.stroke()
+  ripple(brush, rect, random) {
+    rect('#9bb7ba', 0, 0, 128, 128)
+    for (let i = 0; i < 1050; i++) {
+      const tone = i % 7 === 0 ? '#d7e4e4' : i % 3 ? '#accccc' : '#728f96'
+      rect(tone, random() * 128, random() * 128, 1 + random() * 5, 0.74)
     }
   },
 }
 const colors = {
-  cityBlock: '#667f92', studioFloor: '#2c3a50',
+  studioFloor: '#34475a',
+  reeds: '#ffffff',
+  pondGravel: '#ffffff',
+  netRipple: '#d9efef',
+  riceFields: '#bcc6b4',
+  dockBoards: '#ffffff',
+  workwear: '#ffffff',
+  wetShell: '#ffffff',
+  carpet: '#ffffff',
+  contact: '#080f19', foliage: '#e4f2d4', timber: '#ffffff', trim: '#d9dfdf',
   cliff: '#898577', rock: '#bcb2a4', soil: '#836346', paving: '#e0ded6', roof_tile: '#e3cec4',
   rackGrille: '#b4c5d0', bankTurf: '#526c39', boardwalk: '#624936', penstock: '#416951',
   damConcrete: '#8e9288', whitewater: '#d3e8e9', quayOrange: '#e6752c',
@@ -226,6 +278,7 @@ const colors = {
   track: '#ffffff',
   crabPondBottom: '#ffffff',
   water: waterColors.day,
+  pondWater: waterColors.day,
   glassRoof: '#9bd7df',
   greenhouseGlass: '#c0ece1',
   tile: '#e3e9e3',
@@ -243,7 +296,7 @@ const colors = {
 }
 
 export function createMaterialLibrary(themeId = 'night') {
-  const resources = new Set(),
+  const resources = new Set(), loading = new Set(),
     styles = new Map(),
     lines = new Map(),
     outlines = new Set(),
@@ -275,17 +328,16 @@ export function createMaterialLibrary(themeId = 'night') {
   }
   for (const [name, color] of Object.entries(colors)) {
     const glass = /Glass|glassRoof/.test(name),
-      water = name === 'water',
+      water = name === 'water' || name === 'pondWater',
       light = /^(beacon|lamp|display|crownLed|streetPool)/.test(name),
       metallic = /steel|metal|solarPanel|factoryRoof|corrugated/.test(name)
     mats[name] = styled(
       name,
       color,
       {
-        map: name === 'cityBlock' ? glassMap : textures[{ steel: 'corrugated', factoryRoof: 'corrugated', water: 'ripple' }[name] || name] || null,
-        emissiveMap: name === 'cityBlock' ? litMaps[0] : null,
-        metalness: name === 'antiStaticFloor' ? 0.25 : metallic ? 0.54 : glass ? 0.24 : 0.07,
-        roughness: name === 'antiStaticFloor' ? 0.32 : water ? 0.19 : glass ? 0.14 : metallic ? 0.36 : 0.76,
+        map: textures[water ? 'ripple' : { steel: 'corrugated', factoryRoof: 'corrugated' }[name] || name] || null,
+        metalness: name === 'antiStaticFloor' ? 0.25 : metallic ? 0.48 : glass ? 0.24 : 0.04,
+        roughness: name === 'tile' || name === 'antiStaticFloor' ? 0.36 : water ? 0.19 : glass ? 0.14 : metallic ? 0.36 : 0.76,
         transparent: glass || water,
         opacity: glass ? 0.43 : water ? 0.65 : 1,
         bumpMap: water ? textures.ripple : null,
@@ -298,24 +350,57 @@ export function createMaterialLibrary(themeId = 'night') {
       !light && !water,
     )
   }
-  const sets = { concrete: 'concrete', plinth: 'concrete', asphalt: 'asphalt', grass: 'grass', terrain: 'grass',
+  function bind(mat, slot, path) {
+    const task = loadOfflineTexture(path, texture => {
+      const style = styles.get(mat)
+      if (!style) return
+      style[slot] = texture
+      apply(mat, style)
+    })
+    if (task) {
+      loading.add(task)
+      task.finally(() => loading.delete(task))
+    }
+  }
+  const sets = { concrete: 'concrete', plinth: 'concrete', asphalt: 'asphalt', grass: 'grass', terrain: null,
     rock: 'rock', cliff: 'rock', soil: 'soil', earth: 'soil', corrugated: 'corrugated', factoryRoof: 'corrugated',
-    steel: 'corrugated', metal: 'metal', tile: 'paving', paving: 'paving', brick: 'brick', roof_tile: 'roof_tile',
-    bankTurf: 'grass', damConcrete: 'concrete', water: null }
+    steel: 'corrugated', paving: 'paving', brick: 'brick', roof_tile: 'roof_tile',
+    bankTurf: 'grass', damConcrete: 'concrete', water: null, pondWater: null, foliage: null, pondGravel: null, dockBoards: null, riceFields: null }
   for (const [name, set] of Object.entries(sets)) {
     const mat = mats[name]
     Object.defineProperty(mats, name, { enumerable: true, configurable: true, get() {
       Object.defineProperty(mats, name, { enumerable: true, value: mat })
-      mat.normalScale.setScalar(name === 'cliff' ? 1.05 : name === 'water' ? 0.44 : 0.65)
-      const bind = (slot, path) => loadOfflineTexture(path, texture => {
-        const style = styles.get(mat)
-        if (!style) return
-        style[slot] = texture
-        apply(mat, style)
-      })
+      mat.normalScale.setScalar(name === 'cliff' ? 1.05 : name === 'water' || name === 'pondWater' ? 0.44 : 0.65)
       if (set) {
-        bind('map', `${set}/diff.jpg`); bind('normalMap', `${set}/nor.jpg`); bind('roughnessMap', `${set}/rough.jpg`)
-      } else bind('normalMap', 'waternormals.jpg')
+        bind(mat, 'map', `${set}/diff.jpg`); bind(mat, 'normalMap', `${set}/nor.jpg`); bind(mat, 'roughnessMap', `${set}/rough.jpg`)
+      } else if (name === 'pondGravel') bind(mat, 'map', 'pond-gravel.webp')
+      else if (name === 'dockBoards') bind(mat, 'map', 'dock-boards.webp')
+      else if (name === 'riceFields') bind(mat, 'map', 'rice-paddies.webp')
+      else if (name === 'foliage') bind(mat, 'map', 'broadleaf.webp')
+      else if (name === 'terrain') {
+        bind(mat, 'map', 'meadow.webp')
+        bind(mat, 'normalMap', 'grass/nor.jpg')
+        // The meadow provides broad variations. Sample the grass normals at
+        // the much finer scale of the blades, without changing shared textures.
+        mat.onBeforeCompile = shader => {
+          shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+            #include <map_fragment>
+            #ifdef USE_MAP
+              float luma = dot(diffuseColor.rgb, vec3(0.22, 0.66, 0.12));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(luma), 0.48) * vec3(1.21, 0.9, 1.29);
+            #endif
+          `)
+          shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
+            #include <uv_vertex>
+            #ifdef USE_MAP
+              vMapUv += vec2(0.46, 0.51) + 0.061 * sin(vMapUv.yx * vec2(7.0, 5.0));
+            #endif
+            #ifdef USE_NORMALMAP
+              vNormalMapUv *= 35.0;
+            #endif
+          `)
+        }
+      } else bind(mat, 'normalMap', 'waternormals.jpg')
       return mat
     } })
   }
@@ -329,16 +414,80 @@ export function createMaterialLibrary(themeId = 'night') {
     mat.normalMap = blue ? null : style.normalMap || null
     mat.roughnessMap = blue ? null : style.roughnessMap || null
     mat.emissiveMap = blue ? null : style.lit
-    const daylightGlass = active === 'day' && mat.name === 'curtain wall'
-    mat.transparent = blue || style.transparent || daylightGlass
-    mat.opacity = blue ? (mat.wireframe ? 0.68 : 0.46) : daylightGlass ? 0.91 : style.opacity
+    mat.transparent = blue || style.transparent
+    mat.opacity = blue ? (mat.wireframe ? 0.68 : 0.46) : style.opacity
     mat.depthWrite = !mat.transparent
     mat.emissiveIntensity = blue ? 0 : active === 'day' ? Math.min(0.1, style.glow * 0.06) : style.glow
     mat.emissive.copy(style.emissive)
-    if (mat.name === 'whitewater') { mat.transparent = true; mat.opacity = 0.76; mat.depthWrite = false }
-    if (mat.name === 'water') {
+    if (mat.name === 'riceFields') {
+      mat.onBeforeCompile = shader => {
+        shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
+          #include <uv_vertex>
+          #ifdef USE_MAP
+            vMapUv += vec2(0.53, 0.46);
+          #endif
+        `)
+        shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+          #include <map_fragment>
+          float brightness = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(brightness), 0.30);
+        `)
+      }
+    }
+    if (mat.name === 'foliage') {
+      mat.alphaTest = 0.39
+      mat.side = THREE.FrontSide
+      mat.visible = !!mat.map
+      mat.shadowSide = THREE.FrontSide
+    }
+    if (mat.name === 'reeds' || mat.name === 'wetShell' || mat.name === 'workwear') {
+      mat.vertexColors = true
+      mat.side = THREE.DoubleSide
+    }
+    if (mat.name === 'wetShell' || mat.name === 'workwear') {
+      const wet = mat.name === 'wetShell'
+      mat.roughness = wet ? 0.28 : 0.86
+      // Object-space variation stays attached as the animal/worker moves.
+      mat.defines.GRAIN_SCALE = wet ? '143.0' : '59.0'
+      mat.defines.GRAIN_WEIGHT = wet ? '1.0' : '0.22'
+      mat.onBeforeCompile = shader => {
+        shader.vertexShader = 'varying vec3 vLocal;\n' +
+          shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vLocal = position;')
+        shader.fragmentShader = 'varying vec3 vLocal;\n' +
+          shader.fragmentShader.replace('#include <color_fragment>', `
+            #include <color_fragment>
+            vec3 p = vLocal * GRAIN_SCALE;
+            float grain = dot(sin(p + sin(p.yzx * 2.2)), cos(p.zxy + sin(p * 1.6)));
+            float fleck = dot(sin(7.4 * p), cos(p.yzx * 6.8));
+            diffuseColor.rgb *= clamp(0.91 + (grain * 0.21 + fleck * 0.15) * GRAIN_WEIGHT, 0.33, 1.62);
+          `)
+      }
+    }
+    if (mat.name === 'contact') {
+      mat.transparent = true; mat.depthWrite = false
+      mat.opacity = active === 'night' ? 0.64 : 0.49
+      mat.visible = !blue
+    }
+    if (mat.name === 'whitewater' || mat.name === 'netRipple') {
+      mat.transparent = true
+      mat.opacity = mat.name === 'netRipple' ? 0.42 : 0.76
+      mat.depthWrite = false
+    }
+    if (mat.name === 'water' || mat.name === 'pondWater') {
       mat.color.set(waterColors[active])
       mat.opacity = 0.96
+      // Even without planar reflections, ripples should catch the sky at
+      // grazing angles. This path also runs on low-power GPUs and in previews.
+      if (mat.name === 'pondWater') mat.defines.POND_WATER = 1
+      mat.onBeforeCompile = shader => {
+        if (mat.name === 'pondWater') applyShallows(shader)
+        shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+          float grazing = 1.0 - max(dot(normal, normalize(vViewPosition)), 0.0);
+          float sky = 0.015 + 0.20 * pow(grazing, 3.0);
+          outgoingLight += vec3(0.49, 0.75, 0.84) * sky * clamp(diffuseColor.g * 19.0, 0.24, 1.0);
+          #include <opaque_fragment>
+        `)
+      }
     }
     if (mat.name === 'streetPool') {
       mat.transparent = true; mat.depthWrite = false; mat.blending = THREE.AdditiveBlending
@@ -350,9 +499,10 @@ export function createMaterialLibrary(themeId = 'night') {
       const name = mat.name
       if (style.body) {
         const terrain = /^(terrain|grass|earth|soil|rock|cliff|sand|leaf|leafLight|pitch|crabPondBottom)$/.test(name)
-        mat.color.multiplyScalar(terrain ? 0.46 : 0.62).lerp(new THREE.Color('#233e63'), 0.22)
+        if (terrain) mat.color.multiplyScalar(0.46).lerp(new THREE.Color('#233e63'), 0.22)
+        else mat.color.multiplyScalar(0.86).lerp(new THREE.Color('#325783'), 0.23)
       }
-      if (name === 'water') {
+      if (name === 'water' || name === 'pondWater') {
         mat.emissive.set('#163b53')
         mat.emissiveIntensity = 0.2
       } else if (name === 'marking') {
@@ -366,9 +516,7 @@ export function createMaterialLibrary(themeId = 'night') {
         mat.emissive.set('#bce8dc')
         mat.emissiveIntensity = 0.92
       } else if (name === 'curtain wall') {
-        mat.emissiveIntensity = 1.85
-      } else if (name === 'cityBlock') {
-        mat.emissive.set('#b2c1d0'); mat.emissiveIntensity = 0.2
+        mat.emissiveIntensity = 2.45
       } else if (name === 'crownLed') {
         mat.emissive.set('#4fd1ff'); mat.emissiveIntensity = 2.6
       } else if (name === 'lamp') mat.emissiveIntensity = 3.6
@@ -391,7 +539,7 @@ export function createMaterialLibrary(themeId = 'night') {
     const number = ++serial,
       maps = [glassMap, litMaps[number % litMaps.length]].map((source) => {
         const map = own(source.clone())
-        map.repeat.set(Math.max(0.22, length / 49), Math.max(0.125, height / 26))
+        map.repeat.set(Math.max(1, Math.round(length / 3.4)) / 16, Math.max(1, Math.round(height / 4)) / 8)
         map.offset.set(((number * 7) % 16) / 16, (number % 4) / 4)
         map.needsUpdate = true
         return map
@@ -403,9 +551,9 @@ export function createMaterialLibrary(themeId = 'night') {
         map: maps[0],
         emissive: '#ffffff',
         emissiveMap: maps[1],
-        metalness: 0.43,
-        roughness: 0.18,
-        envMapIntensity: 1.3,
+        metalness: 0.35,
+        roughness: 0.24,
+        envMapIntensity: 0.84,
       },
       0.85,
     )
@@ -460,6 +608,7 @@ export function createMaterialLibrary(themeId = 'night') {
     litMaps,
     facadeMaterial,
     releaseFacade,
+    whenReady: () => loading.size ? Promise.all(loading) : null,
     tintMaterial,
     makeBlueprintOutline,
     updateTheme,

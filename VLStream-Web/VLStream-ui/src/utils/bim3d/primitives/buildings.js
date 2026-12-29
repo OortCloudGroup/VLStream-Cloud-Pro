@@ -7,8 +7,15 @@ function officeWing(floor, roof, inside, x, z, width, depth, height, tint, finis
   for (const sign of [-1, 1]) {
     roof.box(x, height / 2, z + sign * (depth / 2 - 0.2), width, height, 0.36, wall)
     roof.box(x + sign * (width / 2 - 0.2), height / 2, z, 0.36, height, depth, end)
+    if (!finish) {
+      // Extruded sun fins at bay boundaries catch the light even at a grazing angle.
+      each(Math.max(1, Math.round(width / 4.6)), (_, p) =>
+        roof.box(x + p * width, height / 2, z + sign * depth / 2, 0.21, height, 0.72, 'trim'))
+      each(Math.max(1, Math.round(depth / 4.6)), (_, p) =>
+        roof.box(x + sign * width / 2, height / 2, z + p * depth, 0.72, height, 0.21, 'trim'))
+    }
   }
-  roof.box(x, height - 0.2, z, width + 0.45, 0.4, depth + 0.45, 'concrete')
+  roof.box(x, height - 0.2, z, width + 0.45, 0.4, depth + 0.45, 'tile')
   const bands = Math.max(1, Math.round(height / 4))
   each(bands, (index) => {
     if (index)
@@ -47,15 +54,45 @@ function building(name, draw) {
   return definePrimitive(name, draw, { building: true, storeyed: true })
 }
 
+function openAtrium(p, floor) {
+  const { w, d, floorHeight: h } = p
+  if (p.first) {
+    floor.box(0, 0.16, 0, w, 0.32, d, 'tile')
+    floor.box(-w * 0.23, 0.37, 0, w * 0.27, 0.1, d * 0.4, 'carpet')
+    floor.box(-w * 0.23, 1.58, -d * 0.08, w * 0.19, 2.45, 3.6, 'timber')
+    floor.box(-w * 0.23, 2.89, -d * 0.08, w * 0.2, 0.32, 4, 'trim')
+    each(4, (_, f) => {
+      floor.box(-w * 0.23 + f * w * 0.17, 3.51, -d * 0.08, 2, 1.13, 0.4, 'display')
+      floor.box(-w * 0.23 + f * w * 0.2, 0.95, d * 0.11, w * 0.045, 1.24, d * 0.044, 'cobalt')
+    })
+  } else {
+    floor.box(0, 0, -d * 0.403, w, 0.66, d * 0.17, 'tile')
+    floor.box(0, 1.06, -d * 0.318, w * 0.78, 1.6, 0.25, 'glassRoof')
+    floor.box(0, 1.93, -d * 0.318, w * 0.78, 0.15, 0.26, 'metal')
+    for (const s of [-1, 1]) {
+      floor.box(s * w * 0.445, 0, 0, w * 0.11, 0.66, d * 0.64, 'tile')
+      floor.box(s * w * 0.39, 1.06, 0, 0.24, 1.6, d * 0.64, 'glassRoof')
+      floor.box(s * w * 0.39, 1.93, 0, 0.24, 0.15, d * 0.64, 'metal')
+    }
+  }
+  floor.box(0, h / 2, -d * 0.49, w, h, 0.48, floor.facade(w, h, p.tint))
+  each(12, (_, f) => floor.box(f * w, h / 2, -d * 0.48, 0.39, h, 0.67, 'trim'))
+  for (const side of [-1, 1]) each(5, (_, f) => {
+    floor.cyl(side * w * 0.45, h / 2, f * d * 0.77, 0.84, 0.92, h, 'trim')
+  })
+}
+
 function towerFront(kit, x, width, depth, height, entry) {
   for (const side of [-1,1]) for (const end of [-1,1])
     kit.box(x+side*width*0.499,height/2,end*depth*0.499,0.31,height,0.34,'crownLed')
   if (!entry) return
   const front=depth*0.5, clear=Math.min(6.2,height*0.8)
   kit.box(x,clear/2,front+0.5,width*0.62,clear,1.5,'glassRoof')
-  kit.box(x,clear,front+1.5,width*0.70,0.32,3.2,'glassRoof')
-  kit.box(x,clear-0.12,front+3,width*0.70,0.19,0.14,'metal')
-  each(5,(_,pos)=>kit.cyl(x+pos*width*0.75,clear/2,front+2.8,0.15,0.22,clear,'metal'))
+  kit.box(x,0.12,front+1.7,width*0.76,0.24,4.8,'paving')
+  kit.box(x,clear,front+1.9,width*0.70,0.34,4,'trim')
+  kit.box(x,clear-0.24,front+3.6,width*0.68,0.10,0.14,'lamp')
+  each(8,(_,pos)=>kit.box(x+pos*width*0.68,clear/2,front+1.26,0.15,clear,0.25,'dark'))
+  for (const sign of [-1,1]) kit.box(x+sign*width*0.31,clear/2,front+3.45,0.37,clear,0.46,'trim')
 }
 
 export const buildings = {
@@ -85,8 +122,18 @@ export const buildings = {
         for (const side of [-1,1]) roof.box(center+side*radius*0.33,top,0,0.5,0.15,radius,'marking')
         roof.box(center,top,0,radius*0.66,0.15,0.5,'marking')
       }
-      roof.box(0, p.floorHeight + 0.75, 0, size * 0.44, 1.5, p.d * 0.27, 'steel')
-      each(3, (_, frac) => roof.cyl(frac * size * 0.34, p.floorHeight + 1.65, 0, 1.2, 1.4, 0.5, 'dark'))
+      const mechanical = roof.part('rooftop plant', p.helipad ? size * 0.18 : 0, p.floorHeight, 0)
+      mechanical.box(0, 1.1, 0, size * 0.48, 2.2, p.d * 0.31, 'steel')
+      for (const side of [-1, 1]) each(5, (i) => {
+        mechanical.box(0, i * 0.44 + 0.32, side * p.d * 0.157, size * 0.49, 0.16, 0.25, 'trim')
+        mechanical.box(side * size * 0.243, i * 0.44 + 0.32, 0, 0.25, 0.16, p.d * 0.31, 'trim')
+      })
+      each(3, (_, frac) => {
+        const x = frac * size * 0.45, r = Math.min(size * 0.06, p.d * 0.09)
+        mechanical.box(x, 2.55, 0, r * 2.35, 0.7, r * 2.3, 'trim')
+        mechanical.cyl(x, 2.97, 0, r, r, 0.17, 'dark', 20)
+        mechanical.cyl(x, 3.06, 0, r * 0.26, r * 0.26, 0.19, 'metal')
+      })
       if (p.spire || p.variant !== 'cube') {
         roof.cyl(0, p.floorHeight + p.h * 0.035, 0, 0.14, 0.5, p.h * 0.07, 'metal')
         roof.beacon(0, p.floorHeight + p.h * 0.07, 0)
@@ -144,6 +191,25 @@ export const buildings = {
       )
   }),
   podium_hall: building('podium_hall', (p, floor, roof, inside) => {
+    if (floor.ctx.surroundingKind === 'studio' && p.voidRatio) return openAtrium(p, floor)
+    if (p.variant === 'pantry') {
+      const { w, d, h } = p
+      floor.box(0, 0.16, 0, w, 0.32, d, 'timber')
+      floor.box(0, h * 0.5, -d * 0.48, w, h, 0.58, 'trim')
+      floor.box(0, 1.23, -d * 0.39, w * 0.92, 2, d * 0.17, 'dark')
+      floor.box(0, 2.31, -d * 0.39, w * 0.93, 0.21, d * 0.18, 'ivory')
+      for (const s of [-1, 1]) {
+        floor.box(s * w * 0.31, 3.1, -d * 0.4, 2.9, 1.6, 2.6, 'steel')
+        floor.box(s * w * 0.31, 3.1, -d * 0.35, 2.12, 1.18, 0.13, 'ink')
+      }
+      each(3, (_, f) => {
+        const x = f * w * 0.89
+        floor.cyl(x, 1.18, 2.6, 0.35, 0.76, 1.8, 'metal')
+        floor.cyl(x, 2.14, 2.6, 3.04, 3.04, 0.23, 'ivory')
+        each(4, (i) => floor.cyl(x + 4.3 * Math.cos(i * TAU / 4), 1, 2.6 + 4.3 * Math.sin(i * TAU / 4), 1.23, 1.13, 1.37, 'cobalt'))
+      })
+      return
+    }
     const height = p.floorHeight,
       depth = p.d * (1 - (p.voidRatio || 0.25) * 0.5)
     if (p.variant === 'crescent') {

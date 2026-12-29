@@ -1,11 +1,12 @@
 import * as THREE from 'three'
 import { Kit, group, batch, each } from './core.js'
+import { treeGeometry } from '../vegetation.js'
 
-export function vehicle(kit, kind = 'cars') {
+export function vehicle(kit, kind = 'cars', bodyColor = 'ivory') {
   const long = kind === 'buses' ? 9 : kind === 'parkedTrucks' || kind === 'fireTrucks' ? 8 : 4.5,
     wide = kind === 'cars' ? 2 : 2.5,
     paint =
-      kind === 'fireTrucks' ? 'fire' : kind === 'buses' ? 'cobalt' : kind === 'parkedTrucks' ? 'steam' : 'ivory'
+      kind === 'fireTrucks' ? 'fire' : kind === 'buses' ? 'cobalt' : kind === 'parkedTrucks' ? 'steam' : bodyColor
   kit.box(0, 0.66, 0, long, 0.65, wide, paint)
   kit.box(long * 0.05, 1.28, 0, long * 0.67, 0.75, wide * 0.88, 'dark')
   kit.box(long * 0.04, 1.69, 0, long * 0.64, 0.17, wide * 0.89, paint)
@@ -36,11 +37,8 @@ export function tree(kit, variant) {
     }
     return
   }
-  kit.cyl(0, 2.2, 0, 0.25, 0.46, 4.4, 'wood')
-  for(const [x,y,z,r,h,finish] of [[-1.3,4.5,0.35,2.1,1.7,'leaf'],[1.25,4.95,-0.5,2.2,1.9,'leaf'],[-0.5,6.1,-0.45,2.17,1.95,'leafLight'],[0.8,5.7,1.25,1.54,1.6,'leafLight']]) {
-    const crown=kit.mesh(new THREE.IcosahedronGeometry(1,1),finish,x,y,z)
-    crown.scale.set(r,h,r*0.91); crown.rotation.y=y*0.9
-  }
+  kit.mesh(treeGeometry(), 'foliage').scale.set(8.4, 9.5, 8.4)
+  kit.mesh(new THREE.PlaneGeometry(11, 11).rotateX(-Math.PI / 2), 'contact', 0, 0.08, 0)
   if(variant==='uplight') kit.mesh(new THREE.PlaneGeometry(7,7).rotateX(-Math.PI/2),'streetPool',0,0.16,0)
 }
 export function aircraft(kit) {
@@ -176,7 +174,7 @@ export function buildProps(spec, ctx) {
   const transform = new THREE.Object3D()
   for (const part of prototype.children) {
     const instances = new THREE.InstancedMesh(part.geometry, part.material, items.length)
-    instances.castShadow = instances.receiveShadow = part.material.name !== 'streetPool'
+    instances.castShadow = instances.receiveShadow = !['streetPool', 'contact'].includes(part.material.name)
     items.forEach((item, index) => {
       const terrainY=spec.type==='trees' ? ctx.siteElevation?.(item.x,item.z) ?? 0 : 0
       transform.position.set(item.x, item.y ?? item.baseY ?? terrainY, item.z)
@@ -184,6 +182,9 @@ export function buildProps(spec, ctx) {
       transform.scale.setScalar(item.scale ?? (spec.type==='trees'?0.87+0.22*(0.5+0.5*Math.sin(index*4.32)):1))
       transform.updateMatrix()
       instances.setMatrixAt(index, transform.matrix)
+      if (spec.type === 'cars' && part.material.name === 'ivory') {
+        instances.setColorAt(index, new THREE.Color(['#ffffff', '#91a1b7', '#396687', '#813e32', '#e5e6ed'][index % 5]))
+      }
     })
     instances.instanceMatrix.needsUpdate = true
     instances.computeBoundingSphere()

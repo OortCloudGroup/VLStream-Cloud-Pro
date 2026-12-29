@@ -18,6 +18,24 @@ export function frameHall(kit, width, depth, height, bays = 8, wall = 'corrugate
     each(bays + 1, (index) =>
       kit.box((index / bays - 0.5) * width, height / 2, sign * depth * 0.49, 0.5, height, 0.7, 'steel'),
     )
+    kit.box(0, height * 0.92, sign * depth * 0.49, width, height * 0.09, 0.63, 'trim')
+    kit.box(0, height * 0.99, sign * depth * 0.49, width + 0.85, 0.36, 1.34, 'metal')
+    if (kit.ctx.surroundingKind === 'studio') {
+      kit.box(0, 0.386, sign * depth * 0.397, width * 0.97, 0.05, depth * 0.084, 'plinth')
+      kit.box(0, 0.43, sign * depth * 0.35, width * 0.97, 0.05, 0.38, 'gas')
+      kit.box(0, height * 0.85, sign * depth * 0.46, width, 0.69, 0.98, 'steam')
+      each(bays, (_, f) => {
+        kit.box(f * width, height * 0.42, sign * depth * 0.457, 1.05, height * 0.85, 1.16, 'steel')
+        kit.box(f * width, 1.34, sign * depth * 0.457, 1.18, 2.32, 1.3, 'hazard')
+        kit.box(f * width, height * 0.91, sign * depth * 0.46, width * 0.56 / bays, 0.2, 0.4, 'lamp')
+      })
+    } else {
+      kit.box(sign * width / 2, height * 0.45, 0, 0.48, height * 0.9, depth * 0.98, wall)
+      kit.box(sign * (width / 2 + 0.28), height * 0.32, 0, 0.36, height * 0.64, depth * 0.37, 'ink')
+      kit.box(sign * (width / 2 + 0.47), height * 0.34, 0, 0.22, height * 0.58, depth * 0.34, 'metal')
+      kit.box(sign * (width / 2 + 1.3), height * 0.66, 0, 3, 0.31, depth * 0.43, 'steel')
+      each(8, (i) => kit.box(sign * (width / 2 + 0.63), height * (i + 1) * 0.073, 0, 0.13, 0.11, depth * 0.34, 'steel'))
+    }
   }
 }
 export function arcCover(roof, width, depth, eave, rise, bays, finish = 'factoryRoof', open = false) {
@@ -69,6 +87,19 @@ export const industrial = {
     frameHall(kit, w, d, h * 0.54, bays)
     arcCover(roof, w, d, h * 0.54, h * 0.46, bays, 'factoryRoof', openRoof)
     inside.parent.visible = !!openRoof
+    if (kit.ctx.surroundingKind === 'studio') {
+      for (const side of [-1, 1]) {
+        const x = side * w * 0.44
+        inside.box(x, 0.4, 0, w * 0.09, 0.075, d * 0.68, 'plinth')
+        each(5, (_, f) => {
+          const z = f * d * 0.63
+          inside.box(x, 0.87, z, w * 0.068, 0.86, d * 0.1, 'metal')
+          inside.box(x, 2.31, z, w * 0.061, 2.13, d * 0.087, 'cobalt')
+          inside.box(x, 3.42, z, w * 0.063, 0.27, d * 0.09, 'trim')
+        })
+      }
+      return
+    }
     grid(3, 6, w * 0.84, d * 0.66, (x, z) => {
       inside.box(x, 0.86, z, 4, 1.7, 3, 'wood')
       inside.box(x, 1.78, z, 3, 0.16, 2.6, 'hazard')
@@ -79,7 +110,7 @@ export const industrial = {
       for (let tier=0;tier<3;tier++) {
         const width=w*(1-tier*0.10),depth=d*(1-tier*0.25),bottom=tier*h*0.30
         kit.box(0,bottom+h*0.15,-tier*d*0.10,width,h*0.30,depth,'damConcrete')
-        kit.box(0,bottom+h*0.23,depth/2-tier*d*0.10,width*0.91,h*0.08,0.25,'cityBlock')
+        kit.box(0,bottom+h*0.23,depth/2-tier*d*0.10,width*0.91,h*0.08,0.25,kit.facade(width * 0.91, h * 0.08))
         each(9,(_,pos)=>kit.box(pos*width*0.85,bottom+h*0.23,depth/2-tier*d*0.10+0.17,width*0.055,h*0.062,0.19,'lamp'))
         roof.box(0,bottom+h*0.31,-tier*d*0.10,width,0.5,depth,'metal')
       }
@@ -325,6 +356,13 @@ export const industrial = {
       each(rows, (_, frac) => {
         const z = frac * d,
           depth = d / rows
+        if (kit.ctx.surroundingKind === 'studio') {
+          kit.box(0, 0.41, z, w + 3, 0.08, depth * 1.14, 'plinth')
+          for (const side of [-1, 1]) {
+            kit.box(0, 0.48, z + side * depth * 0.56, w + 3, 0.06, 0.37, 'gas')
+            kit.box(0, h * 0.28, z + side * depth * 0.19, w, 0.28, 0.23, 'metal')
+          }
+        }
         kit.box(0, h * 0.25, z, w, 0.65, depth * 0.36, 'dark')
         each(14, (_, slot) => {
           const x = slot * w
@@ -350,6 +388,13 @@ export const industrial = {
             elbow = [x + 1.2, h * 0.85, z + side * depth * 0.32],
             tool = [x + 2.5, h * 0.5, z + side * depth * 0.15]
           kit.cyl(...base, 0.84, 1.2, h * 0.3, 'dark')
+          if (kit.ctx.surroundingKind === 'studio') {
+            kit.box(base[0], 0.72, base[2], 4, 0.55, 3.6, 'hazard')
+            kit.box(x - 4, h * 0.24, base[2], 2.86, h * 0.39, 2.29, 'trim')
+            kit.box(x - 4, h * 0.45, base[2], 2.96, 0.38, 2.39, 'steel')
+            kit.cyl(...base, 1.06, 1.21, h * 0.18, 'steam')
+            kit.cyl(...tool, 0.48, 0.21, 1.36, 'metal')
+          }
           kit.rod(base, elbow, 0.56, 'steam')
           kit.rod(elbow, tool, 0.43, 'gas')
           kit.oval(...elbow, 0.72, 0.72, 0.72, 'dark')

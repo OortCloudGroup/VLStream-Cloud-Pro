@@ -3,6 +3,7 @@ import { createMaterialLibrary } from './materials.js'
 import { buildEntity, buildProps, buildTerrainAndWater, disposeGeometry } from './primitives/index.js'
 import { buildSurroundingContext, surroundingKind } from './environment.js'
 import { createParticleEmitter } from './particleSystem.js'
+import { buildLandscaping } from './landscaping.js'
 
 function openUndergroundFootprints(terrain, entities) {
   const basements = entities.filter(entity => entity.params.baseY < 0)
@@ -43,9 +44,8 @@ export function buildSceneFromTemplate(templateOrRecipe, options = {}) {
   const recipe = templateOrRecipe.recipe ?? templateOrRecipe
   const library = lib ?? createMaterialLibrary(themeId)
   const root = new THREE.Group(), buildings = [], animators = [], facades = []
-  const thumbnail = quality === 'medium' && !!lib
   const ctx = { mats: library.mats, themeId, quality, sunDir, surroundingKind: surroundingKind(recipe),
-    enableReflectiveWater: quality !== 'low' && (options.enableReflectiveWater ?? (typeof document !== 'undefined' && !thumbnail)),
+    enableReflectiveWater: options.enableReflectiveWater ?? (quality !== 'low' && typeof document !== 'undefined' && !lib),
     explicitParticles: Array.isArray(recipe.particles) && !recipe.additiveParticles, registerFacade: mat => facades.push(mat), addAnimator: fn => animators.push(fn) }
   const pickMaterial = new THREE.MeshBasicMaterial({ visible: false })
   let disposed = false
@@ -64,6 +64,8 @@ export function buildSceneFromTemplate(templateOrRecipe, options = {}) {
     root.add(terrain)
     openUndergroundFootprints(terrain, recipe.entities)
     root.add(buildSurroundingContext(recipe, ctx))
+    const landscaping = buildLandscaping(recipe, ctx)
+    root.add(landscaping)
     for (const structure of recipe.scenery || []) root.add(buildEntity({ ...structure, pickable: false }, ctx, recipe))
     for (const spec of recipe.particles || []) root.add(createParticleEmitter(spec.kind ?? spec.type, spec, ctx))
     const models = recipe.entities.map(entity => {
@@ -82,7 +84,10 @@ export function buildSceneFromTemplate(templateOrRecipe, options = {}) {
       }
       return model
     })
-    recipe.props.forEach(prop => root.add(buildProps(prop, ctx)))
+    for (const prop of recipe.props) {
+      if (prop.exteriorOnly && ctx.surroundingKind === 'studio') continue
+      root.add(buildProps(prop, ctx))
+    }
     if (recipe.mode === 'cutaway') {
       for (const level of models[0]?.userData.buildingData?.levels || []) {
         level.roofGroup.visible = false
@@ -100,7 +105,7 @@ export function buildSceneFromTemplate(templateOrRecipe, options = {}) {
       }
       buildings.push(data)
     })
-    return { root, lib: library, ctx, recipe, terrain, models, buildings, animators, dispose }
+    return { root, lib: library, ctx, recipe, terrain, landscaping, models, buildings, animators, dispose }
   } catch (error) {
     dispose()
     throw error

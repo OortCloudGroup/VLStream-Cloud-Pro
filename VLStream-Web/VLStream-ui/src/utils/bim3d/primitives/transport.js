@@ -242,7 +242,7 @@ export const transport = {
     kit.box(0, 0.12, 0, w, 0.24, d, 'asphalt')
     each(count, (_, frac) => {
       const x = frac * w
-      kit.box(x, 0.43, 0, (w / count) * 0.33, 0.64, d * 0.83, 'ivory')
+      kit.box(x, 0.43, chargers ? -d * 0.05 : 0, (w / count) * 0.33, 0.64, d * (chargers ? 0.58 : 0.83), 'ivory')
       kit.box(x, h * 0.45, 0, 0.8, h * 0.9, 1, 'steel')
       kit.box(
         x,
@@ -255,6 +255,14 @@ export const transport = {
       )
       kit.box(x, h * 0.21, d * 0.18 + 0.8, (w / count) * 0.15, h * 0.1, 0.15, 'display')
       kit.box(x, h * 0.79, d * 0.26, 1, 0.38, 0.5, 'beaconCyan')
+      if (chargers || pumps) {
+        const bay = w / count
+        for (const side of [-1, 1]) {
+          kit.box(x + side * bay * 0.43, 0.27, d * 0.23, 0.14, 0.05, d * 0.51, 'marking')
+          kit.cyl(x + side * bay * 0.16, 0.93, d * 0.25, 0.14, 0.17, 1.4, 'gas')
+        }
+        kit.rod([x + 0.25, h * 0.25, d * 0.18 + 0.8], [x + 0.71, 0.93, d * 0.25], 0.08, 'ink')
+      }
     })
     if (variant === 'sawtooth')
       each(count, (index) =>
@@ -267,6 +275,10 @@ export const transport = {
       )
     else kit.box(0, h * 0.9, 0, w, 0.8, d * 0.7, 'metal')
     kit.box(0, h * 0.86, d * 0.35, w, 0.48, 0.38, 'gas')
+    if (chargers) each(count, (_, frac) => {
+      for (const side of [-1, 1]) kit.box(frac * w, h * 0.9 + 0.54, side * d * 0.16, w / count * 0.96, 0.2, d * 0.29, 'solarPanel')
+      kit.box(frac * w, h * 0.9 - 0.43, d * 0.25, w / count * 0.72, 0.15, 0.35, 'lamp')
+    })
     if (variant === 'blast-door') kit.box(0, h * 0.43, -d * 0.3, w * 0.66, h * 0.78, 1, 'hazard')
   }),
 }

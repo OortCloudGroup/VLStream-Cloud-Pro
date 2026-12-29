@@ -223,7 +223,7 @@ function ground(recipe, kit) {
       elevation += meadowHeight(x,z,kind)*(1-interior) + 0.2*(1-interior) + pad*(1-lift)*interior
     }
     vertices.setY(i, elevation)
-    const uvScale = kind === 'canyon' ? 88 : 10
+    const uvScale = kind === 'canyon' ? 88 : 360
     geo.attributes.uv.setXY(i, x / uvScale, -z / uvScale)
     color
       .copy(base)
@@ -235,8 +235,9 @@ function ground(recipe, kit) {
   }
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
   geo.computeVertexNormals()
-  const mat = terrain.hydrology === 'impounded' ? kit.mats.cliff : kit.ctx.surroundingKind === 'studio' ? kit.mats.studioFloor : kit.mats.terrain
-  mat.vertexColors = true
+  const mat = terrain.hydrology === 'impounded' ? kit.mats.cliff : kit.ctx.surroundingKind === 'studio' ? kit.mats.studioFloor
+    : recipe.id === 'smart-agri-02' ? kit.mats.riceFields : kit.mats.terrain
+  mat.vertexColors = recipe.id !== 'smart-agri-02'
   const terrainMesh = kit.mesh(geo, mat)
   terrainMesh.userData.keep = true
   terrainMesh.userData.siteGround = true
@@ -275,7 +276,7 @@ export function buildTerrainAndWater(recipe, ctx) {
   }
   const matrices = [],
     pose = new THREE.Object3D()
-  const siteRoads=recipe.roads || []
+  const siteRoads = (recipe.roads || []).filter(road => !road.exteriorOnly || ctx.surroundingKind !== 'studio')
   for (const road of siteRoads) {
     const dx = road.x2 - road.x1,
       dz = road.z2 - road.z1,
@@ -322,11 +323,11 @@ export function buildTerrainAndWater(recipe, ctx) {
           const car = street.moving('traffic', pos * length, 0.15, side * road.w * 0.23)
           car.parent.rotation.y = side > 0 ? 0 : Math.PI
           car.parent.scale.setScalar(Math.min(0.86, road.w * 0.094))
-          vehicle(car)
+          vehicle(car, 'cars', ['ivory', 'metal', 'cobalt', 'ivory', 'ink'][(index * 3 + (side > 0 ? 2 : 0)) % 5])
           animate(ctx, 'traffic', (_, time) => {
             car.parent.position.x =
               side *
-              ((((time * 4.6) / length + (index + 0.5) / Math.max(1, Math.floor(length / 53))) % 1) - 0.5) *
+              ((((time * 4.6) / length + (index + (side > 0 ? 0.26 : 0.36)) / Math.max(1, Math.floor(length / 53))) % 1) - 0.5) *
               (length - 4)
           })
         })

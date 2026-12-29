@@ -47,7 +47,7 @@ function beamGeometry() {
 
 function linkGeometry(curve, online) {
   const sides = 6, segments = online ? 40 : 2 * THREE.MathUtils.clamp(Math.round(curve.getLength() / 5), 3, 100)
-  const tube = new THREE.TubeGeometry(curve, segments, online ? 0.34 : 0.29, sides, false)
+  const tube = new THREE.TubeGeometry(curve, segments, online ? 0.21 : 0.16, sides, false)
   if (!online) {
     const indices = tube.index.array, kept = [], stride = sides * 6
     for (let start = 0; start < indices.length; start += 2 * stride) kept.push(...indices.subarray(start, start + stride))
@@ -72,7 +72,7 @@ export function createPinLayer({ scene, controls, rayFor, surfaceAt, callbacks, 
     else if (!offline && theme === 'day' && color !== '#ffffff') mat.color.multiplyScalar(selected ? 1 : 0.72)
     else if (!offline && selected) mat.color.lerp(white, 0.16)
     mat.blending = night && !offline ? THREE.AdditiveBlending : THREE.NormalBlending
-    mat.opacity = role === 'halo' ? (night ? 0.48 : 0.34) : 0.96
+    mat.opacity = role === 'halo' ? 0.14 : role === 'beam' ? (selected ? 0.72 : 0.44) : 0.96
   }
   function material(color, role, selected = false) {
     const key = `${color}/${role}/${selected}`
@@ -140,8 +140,8 @@ export function createPinLayer({ scene, controls, rayFor, surfaceAt, callbacks, 
     const offline = cluster ? cluster.pins.every(item => item.onlineStatus === 'OFFLINE') : pin.onlineStatus === 'OFFLINE'
     const color = offline ? offlineColor : pinColors[role]
     const selected = cluster ? cluster.pins.some(item => item.deviceId === data.selectedId) : pin.deviceId === data.selectedId
-    const height = { sub: 15, gateway: 21, video: 20, cluster: 24 }[role]
-    const width = (cluster ? 1.35 : 1) * (selected ? 1.3 : 1)
+    const height = { sub: 8, gateway: 12, video: 11, cluster: 14 }[role] * (selected ? 1.7 : 1)
+    const width = (cluster ? 0.68 : 0.55) * (selected ? 1.3 : 1)
     group.position.copy(anchor)
     root.add(group)
     const core = new THREE.Mesh(beam, material(color, 'beam', selected))
@@ -151,7 +151,6 @@ export function createPinLayer({ scene, controls, rayFor, surfaceAt, callbacks, 
     const inner = new THREE.Mesh(ring, material(color, 'inner')), outer = new THREE.Mesh(ring, material(color, 'outer'))
     inner.scale.setScalar(2.9); outer.scale.setScalar(4.5)
     group.add(core, halo, inner, outer)
-    markers.push({ group, inner, outer, offline })
     if (selected) {
       const highlight = new THREE.Mesh(ring, material('#ffffff', 'selection'))
       highlight.scale.setScalar(5.9)
@@ -163,6 +162,7 @@ export function createPinLayer({ scene, controls, rayFor, surfaceAt, callbacks, 
     label.position.y = height
     label.renderOrder = selected ? 4 : 2
     group.add(label)
+    markers.push({ group, inner, outer, offline, label })
     button.onclick = event => {
       if (cluster) callbacks.onClusterClick?.(cluster.clusterId)
       else if (!editing || event.detail === 0) callbacks.onPinClick?.(pin)
@@ -216,6 +216,8 @@ export function createPinLayer({ scene, controls, rayFor, surfaceAt, callbacks, 
     }
   }
   return {
+    markers,
+    setVisible(visible) { root.visible = visible },
     refresh: draw,
     setPins(next) { data = next || {}; draw() },
     reset() { data = {}; activeLevel = null; if (drag) finish(); else clear() },
@@ -224,9 +226,17 @@ export function createPinLayer({ scene, controls, rayFor, surfaceAt, callbacks, 
     setTheme(id) { theme = id; materials.forEach(paint) },
     update(elapsed, camera) {
       const breath = Math.sin(elapsed * 2.4)
+      // World-space tubes become large opaque bars at inspection distance.
+      // Fade links in close-up without moving a single device anchor.
+      const linkAlpha = controls?.target
+        ? THREE.MathUtils.smoothstep(camera.position.distanceTo(controls.target), 29, 115) : 1
+      for (const mat of materials.values()) {
+        if (mat.userData.role === 'link') mat.opacity = linkAlpha * (theme === 'day' ? 0.6 : 0.88)
+        if (mat.userData.role === 'spark') mat.opacity = linkAlpha
+      }
       for (const { group, inner, outer, offline } of markers) {
-        const scale = THREE.MathUtils.clamp(camera.position.distanceTo(group.position) / 220, 0.6, 2.2)
-        group.scale.set(scale, Math.sqrt(scale), scale)
+        const scale = THREE.MathUtils.clamp(camera.position.distanceTo(group.position) / 370, 0.055, 1.6)
+        group.scale.set(scale, Math.min(scale * 2.1, Math.sqrt(scale)), scale)
         if (offline) continue
         inner.scale.setScalar(2.9 + 0.23 * breath); inner.material.opacity = 0.8 + 0.18 * breath
         outer.scale.setScalar(4.5 - 0.45 * breath); outer.material.opacity = 0.63 - 0.24 * breath

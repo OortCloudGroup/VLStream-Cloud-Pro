@@ -132,6 +132,7 @@ function cameraPose(source, previous) {
   for (const key of ['pos', 'target']) {
     const vector = source?.[key]
     if (Array.isArray(vector) && vector.length === 3 && vector.every(Number.isFinite)) {
+      delete pose.fit
       pose[key] = vector.map(value => bounded(value, -2000, 2000))
     }
   }

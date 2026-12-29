@@ -10,6 +10,11 @@ export function panelField(kit, { w, d, h, rows = 4, columns = Math.max(3, Math.
     kit.rod([x, upright * 0.48, z], [x, upright + depth * 0.22 * Math.sin(angle), z - depth * 0.36], 0.19, 'steel')
     const panel = kit.box(x, upright, z, width, 0.26, depth, 'solarPanel')
     panel.rotation.x = angle
+    for (const sign of [-1, 1]) {
+      kit.box(x + sign * width / 2, upright, z, 0.09, 0.31, depth, 'trim').rotation.x = angle
+      kit.box(x, upright - sign * depth * Math.sin(angle) / 2, z + sign * depth * Math.cos(angle) / 2,
+        width, 0.28, 0.09, 'trim').rotation.x = angle
+    }
   })
   kit.box(-w * 0.46, h * 0.22, d * 0.45, Math.min(4, w * 0.12), h * 0.44, Math.min(2, d * 0.12), 'ivory')
 }
@@ -43,6 +48,12 @@ export const energy = {
     const radius = Math.min(w * 0.49, h * 0.3),
       hub = h - radius
     kit.cyl(0, 0.45, 0, w * 0.13, w * 0.15, 0.9, 'concrete')
+    kit.cyl(0, 0.16, 0, w * 0.26, w * 0.27, 0.32, 'paving', 28)
+    kit.box(0, 2, w * 0.061, w * 0.053, 2.6, 0.36, 'steel')
+    for (const t of [0.2, 0.47, 0.73]) {
+      const r = w * (0.065 - t * 0.04)
+      kit.cyl(0, hub * t, 0, r, r, 0.14, 'metal')
+    }
     kit.cyl(0, hub * 0.5, 0, w * 0.024, w * 0.064, hub, 'chalk', 24)
     kit.oval(0, hub, 0, w * 0.058, w * 0.055, d * 0.14, 'ivory')
     const rotor = kit.moving('three-blade rotor', 0, hub, d * 0.12)
@@ -51,7 +62,7 @@ export const energy = {
       const blade = rotor.part('twisted airfoil')
       blade.parent.rotation.z = (TAU * index) / 3
       const foil = (u, v) => {
-        const chord = radius * (0.032 + 0.15 * Math.sin(Math.PI * Math.sqrt(v))) * (1 - v * 0.86)
+        const chord = radius * (0.06 + 0.16 * Math.sin(Math.PI * Math.sqrt(v))) * (1 - v * 0.72)
         return [
           (u - 0.42) * chord + radius * v * v * 0.079,
           v * radius,
@@ -59,7 +70,10 @@ export const energy = {
         ]
       }
       blade.surface(4, 14, foil, 'chalk')
-      blade.surface(3, 2, (u, v) => foil(u, 0.92 + v * 0.04), 'steam')
+      blade.surface(3, 2, (u, v) => {
+        const [x, y, z] = foil(u, 0.88 + v * 0.07)
+        return [x, y, z + 0.035]
+      }, 'fire')
     })
     animate(kit.ctx, 'wind-turbine', (_, time) => {
       rotor.parent.rotation.z = time * 0.72

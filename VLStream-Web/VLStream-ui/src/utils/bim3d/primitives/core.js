@@ -44,7 +44,7 @@ export class Kit {
     const mat = typeof finish === 'string' ? this.mats[finish] || this.library.tintMaterial(finish) : finish
     const mesh = new THREE.Mesh(geo, mat)
     mesh.position.set(x, y, z)
-    mesh.castShadow = mesh.receiveShadow = true
+    mesh.castShadow = mesh.receiveShadow = !['streetPool', 'contact'].includes(mat.name)
     this.parent.add(mesh)
     return mesh
   }
@@ -55,7 +55,10 @@ export class Kit {
         corrugated: 8,
         factoryRoof: 11,
         steel: 14,
-        tile: 24,
+        tile: 9,
+        carpet: 6,
+        timber: 5,
+        dockBoards: 4,
         paving: 6, antiStaticFloor: 1.8, roof_tile: 4, concrete: 8, plinth: 8, metal: 6, grass: 9, earth: 6, soil: 6,
         asphalt: 12,
         water: 18,
@@ -181,8 +184,8 @@ export class Kit {
     })
     return rotor
   }
-  water(x, y, z, w, d, round = false) {
-    const water = createRealisticWater({ x, y, z, w, d, round, themeId: this.ctx.themeId, ctx: this.ctx })
+  water(x, y, z, w, d, round = false, shallow) {
+    const water = createRealisticWater({ x, y, z, w, d, round, shallow, themeId: this.ctx.themeId, ctx: this.ctx })
     this.parent.add(water)
     return water
   }
@@ -241,9 +244,9 @@ export function batch(parent, ctx, edges = true, flatten = true) {
     if (pieces.length > 1) pieces.forEach((piece) => piece.dispose())
     const mesh = new THREE.Mesh(geo, mat)
     mesh.name = mat.name
-    mesh.castShadow = mesh.receiveShadow = true
+    mesh.castShadow = mesh.receiveShadow = !['streetPool', 'contact'].includes(mat.name)
     parent.add(mesh)
-    if (edges && !/lamp|beacon|water|glassRoof|leaf|grass|display/.test(mat.name)) {
+    if (edges && !/lamp|beacon|water|glassRoof|leaf|grass|display|foliage|contact|streetPool/.test(mat.name)) {
       const line = (ctx.mats.library || ctx.library).makeBlueprintOutline(
         geo,
         /gas|hazard|steam/.test(mat.name) ? '#facc15' : '#60a5fa',
