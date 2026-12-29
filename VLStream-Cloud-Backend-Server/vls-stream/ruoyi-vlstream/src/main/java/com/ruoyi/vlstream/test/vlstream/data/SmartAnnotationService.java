@@ -53,6 +53,8 @@ public class SmartAnnotationService {
     private com.ruoyi.vlstream.test.vlstream.compute.ComputePublicTaskAccess computeAccess;
     @org.springframework.beans.factory.annotation.Autowired
     private LlmAnnotationProviderService llmProvider;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LocalAutoLabelClient localAutoLabelClient;
     @org.springframework.beans.factory.annotation.Autowired
     private JdbcTemplate jdbc;
     @Value("${vlstream.smart-annotation.min-boxes-per-label:10}") private int minBoxes = 10;
@@ -118,7 +120,9 @@ public class SmartAnnotationService {
     public IPage<SmartAnnotationTask> list(Long datasetId, int page, String mode, String taskName) {
         QueryWrapper<SmartAnnotationTask> query = scope();
         if ("llm".equals(mode)) query.eq("mode", "llm");
-        else if (mode == null || mode.isEmpty() || "compute".equals(mode)) query.in("mode", "active", "model");
+        else if ("local".equals(mode)) query.in("mode", "local_vlm", "local_onnx");
+        else if ("local_vlm".equals(mode) || "local_onnx".equals(mode)) query.eq("mode", mode);
+        else if (mode == null || mode.isEmpty() || "compute".equals(mode)) query.in("mode", "active", "model", "local_vlm", "local_onnx");
         else throw new ServiceException("无效的智能标注方式筛选");
         if (datasetId != null) { requireDataset(datasetId); query.eq("dataset_id", datasetId); }
         if (taskName != null && !taskName.trim().isEmpty()) {
@@ -220,6 +224,8 @@ public class SmartAnnotationService {
         task.setMode(request.getMode()); task.setSourceType(request.getSourceType()); task.setSourceId(request.getSourceId());
         task.setAnnotationType(snapshot.getAnnotationType());
         boolean llm = "llm".equals(task.getMode());
+        boolean visionApi = isVisionApiMode(task.getMode());
+        task.setAutoLabelEngine(task.getMode());
         if (llm) {
             if (request.getProviderId() == null) throw new ServiceException("请选择已授权的视觉大模型提供商");
             if (request.getComputeNodeId() != null) throw new ServiceException("远程大模型标注无需选择 GPU 算力");
@@ -231,15 +237,65 @@ public class SmartAnnotationService {
             task.setLlmPromptVersion(LlmAnnotationAdapter.PROMPT_VERSION);
             task.setLlmPilotSize(request.getLlmPilotSize());
             task.setLlmReviewPercent(request.getLlmReviewPercent());
+        } else if ("local_vlm".equals(task.getMode())) {
+            Map<String, Object> caps = localCapabilities();
+            if (!Boolean.TRUE.equals(caps.get("localVlmAvailable")))
+                throw new ServiceException("本地视觉大模型尚未配置或不可用，请配置 vlstream.auto-label.local.vlm-base-url", 503);
+            task.setSourceType("local_vlm"); task.setSourceId(0L);
+            task.setModelName(org.apache.commons.lang3.StringUtils.defaultIfBlank(request.getModelName(),
+                String.valueOf(caps.getOrDefault("localVlmModel", "Qwen3-VL-4B-Instruct"))));
+            task.setModelPath("");
+            task.setLlmPrompt(request.getPrompt() == null ? "" : request.getPrompt().trim());
+            task.setLlmPromptVersion(LlmAnnotationAdapter.PROMPT_VERSION);
+            task.setLlmPilotSize(request.getLlmPilotSize());
+            task.setLlmReviewPercent(request.getLlmReviewPercent());
+            double defaultAccept = toDouble(caps.get("defaultAcceptThreshold"), 0.75);
+            double defaultReview = toDouble(caps.get("defaultReviewThreshold"), 0.25);
+            double accept = request.getConfidence() != null ? request.getConfidence() : defaultAccept;
+            double review = Math.min(defaultReview, accept);
+            task.setAcceptThreshold(BigDecimal.valueOf(accept));
+            task.setReviewThreshold(BigDecimal.valueOf(review));
+        } else if ("local_onnx".equals(task.getMode())) {
+            Map<String, Object> caps = localCapabilities();
+            if (!Boolean.TRUE.equals(caps.get("localOnnxAvailable")))
+                throw new ServiceException("本地 ONNX 自动标注服务尚未配置，请配置 vlstream.auto-label.local.onnx-worker-url", 503);
+            task.setSourceType("local_onnx");
+            if (request.getSourceId() != null && request.getSourceId() > 0) {
+                AlgorithmModel source = models.selectOne(this.<AlgorithmModel>scope().eq("id", request.getSourceId()));
+                if (source == null) throw new ServiceException("所选 ONNX 模型不存在或无权访问");
+                String chosenPath = org.apache.commons.lang3.StringUtils.defaultIfBlank(source.getOnnxModelPath(), source.getModelPath());
+                if (org.apache.commons.lang3.StringUtils.isBlank(chosenPath))
+                    throw new ServiceException("所选模型尚未产出可用 ONNX/PT 权重");
+                task.setSourceId(source.getId());
+                task.setModelName(source.getModelName());
+                task.setModelPath(chosenPath);
+            } else {
+                task.setSourceId(0L);
+                String name = org.apache.commons.lang3.StringUtils.defaultIfBlank(request.getModelName(), "default.onnx");
+                task.setModelName(name);
+                task.setModelPath(name);
+            }
+            task.setLlmPrompt("");
+            task.setLlmPromptVersion(LlmAnnotationAdapter.PROMPT_VERSION);
+            task.setLlmPilotSize(request.getLlmPilotSize());
+            task.setLlmReviewPercent(request.getLlmReviewPercent());
+            double defaultAccept = toDouble(caps.get("defaultAcceptThreshold"), 0.75);
+            double defaultReview = toDouble(caps.get("defaultReviewThreshold"), 0.25);
+            double accept = request.getConfidence() != null ? request.getConfidence() : defaultAccept;
+            double review = Math.min(defaultReview, accept);
+            task.setAcceptThreshold(BigDecimal.valueOf(accept));
+            task.setReviewThreshold(BigDecimal.valueOf(review));
         } else {
             task.setComputeNodeId(request.getComputeNodeId());
             if (task.getComputeNodeId() == null) throw new ServiceException("请选择执行智能标注的 GPU 算力节点");
             if (task.getSourceType() == null || task.getSourceId() == null) throw new ServiceException("请选择模型来源");
             resolveSource(task);
         }
-        task.setConfidence(request.getConfidence() == null ? (llm ? 0.50 : 0.25) : request.getConfidence());
+        task.setConfidence(request.getConfidence() == null
+            ? (isLocalMode(task.getMode()) ? task.getAcceptThreshold().doubleValue() : (visionApi ? 0.50 : 0.25))
+            : request.getConfidence());
         task.setEpochs(request.getEpochs()); task.setReviewSize(request.getReviewSize());
-        task.setRoundNumber(1); task.setTaskState(llm ? task.llmQueueState() : "QUEUED"); tasks.insert(task);
+        task.setRoundNumber(1); task.setTaskState(visionApi ? task.llmQueueState() : "QUEUED"); tasks.insert(task);
         enqueueRound(task, snapshot);
         return taskView(task, true);
     }
@@ -354,7 +410,7 @@ public class SmartAnnotationService {
         SmartAnnotationRound round = new SmartAnnotationRound(); round.setTenantId(data.tenant());
         round.setTaskId(task.getId()); round.setRoundNumber(task.getRoundNumber()); round.setVersionId(version.getId());
         round.setRoundState("QUEUED"); round.setPredictedCount(0);
-        if ("llm".equals(task.getMode())) {
+        if (isVisionApiMode(task.getMode())) {
             List<AnnotationImage> images = unannotated(snapshot);
             int pilotSize = Math.min(task.getLlmPilotSize(), images.size());
             Set<Long> pilotImages = new HashSet<>();
@@ -402,12 +458,24 @@ public class SmartAnnotationService {
         return org.apache.commons.codec.digest.DigestUtils.sha256Hex(round.getId() + "/" + new TreeMap<>(counts));
     }
 
+    public static boolean isVisionApiMode(String mode) {
+        return "llm".equals(mode) || "local_vlm".equals(mode) || "local_onnx".equals(mode);
+    }
+
+    private static boolean isLocalMode(String mode) {
+        return "local_vlm".equals(mode) || "local_onnx".equals(mode);
+    }
+
+    private static double toDouble(Object v, double fallback) {
+        return v instanceof Number ? ((Number) v).doubleValue() : fallback;
+    }
+
     public Map<String, Object> detail(Long id) {
         SmartAnnotationTask task = task(id); SmartAnnotationRound round = current(task);
         Map<String, Long> counts = reviewCounts(round);
         long pendingHard = candidates.selectCount(this.<SmartAnnotationCandidate>scope().eq("round_id", round.getId())
             .eq("hard_example", 1).eq("review_state", "PENDING"));
-        long pendingSpotChecks = "llm".equals(task.getMode()) ? pendingSpotChecks(round) : 0;
+        long pendingSpotChecks = isVisionApiMode(task.getMode()) ? pendingSpotChecks(round) : 0;
         Map<String, Object> execution = task.getComputeNodeId() == null ? Collections.emptyMap() : compute.execution(task, round.getId());
         boolean canReadDiagnostics = task.getComputeNodeId() == null ? isCreator(task) : Boolean.TRUE.equals(execution.get("canReadDiagnostics"));
         List<SmartAnnotationRound> history = rounds.selectList(this.<SmartAnnotationRound>scope().eq("task_id", id).orderByAsc("round_number"))
@@ -422,7 +490,7 @@ public class SmartAnnotationService {
 
     // GPU output can contain private execution paths and application diagnostics.
     private SmartAnnotationTask taskView(SmartAnnotationTask task, boolean canReadDiagnostics) {
-        if ("llm".equals(task.getMode())) {
+        if (isVisionApiMode(task.getMode())) {
             String state = task.getTaskState();
             if (!SmartAnnotationTask.LLM_QUEUED.equals(state) && !SmartAnnotationTask.LLM_RUNNING.equals(state)) return task;
             SmartAnnotationTask view = new SmartAnnotationTask();
@@ -439,7 +507,7 @@ public class SmartAnnotationService {
     }
 
     private SmartAnnotationRound roundView(SmartAnnotationTask task, SmartAnnotationRound round, boolean canReadDiagnostics) {
-        if (canReadDiagnostics || "llm".equals(task.getMode()) || round.getErrorMessage() == null) return round;
+        if (canReadDiagnostics || isVisionApiMode(task.getMode()) || round.getErrorMessage() == null) return round;
         SmartAnnotationRound view = new SmartAnnotationRound();
         BeanUtils.copyProperties(round, view);
         view.setErrorMessage("本轮算力执行异常，请联系执行成员核对");
@@ -459,11 +527,11 @@ public class SmartAnnotationService {
         SmartAnnotationTask task = task(id); SmartAnnotationRound round = current(task);
         QueryWrapper<SmartAnnotationCandidate> query = this.<SmartAnnotationCandidate>scope().eq("round_id", round.getId());
         query.select("id", "task_id", "round_id", "image_id", "image_width", "image_height", "summary_json AS boxes_json", "review_error", "uncertainty", "hard_example", "review_state", "llm_review_kind");
-        if ("llm".equals(task.getMode())) query.ne("review_state", SmartAnnotationCandidate.DEFERRED);
+        if (isVisionApiMode(task.getMode())) query.ne("review_state", SmartAnnotationCandidate.DEFERRED);
         if (state != null && !state.isEmpty()) query.eq("review_state", state);
         if (hardOnly) query.eq("hard_example", 1);
         if (reviewKind != null && !reviewKind.isEmpty()) {
-            if (!"llm".equals(task.getMode()) || !(SmartAnnotationCandidate.SPOT_CHECK.equals(reviewKind) || SmartAnnotationCandidate.PILOT.equals(reviewKind)))
+            if (!isVisionApiMode(task.getMode()) || !(SmartAnnotationCandidate.SPOT_CHECK.equals(reviewKind) || SmartAnnotationCandidate.PILOT.equals(reviewKind)))
                 throw new ServiceException("无效的大模型复核类型");
             query.eq("llm_review_kind", reviewKind);
         }
@@ -522,7 +590,7 @@ public class SmartAnnotationService {
     private Map<String, Object> predictionQuality(SmartAnnotationTask task, SmartAnnotationCandidate candidate) {
         if (!"PENDING".equals(candidate.getReviewState())) return Collections.emptyMap();
         Map<String, Object> quality = new LinkedHashMap<>();
-        if ("llm".equals(task.getMode())) quality.put("manualReview", requiresLlmIndividualReview(candidate));
+        if (isVisionApiMode(task.getMode())) quality.put("manualReview", requiresLlmIndividualReview(candidate));
         if (!"object_detection".equals(task.getAnnotationType())) return quality;
         List<SmartAnnotationRequests.Box> original = boxes(candidate.getBoxesJson());
         List<SmartAnnotationRequests.Box> filtered = DetectionPredictionFilter.suppressDuplicates(original);
@@ -533,7 +601,7 @@ public class SmartAnnotationService {
     }
 
     List<SmartAnnotationRequests.Box> batchReviewBoxes(SmartAnnotationTask task, SmartAnnotationCandidate candidate) {
-        boolean llm = "llm".equals(task.getMode());
+        boolean llm = isVisionApiMode(task.getMode());
         if (llm && requiresLlmIndividualReview(candidate))
             throw new ServiceException("此大模型候选需要逐图复核");
         return confirmationBoxes(task, boxes(candidate.getBoxesJson()), llm);
@@ -609,7 +677,7 @@ public class SmartAnnotationService {
         if (!Objects.equals(frozen.getLocalPath(), sample.getLocalPath()) || !Objects.equals(frozen.getContentSha256(), sample.getContentSha256())
             || !Objects.equals(frozen.getMediaWidth(), sample.getMediaWidth()) || !Objects.equals(frozen.getMediaHeight(), sample.getMediaHeight()))
             throw new ServiceException("图片内容已变化，请跳过旧结果后重新发起任务");
-        if ("llm".equals(task.getMode())) verifyLlmReviewImage(candidate, sample);
+        if (isVisionApiMode(task.getMode())) verifyLlmReviewImage(candidate, sample);
         if (instances.selectCount(this.<AnnotationInstance>scope().eq("annotation_id", task.getDatasetId()).eq("image_id", sample.getId())) > 0)
             throw new ServiceException("图片已被人工标注，旧预标注不能覆盖；请跳过此结果");
         AnnotationPayloads.validate(task.getAnnotationType(), boxes, candidate.getImageWidth() == null ? sample.getMediaWidth() : candidate.getImageWidth(), candidate.getImageHeight() == null ? sample.getMediaHeight() : candidate.getImageHeight());
@@ -641,7 +709,7 @@ public class SmartAnnotationService {
     }
 
     void verifyLlmAutoLabels(SmartAnnotationTask task, List<SmartAnnotationRequests.Box> regions) {
-        if (!"llm".equals(task.getMode())) return;
+        if (!isVisionApiMode(task.getMode())) return;
         Map<Long, String> current = data.datasetLabels(task.getDatasetId()).stream()
             .collect(Collectors.toMap(AnnotationLabel::getId, AnnotationLabel::getName));
         if (regions.stream().anyMatch(region -> !Objects.equals(region.getClassName(), current.get(region.getLabelId()))))
@@ -718,7 +786,7 @@ public class SmartAnnotationService {
         SmartAnnotationRound round = current(task);
         if (expectedReviewRevision != null && !finishReviewRevision(round, reviewCounts(round)).equals(expectedReviewRevision))
             throw new ServiceException("当前轮次或审核数量已变化，请重新预览完成操作");
-        if ("llm".equals(task.getMode()) && pendingSpotChecks(round) > 0)
+        if (isVisionApiMode(task.getMode()) && pendingSpotChecks(round) > 0)
             throw new ServiceException("请先处理待抽检的高分图片");
         DataRequests.Version version = new DataRequests.Version(); version.setName("智能标注结果 · " + shortName(task.getTaskName()));
         version.setDescription("仅包含已确认标注，未确认预标注不会进入训练"); DatasetVersion saved = data.saveVersion(task.getDatasetId(), version);
@@ -769,7 +837,7 @@ public class SmartAnnotationService {
     private SmartAnnotationTask lockLlmPilot(Long id) {
         data.lockDatasetForTask(task(id).getDatasetId());
         SmartAnnotationTask task = taskForUpdate(id);
-        if (!"llm".equals(task.getMode()) || !SmartAnnotationTask.PILOT_REVIEW.equals(task.getTaskState()))
+        if (!isVisionApiMode(task.getMode()) || !SmartAnnotationTask.PILOT_REVIEW.equals(task.getTaskState()))
             throw new ServiceException("当前任务未处于试标检查阶段");
         return task;
     }
@@ -795,7 +863,9 @@ public class SmartAnnotationService {
 
     private void verifyLlmSubmission(SmartAnnotationTask task) {
         requireNoOtherActiveTask(task.getDatasetId(), task.getId());
-        llmProvider.verifyBinding(data.tenant(), task.getSourceId(), task.getModelName(), task.getLlmProviderFingerprint());
+        if ("llm".equals(task.getMode())) {
+            llmProvider.verifyBinding(data.tenant(), task.getSourceId(), task.getModelName(), task.getLlmProviderFingerprint());
+        }
     }
 
     private void queueLlm(SmartAnnotationTask task, SmartAnnotationRound round, String prompt, String stage, int total,
@@ -810,7 +880,7 @@ public class SmartAnnotationService {
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void retry(Long id) {
         SmartAnnotationTask task = task(id); data.lockDatasetForTask(task.getDatasetId()); task = task(id);
-        if ("llm".equals(task.getMode())) {
+        if (isVisionApiMode(task.getMode())) {
             retryLlm(taskForUpdate(id));
             return;
         }
@@ -856,7 +926,7 @@ public class SmartAnnotationService {
         data.lockDatasetForTask(task.getDatasetId());
         task = requireTask(this.<SmartAnnotationTask>scope().eq("id", id).eq("dataset_id", task.getDatasetId()));
         if (Arrays.asList("COMPLETED", "CANCELLED", "CANCEL_REQUESTED").contains(task.getTaskState())) return;
-        if ("llm".equals(task.getMode())) {
+        if (isVisionApiMode(task.getMode())) {
             task = taskForUpdate(id);
             if (Arrays.asList("COMPLETED", "CANCELLED").contains(task.getTaskState())) return;
             SmartAnnotationRound round = current(task);
@@ -891,11 +961,79 @@ public class SmartAnnotationService {
         if (Arrays.asList("CONFIRMING", "AUTO_CONFIRMING").contains(task.getTaskState())) return;
         if (!"REVIEW".equals(task.getTaskState())) throw new ServiceException("当前任务不可批量确认");
         QueryWrapper<SmartAnnotationCandidate> pending = this.<SmartAnnotationCandidate>scope().eq("round_id", round.getId()).eq("review_state", "PENDING");
-        if ("llm".equals(task.getMode())) llmAutoEligible(pending);
+        if (isVisionApiMode(task.getMode())) llmAutoEligible(pending);
         int total = candidates.selectCount(pending).intValue();
-        if ("llm".equals(task.getMode()) && total == 0) throw new ServiceException("剩余大模型候选需要逐图复核");
+        if (isVisionApiMode(task.getMode()) && total == 0) throw new ServiceException("剩余自动标注候选需要逐图复核");
         if (total == 0 && expectedRoundId != null && task.getBulkTotal() != null && task.getBulkTotal() > 0) return;
         tasks.update(null, new UpdateWrapper<SmartAnnotationTask>().eq("id", id).eq("tenant_id", data.tenant()).set("task_state", "CONFIRMING")
             .set("bulk_cursor", 0).set("bulk_total", total).set("bulk_processed", 0).set("bulk_accepted", 0).set("bulk_conflicts", 0).set("bulk_error", null));
+    }
+
+    public Map<String, Object> localCapabilities() {
+        if (localAutoLabelClient == null) {
+            Map<String, Object> fallback = new LinkedHashMap<>();
+            fallback.put("localVlmAvailable", false);
+            fallback.put("localOnnxAvailable", false);
+            fallback.put("defaultAcceptThreshold", 0.75);
+            fallback.put("defaultReviewThreshold", 0.25);
+            return fallback;
+        }
+        return localAutoLabelClient.capabilities();
+    }
+
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public Map<String, Object> quickFreeze(Long id, Integer trainPercent, String versionName) {
+        SmartAnnotationTask task = task(id);
+        int pct = trainPercent == null ? 80 : Math.max(50, Math.min(95, trainPercent));
+        String name = (versionName == null || versionName.trim().isEmpty())
+            ? shortName(task.getTaskName()) + "-冻结快照"
+            : versionName.trim();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("taskId", String.valueOf(id));
+        out.put("datasetId", String.valueOf(task.getDatasetId()));
+        if ("CONFIRMING".equals(task.getTaskState()) || "AUTO_CONFIRMING".equals(task.getTaskState())) {
+            out.put("status", "CONFIRMING_QUEUED");
+            out.put("versionName", name);
+            out.put("message", "候选结果正在后台批量确认中，请完成后再点击一键冻结划分");
+            return out;
+        }
+        if (Arrays.asList("QUEUED", "PREPARING", "RUNNING", SmartAnnotationTask.LLM_QUEUED,
+                SmartAnnotationTask.LLM_RUNNING, SmartAnnotationTask.PILOT_REVIEW, "CANCEL_REQUESTED", "CANCELLED")
+                .contains(task.getTaskState())) {
+            throw new ServiceException("当前任务状态（" + task.getTaskState() + "）尚未进入待审核/已完成阶段，暂不可冻结划分", 409);
+        }
+        if ("REVIEW".equals(task.getTaskState())) {
+            SmartAnnotationRound round = current(task);
+            int allPending = candidates.selectCount(this.<SmartAnnotationCandidate>scope()
+                .eq("round_id", round.getId()).eq("review_state", "PENDING")).intValue();
+            if (allPending > 0) {
+                QueryWrapper<SmartAnnotationCandidate> autoPending = this.<SmartAnnotationCandidate>scope()
+                    .eq("round_id", round.getId()).eq("review_state", "PENDING");
+                if (isVisionApiMode(task.getMode())) llmAutoEligible(autoPending);
+                int eligible = candidates.selectCount(autoPending).intValue();
+                if (eligible > 0) {
+                    confirmAll(id, round.getId());
+                    out.put("status", "CONFIRMING_QUEUED");
+                    out.put("pendingCount", eligible);
+                    out.put("versionName", name);
+                    out.put("message", "已提交 " + eligible + " 条通过自动校验的候选进入后台确认，请完成后再点击一键冻结划分");
+                    return out;
+                }
+                throw new ServiceException("仍有 " + allPending + " 条候选需要逐图复核，请确认或跳过后再冻结划分", 409);
+            }
+        }
+        DataRequests.Split split = new DataRequests.Split();
+        split.setMode("stratified");
+        split.setTrainPercent(pct);
+        split.setSeed(42L);
+        split.setVersionName(name);
+        DatasetVersion version = data.split(task.getDatasetId(), split);
+        out.put("status", "FROZEN");
+        out.put("versionId", version == null || version.getId() == null ? null : String.valueOf(version.getId()));
+        out.put("versionName", version == null ? name : version.getVersionName());
+        out.put("sampleCount", version == null ? 0 : version.getSampleCount());
+        out.put("trainCount", version == null ? 0 : version.getTrainCount());
+        out.put("validationCount", version == null ? 0 : version.getValidationCount());
+        return out;
     }
 }

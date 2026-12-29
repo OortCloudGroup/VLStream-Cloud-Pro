@@ -15,6 +15,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.Arrays;
+import java.util.Collections;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -110,6 +113,53 @@ class LlmReviewManagementServiceTest {
 		assertThrows(ServiceException.class, ()->service().toggleAlgorithmConfig(11L,false,expected,null));
 		verify(configMapper,never()).updateById(any());
 		verify(configMapper,never()).insert(any());
+	}
+
+	@Test
+	void defaultAlgorithmConfigPrefersEnabledCustomProviderWithApiKey() {
+		LlmProvider builtIn = provider(1L, LlmSystemProviderService.SYSTEM_PROVIDER_NAME, null);
+		builtIn.setApiKeyCiphertext("builtin-cipher");
+		LlmProvider blankCustom = provider(2L, "Blank Custom", null);
+		LlmProvider custom = provider(9L, "AMD Radeon", null);
+		custom.setApiKeyCiphertext("custom-cipher");
+		when(configMapper.selectOne(any())).thenReturn(null);
+		when(providerMapper.selectList(any())).thenReturn(Arrays.asList(builtIn, blankCustom, custom));
+		when(systemProviderService.isSystemProvider(builtIn)).thenReturn(true);
+		when(systemProviderService.isSystemProvider(blankCustom)).thenReturn(false);
+		when(systemProviderService.isSystemProvider(custom)).thenReturn(false);
+
+		AlgorithmLlmReviewConfig defaults = service().getAlgorithmConfig(101L);
+
+		assertEquals(Long.valueOf(9L), defaults.getProviderId());
+		verify(systemProviderService, never()).getOrCreate();
+	}
+
+	@Test
+	void defaultAlgorithmConfigFallsBackToOortCloudWhenNoCustomProviderConfigured() {
+		LlmProvider builtIn = provider(1L, LlmSystemProviderService.SYSTEM_PROVIDER_NAME, null);
+		builtIn.setApiKeyCiphertext("builtin-cipher");
+		LlmProvider blankCustom = provider(2L, "Blank Custom", null);
+		when(providerMapper.selectList(any())).thenReturn(Arrays.asList(builtIn, blankCustom));
+		when(systemProviderService.isSystemProvider(builtIn)).thenReturn(true);
+		when(systemProviderService.isSystemProvider(blankCustom)).thenReturn(false);
+		when(systemProviderService.getOrCreate()).thenReturn(builtIn);
+
+		AlgorithmLlmReviewConfig defaults = service().getEventReviewConfig();
+
+		assertEquals(Long.valueOf(1L), defaults.getProviderId());
+		verify(systemProviderService).getOrCreate();
+	}
+
+	@Test
+	void defaultAlgorithmConfigFallsBackToOortCloudWhenProviderListIsEmpty() {
+		LlmProvider builtIn = provider(1L, LlmSystemProviderService.SYSTEM_PROVIDER_NAME, null);
+		when(configMapper.selectOne(any())).thenReturn(null);
+		when(providerMapper.selectList(any())).thenReturn(Collections.emptyList());
+		when(systemProviderService.getOrCreate()).thenReturn(builtIn);
+
+		AlgorithmLlmReviewConfig defaults = service().getAlgorithmConfig(202L);
+
+		assertEquals(Long.valueOf(1L), defaults.getProviderId());
 	}
 
 	private LlmProvider provider(Long id, String name, String apiKey) {

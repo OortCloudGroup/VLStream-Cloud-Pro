@@ -72,6 +72,7 @@
                   <el-icon class="BtnImg">
                     <Plus />
                   </el-icon> {{ $tp('新建') }} </button>
+                <el-button type="success" plain @click="$router.push('/model-finetune')" style="margin-left: 8px">{{ $tp('一键微调') }}</el-button>
                 <button-group :button-list="toolbarButtonList" />
               </div>
           </div>
@@ -133,7 +134,7 @@
                 <span class="metric-value">{{ scope.row.recall }}</span>
                 <el-icon class="info-icon"><QuestionFilled /></el-icon>
               </div>
-              <el-button type="text" size="small" class="detail-link">{{ $tp('完整评估结果') }}</el-button>
+              <el-button type="primary" link size="small" class="detail-link" @click.stop="openEvalDialog(scope.row)">{{ $tp('完整评估结果') }}</el-button>
             </div>
             <span v-else>-</span>
           </template>
@@ -424,7 +425,8 @@
                     <path d="M40 44L32 36L24 44H40Z" stroke="#d9d9d9" stroke-width="2"/>
                   </svg>
                 </div>
-                <el-button type="primary" class="upload-btn"> {{ $tp('点击添加图片') }} </el-button>
+                <input ref="validationFileInput" type="file" accept=".jpg,.jpeg,.png,.bmp,image/jpeg,image/png,image/bmp" style="display: none" @change="handleValidationFileSelected" />
+                <el-button type="primary" class="upload-btn" @click.stop="handleImageUpload"> {{ $tp('点击添加图片') }} </el-button>
                 <div class="upload-tips">
                   <p class="drag-tip">{{ $tp('或拖拽图片至此处') }}</p>
                   <p class="format-tip">{{ $tp('图片类型为jpg、png、bmp、jpeg，图片大小限制在4M内') }}</p>
@@ -1091,6 +1093,25 @@
     </template>
   </el-dialog>
     </div>
+    <el-dialog v-model="evalDialogVisible" :title="$tp('训练评估报告') + ' · ' + (evalRow?.algorithmName || '')" width="560px" append-to-body destroy-on-close>
+      <div v-if="evalRow" style="display: grid; gap: 12px">
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item label="任务/模型ID">{{ evalRow.modelId || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="训练算法">{{ evalRow.trainAlgorithm || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="mAP">{{ evalRow.mapValue ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item label="精确率">{{ evalRow.precision ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item label="召回率">{{ evalRow.recall ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item label="训练状态">{{ executionStatusText(evalRow) }}</el-descriptions-item>
+        </el-descriptions>
+        <div v-if="evalRow.originalData?.executionMessage || evalRow.originalData?.errorMessage" style="font-size: 12px; color: #475569; background: #f8fafc; padding: 10px; border-radius: 8px">
+          {{ evalRow.originalData.executionMessage || evalRow.originalData.errorMessage }}
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="evalDialogVisible = false">{{ $tp('关闭') }}</el-button>
+        <el-button type="primary" @click="evalDialogVisible = false; $router.push('/algorithm-model')">{{ $tp('查看模型库') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -1283,6 +1304,12 @@ const historyTrainingId = ref(null)
 
 // Validate model control
 const showValidationView = ref(false)
+const evalDialogVisible = ref(false)
+const evalRow = ref(null)
+const openEvalDialog = (row) => {
+  evalRow.value = row
+  evalDialogVisible.value = true
+}
 const currentValidationItem = ref(null)
 
 // control - already , dialog
@@ -3021,9 +3048,19 @@ const handleBackFromValidation = () => {
   detectionResults.value = []
 }
 
+const validationFileInput = ref(null)
 // related method
 const handleImageUpload = () => {
-  ElMessage.info(uiText('点击选择图片'))
+  validationFileInput.value?.click()
+}
+
+const handleValidationFileSelected = (event) => {
+  const file = event?.target?.files?.[0]
+  if (file && validateImageFile(file)) {
+    uploadedImage.value = file
+    ElMessage.success(uiText('图片上传成功'))
+  }
+  if (event?.target) event.target.value = ''
 }
 
 const handleImageDrop = (event) => {

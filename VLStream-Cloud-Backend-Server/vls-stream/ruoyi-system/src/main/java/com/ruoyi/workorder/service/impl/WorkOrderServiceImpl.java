@@ -169,92 +169,65 @@ public class WorkOrderServiceImpl extends ServiceImpl<WorkOrderMapper, WorkOrder
             SysUser sysUser) {
         workOrderBo.setWorkOrderAppAll(processQuery.getWorkOrderAppAll());
         workOrderBo.setWorkOrderSynthesisAll(processQuery.getWorkOrderSynthesisAll());
-        // PageQuery build() method Build object
-        Page<WorkOrderVo> page = pageQuery.build();
-        HistoricProcessInstanceQuery historicProcessInstanceQuery = historyService.createHistoricProcessInstanceQuery()
-                .processInstanceTenantId(sysUser.getTenantId()).startedBy(sysUser.getUserId())
-                .orderByProcessInstanceStartTime().desc();
-        // Build
-        ProcessUtils.buildProcessSearch(historicProcessInstanceQuery, processQuery, processEngine, sysUser);
+        int pageNum = resolvePageNum(pageQuery);
+        int pageSize = resolvePageSize(pageQuery);
+        Page<WorkOrderVo> page = new Page<>(pageNum, pageSize);
+        String tenant = requireMatchingTrustedTenant(sysUser);
+        String userId = sysUser == null ? null : sysUser.getUserId();
+        boolean ordinaryAllowed = cn.dev33.satoken.stp.StpUtil.hasPermission("active-safety:workorder:my");
 
-        // workflow
-        if (com.ruoyi.common.utils.StringUtils.isNotBlank(processQuery.getState())) {
-            historicProcessInstanceQuery.variableValueEquals(PROCESS_STATUS_KEY,
-                    processQuery.getState());
-        }
-
-        List<HistoricProcessInstance> result = new ArrayList<>();
-        List<HistoricProcessInstance> filteredDef;
-        long pageTotal;
-        if (Boolean.TRUE.equals(processQuery.getWorkOrderAppAll())) {
-            List<String> appList = workOrderAppService.list().stream().map(item -> item.getAppId())
-                    .collect(Collectors.toList());
-            if (ObjectUtil.isNotEmpty(appList)) {
-                for (String appId : appList) {
-                    List<HistoricProcessInstance> list = historicProcessInstanceQuery.processDefinitionCategory(appId)
-                            .listPage(0, 10001);
-                    WorkflowOwnershipService.requireWithinTemporaryLimit(result.size() + list.size());
-                    if (ObjectUtil.isNotEmpty(list)) {
-                        result.addAll(list);
-                    }
-                }
-            }
-            pageTotal = result.size();
-            filteredDef = result;
-        } else if (Boolean.TRUE.equals(processQuery.getWorkOrderSynthesisAll())) {
-            List<String> wfSynthesisList = workOrderSynthesisService.list().stream().map(item -> item.getSynthesisId())
-                    .collect(Collectors.toList());
-            if (ObjectUtil.isNotEmpty(wfSynthesisList)) {
-                for (String synthesisId : wfSynthesisList) {
-                    List<HistoricProcessInstance> list = historicProcessInstanceQuery
-                            .processDefinitionCategory(synthesisId).listPage(0, 10001);
-                    WorkflowOwnershipService.requireWithinTemporaryLimit(result.size() + list.size());
-                    if (ObjectUtil.isNotEmpty(list)) {
-                        result.addAll(list);
-                    }
-                }
-            }
-            pageTotal = result.size();
-            filteredDef = result;
-        } else {
-            pageTotal = historicProcessInstanceQuery.count();
-            if (pageTotal <= 0) {
-                return TableDataInfo.build();
-            }
-            WorkflowOwnershipService.requireWithinTemporaryLimit((int) Math.min(pageTotal, 10001));
-            filteredDef = historicProcessInstanceQuery.listPage(0, 10001);
-            WorkflowOwnershipService.requireWithinTemporaryLimit(filteredDef.size());
-        }
-
-        // Get workOrderMap, after
-        Map<String, WorkOrderVo> workOrderMap = getWorkOrderMap(workOrderBo, "active-safety:workorder:my");
-
-        // in HistoricProcessInstance and workOrderMap in data
-        List<HistoricProcessInstance> matchedList = filteredDef.stream()
-                .filter(hisIns -> workOrderMap.containsKey(hisIns.getId()))
-                .collect(Collectors.toList());
-        int listSize = matchedList.size();
-        int offset = (int) (page.getSize() * (page.getCurrent() - 1));
-        // if offset , null / empty
-        if (offset >= listSize) {
-            page.setTotal(listSize);
-            page.setRecords(new ArrayList<>());
+        List<String> categoryIds = resolveCategoryIds(processQuery);
+        if ((Boolean.TRUE.equals(processQuery.getWorkOrderAppAll())
+                || Boolean.TRUE.equals(processQuery.getWorkOrderSynthesisAll()))
+                && CollUtil.isEmpty(categoryIds)) {
+            page.setTotal(0);
+            page.setRecords(Collections.emptyList());
             return TableDataInfo.build(page);
         }
-        int toIndex = (int) Math.min(offset + page.getSize(), listSize);
-        List<HistoricProcessInstance> historicProcessInstances = matchedList.subList(offset, toIndex);
+
+        long pageTotal = workOrderMapper.countOwnWorkOrderProcInsIds(
+                tenant, userId, ordinaryAllowed, workOrderBo, processQuery, categoryIds);
+        if (pageTotal <= 0) {
+            page.setTotal(0);
+            page.setRecords(Collections.emptyList());
+            return TableDataInfo.build(page);
+        }
+        long offset = (long) (pageNum - 1) * pageSize;
+        if (offset >= pageTotal) {
+            page.setTotal(pageTotal);
+            page.setRecords(Collections.emptyList());
+            return TableDataInfo.build(page);
+        }
+
+        List<String> procInsIds = workOrderMapper.selectOwnWorkOrderProcInsIdsPage(
+                tenant, userId, ordinaryAllowed, workOrderBo, processQuery, categoryIds, offset, pageSize);
+        if (CollUtil.isEmpty(procInsIds)) {
+            page.setTotal(pageTotal);
+            page.setRecords(Collections.emptyList());
+            return TableDataInfo.build(page);
+        }
+
+        Map<String, WorkOrderVo> workOrderMap = getWorkOrderMap(workOrderBo, "active-safety:workorder:my", procInsIds);
+        List<HistoricProcessInstance> fetchedInstances = historyService.createHistoricProcessInstanceQuery()
+                .processInstanceTenantId(tenant)
+                .processInstanceIds(new HashSet<>(procInsIds))
+                .list();
+        Map<String, HistoricProcessInstance> instanceById = fetchedInstances.stream()
+                .collect(Collectors.toMap(HistoricProcessInstance::getId, Function.identity(), (a, b) -> a));
+
         List<WorkOrderVo> workOrderVoList = new ArrayList<>();
-        for (HistoricProcessInstance hisIns : historicProcessInstances) {
-            // map find work order
-            WorkOrderVo workOrderVo = workOrderMap.get(hisIns.getId());
-            // Get workflow
+        for (String procInsId : procInsIds) {
+            HistoricProcessInstance hisIns = instanceById.get(procInsId);
+            WorkOrderVo workOrderVo = workOrderMap.get(procInsId);
+            if (hisIns == null || workOrderVo == null) {
+                continue;
+            }
             HistoricVariableInstance processStatusVariable = historyService.createHistoricVariableInstanceQuery()
                     .processInstanceId(hisIns.getId()).variableName(PROCESS_STATUS_KEY).singleResult();
             String processStatus = null;
             if (ObjectUtil.isNotNull(processStatusVariable)) {
                 processStatus = Convert.toStr(processStatusVariable.getValue());
             }
-            // old workflow
             if (processStatus == null) {
                 processStatus = ObjectUtil.isNull(hisIns.getEndTime()) ? ProcessStatus.RUNNING.getStatus()
                         : ProcessStatus.COMPLETED.getStatus();
@@ -265,8 +238,7 @@ public class WorkOrderServiceImpl extends ServiceImpl<WorkOrderMapper, WorkOrder
             workOrderVo.setProcessKey(hisIns.getProcessDefinitionKey());
             workOrderVo.setCategoryName(categoryLookupService.queryCategoryName(workOrderVo.getWorkorderId(),
                     processQuery.getCategoryType()));
-            // current workflow
-            List<Task> taskList = taskService.createTaskQuery().taskTenantId(sysUser.getTenantId())
+            List<Task> taskList = taskService.createTaskQuery().taskTenantId(tenant)
                     .processInstanceId(hisIns.getId()).includeIdentityLinks().list();
             if (CollUtil.isNotEmpty(taskList)) {
                 workOrderVo.setProcessStatus(
@@ -278,7 +250,7 @@ public class WorkOrderServiceImpl extends ServiceImpl<WorkOrderMapper, WorkOrder
             }
             workOrderVoList.add(workOrderVo);
         }
-        page.setTotal(listSize);
+        page.setTotal(pageTotal);
         page.setRecords(workOrderVoList);
         return TableDataInfo.build(page);
     }
@@ -451,7 +423,7 @@ public class WorkOrderServiceImpl extends ServiceImpl<WorkOrderMapper, WorkOrder
     private WorkOrderVo fillCommonFields(
             Map<String, WorkOrderVo> baseMap,
             ProcessQuery processQuery,
-            SysUser sysUser,
+            String tenant,
             String voKey,
             String taskId,
             String taskName,
@@ -467,15 +439,17 @@ public class WorkOrderServiceImpl extends ServiceImpl<WorkOrderMapper, WorkOrder
         w.setTaskName(taskName);
         w.setCreateTime(startTime);
         ProcessDefinition pd = repositoryService.createProcessDefinitionQuery()
-                .processDefinitionTenantId(sysUser.getTenantId())
+                .processDefinitionTenantId(tenant)
                 .processDefinitionId(procDefId)
                 .singleResult();
-        w.setProcDefName(pd.getName());
-        w.setProcDefVersion(pd.getVersion());
+        if (pd != null) {
+            w.setProcDefName(pd.getName());
+            w.setProcDefVersion(pd.getVersion());
+        }
         w.setProcInsId(voKey);
         w.setCategoryName(categoryLookupService.queryCategoryName(w.getWorkorderId(),
                 processQuery.getCategoryType()));
-        w.setProcessStatus(String.valueOf(variables.get(PROCESS_STATUS_KEY)));
+        w.setProcessStatus(variables == null ? null : String.valueOf(variables.get(PROCESS_STATUS_KEY)));
         return w;
     }
 
@@ -529,51 +503,75 @@ public class WorkOrderServiceImpl extends ServiceImpl<WorkOrderMapper, WorkOrder
     public TableDataInfo<WorkOrderVo> selectPageTodoWorkOrderList(
             ProcessQuery processQuery, WorkOrderBo workOrderBo,
             PageQuery pageQuery, SysUser sysUser) {
-        Map<String, WorkOrderVo> baseMap = getWorkOrderMap(workOrderBo, "active-safety:workorder:pending");
-        Set<String> processInstances = baseMap.keySet();
+        workOrderBo.setWorkOrderAppAll(processQuery.getWorkOrderAppAll());
+        workOrderBo.setWorkOrderSynthesisAll(processQuery.getWorkOrderSynthesisAll());
+        int pageNum = resolvePageNum(pageQuery);
+        int pageSize = resolvePageSize(pageQuery);
+        Page<WorkOrderVo> page = new Page<>(pageNum, pageSize);
+        String tenant = requireMatchingTrustedTenant(sysUser);
+        String userId = sysUser == null ? null : sysUser.getUserId();
+        boolean ordinaryAllowed = cn.dev33.satoken.stp.StpUtil.hasPermission("active-safety:workorder:pending");
+        List<String> categoryIds = resolveCategoryIds(processQuery);
+        Date taskBeginTime = parseTaskParamDate(processQuery, "beginTime");
+        Date taskEndTime = parseTaskParamDate(processQuery, "endTime");
 
-        // if workflow instance, null / empty
-        if (CollUtil.isEmpty(processInstances)) {
-            return TableDataInfo.build();
+        long total = workOrderMapper.countTodoWorkOrderTaskIds(
+                tenant, userId, ordinaryAllowed, workOrderBo, processQuery, categoryIds, taskBeginTime, taskEndTime);
+        if (total <= 0) {
+            page.setTotal(0);
+            page.setRecords(Collections.emptyList());
+            return TableDataInfo.build(page);
+        }
+        long offset = (long) (pageNum - 1) * pageSize;
+        if (offset >= total) {
+            page.setTotal(total);
+            page.setRecords(Collections.emptyList());
+            return TableDataInfo.build(page);
+        }
+        List<String> taskIds = workOrderMapper.selectTodoWorkOrderTaskIdsPage(
+                tenant, userId, ordinaryAllowed, workOrderBo, processQuery, categoryIds, taskBeginTime, taskEndTime, offset, pageSize);
+        if (CollUtil.isEmpty(taskIds)) {
+            page.setTotal(total);
+            page.setRecords(Collections.emptyList());
+            return TableDataInfo.build(page);
         }
 
-        return selectPageCommon(
-                processQuery, workOrderBo, pageQuery, sysUser,
-                // : TaskQuery
-                user -> taskService.createTaskQuery()
-                        .taskTenantId(user.getTenantId())
-                        .active()
-                        .processInstanceIdIn(processInstances)
-                        .includeProcessVariables()
-                        .taskAssignee(user.getUserId())
-                        .orderByTaskCreateTime().desc(),
-                // : TaskQuery
-                (query, pq) -> {
-                    TaskQuery tq = (TaskQuery) query;
-                    // workflow
-                    if (StringUtils.isNotBlank(pq.getState())) {
-                        tq.processVariableValueEquals(PROCESS_STATUS_KEY, pq.getState());
-                    }
-                    //
-                    processCategoryForTaskQuery(pq, tq);
-                },
-                // : count and listPage
-                q -> ((TaskQuery) q).count(),
-                (q, offset) -> ((TaskQuery) q).listPage(offset, pageQuery.getPageSize()),
-                // : Task -> WorkOrderVo
-                task -> {
-                    // only 「 fill 」
-                    return fillCommonFields(
-                            baseMap,
-                            processQuery,
-                            sysUser,
-                            task.getProcessInstanceId(),
-                            task.getId(),
-                            task.getName(),
-                            task.getCreateTime(),
-                            task.getProcessDefinitionId(),
-                            task.getProcessVariables());
-                });
+        List<Task> fetchedTasks = taskService.createTaskQuery()
+                .taskTenantId(tenant)
+                .includeProcessVariables()
+                .taskIds(taskIds)
+                .list();
+        Map<String, Task> taskById = fetchedTasks.stream()
+                .collect(Collectors.toMap(Task::getId, Function.identity(), (a, b) -> a));
+        Set<String> pageProcInsIds = fetchedTasks.stream()
+                .map(Task::getProcessInstanceId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<String, WorkOrderVo> baseMap = getWorkOrderMap(workOrderBo, "active-safety:workorder:pending", pageProcInsIds);
+
+        List<WorkOrderVo> voList = new ArrayList<>();
+        for (String taskId : taskIds) {
+            Task task = taskById.get(taskId);
+            if (task == null) {
+                continue;
+            }
+            WorkOrderVo vo = fillCommonFields(
+                    baseMap,
+                    processQuery,
+                    tenant,
+                    task.getProcessInstanceId(),
+                    task.getId(),
+                    task.getName(),
+                    task.getCreateTime(),
+                    task.getProcessDefinitionId(),
+                    task.getProcessVariables());
+            if (vo != null) {
+                voList.add(vo);
+            }
+        }
+        page.setTotal(total);
+        page.setRecords(voList);
+        return TableDataInfo.build(page);
     }
 
     // @Override
@@ -650,117 +648,70 @@ public class WorkOrderServiceImpl extends ServiceImpl<WorkOrderMapper, WorkOrder
     public TableDataInfo<WorkOrderVo> selectPageFinishedWorkOrderList(
             ProcessQuery processQuery, WorkOrderBo workOrderBo,
             PageQuery pageQuery, SysUser sysUser) {
+        workOrderBo.setWorkOrderAppAll(processQuery.getWorkOrderAppAll());
+        workOrderBo.setWorkOrderSynthesisAll(processQuery.getWorkOrderSynthesisAll());
+        int pageNum = resolvePageNum(pageQuery);
+        int pageSize = resolvePageSize(pageQuery);
+        Page<WorkOrderVo> page = new Page<>(pageNum, pageSize);
+        String tenant = requireMatchingTrustedTenant(sysUser);
+        String userId = sysUser == null ? null : String.valueOf(sysUser.getUserId());
+        boolean ordinaryAllowed = cn.dev33.satoken.stp.StpUtil.hasPermission("active-safety:workorder:completed");
+        List<String> categoryIds = resolveCategoryIds(processQuery);
 
-        // 1. Build work order map, after fill
-        Map<String, WorkOrderVo> baseMap = getWorkOrderMap(workOrderBo, "active-safety:workorder:completed");
-        Set<String> processInstances = baseMap.keySet();
-
-        // if workflow instance, null / empty ( processInstanceIdIn null / empty collection )
-        if (processInstances == null || processInstances.isEmpty()) {
-            Page<WorkOrderVo> emptyPage = new Page<>(pageQuery.getPageNum(), pageQuery.getPageSize());
-            emptyPage.setTotal(0);
-            emptyPage.setRecords(Collections.emptyList());
-            return TableDataInfo.build(emptyPage);
+        long total = workOrderMapper.countFinishedWorkOrderTaskIds(
+                tenant, userId, ordinaryAllowed, workOrderBo, categoryIds);
+        if (total <= 0) {
+            page.setTotal(0);
+            page.setRecords(Collections.emptyList());
+            return TableDataInfo.build(page);
+        }
+        long offset = (long) (pageNum - 1) * pageSize;
+        if (offset >= total) {
+            page.setTotal(total);
+            page.setRecords(Collections.emptyList());
+            return TableDataInfo.build(page);
+        }
+        List<String> taskIds = workOrderMapper.selectFinishedWorkOrderTaskIdsPage(
+                tenant, userId, ordinaryAllowed, workOrderBo, categoryIds, offset, pageSize);
+        if (CollUtil.isEmpty(taskIds)) {
+            page.setTotal(total);
+            page.setRecords(Collections.emptyList());
+            return TableDataInfo.build(page);
         }
 
-        // 2. HistoricTaskInstanceQuery ( and selectPageCommon in Query )
-        HistoricTaskInstanceQuery taskQuery = historyService.createHistoricTaskInstanceQuery()
-                .includeProcessVariables() // Query workflow variable, after
-                // fillCommonFields need to
-                .finished() // only Query already ( already )
-                .processInstanceIdIn(processInstances) // in workflow instancecollection in
-                .taskAssignee(String.valueOf(sysUser.getUserId()))
-                .orderByHistoricTaskInstanceEndTime().desc(); //
-        // ( main need to is to API )
+        List<HistoricTaskInstance> fetchedTasks = historyService.createHistoricTaskInstanceQuery()
+                .includeProcessVariables()
+                .taskIds(taskIds)
+                .list();
+        Map<String, HistoricTaskInstance> taskById = fetchedTasks.stream()
+                .collect(Collectors.toMap(HistoricTaskInstance::getId, Function.identity(), (a, b) -> a));
+        Set<String> pageProcInsIds = fetchedTasks.stream()
+                .map(HistoricTaskInstance::getProcessInstanceId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<String, WorkOrderVo> baseMap = getWorkOrderMap(workOrderBo, "active-safety:workorder:completed", pageProcInsIds);
 
-        // 3. Query ( and lambda in )
-        if (Boolean.TRUE.equals(processQuery.getWorkOrderAppAll())) {
-            List<String> appList = workOrderAppService.list().stream()
-                    .map(WorkOrderApp::getAppId)
-                    .collect(Collectors.toList());
-            if (!appList.isEmpty()) {
-                taskQuery.processCategoryIn(appList);
-            }
-        } else if (Boolean.TRUE.equals(processQuery.getWorkOrderSynthesisAll())) {
-            List<String> synList = workOrderSynthesisService.list().stream()
-                    .map(WorkOrderSynthesis::getSynthesisId)
-                    .collect(Collectors.toList());
-            if (!synList.isEmpty()) {
-                taskQuery.processCategoryIn(synList);
-            }
-        }
-
-        // 4. all history task ( to )
-        List<HistoricTaskInstance> allHistoricTasks = taskQuery.listPage(0, 10001);
-        WorkflowOwnershipService.requireWithinTemporaryLimit(allHistoricTasks.size());
-
-        // 5. processInstanceId : only createTime new
-        Map<String, HistoricTaskInstance> latestByProcIns = new HashMap<>(allHistoricTasks.size());
-        for (HistoricTaskInstance hti : allHistoricTasks) {
-            String procInsId = hti.getProcessInstanceId();
-            if (procInsId == null) {
-                // workflow instance id record ( Update )
+        List<WorkOrderVo> voList = new ArrayList<>();
+        for (String taskId : taskIds) {
+            HistoricTaskInstance hist = taskById.get(taskId);
+            if (hist == null) {
                 continue;
             }
-            HistoricTaskInstance existing = latestByProcIns.get(procInsId);
-            if (existing == null) {
-                latestByProcIns.put(procInsId, hti);
-            } else {
-                Date existCreate = existing.getCreateTime();
-                Date curCreate = hti.getCreateTime();
-                long existMillis = (existCreate == null) ? Long.MIN_VALUE : existCreate.getTime();
-                long curMillis = (curCreate == null) ? Long.MIN_VALUE : curCreate.getTime();
-                // if current record createTime , Replace
-                if (curMillis > existMillis) {
-                    latestByProcIns.put(procInsId, hti);
-                }
-            }
-        }
-
-        // 6. to List createTime ( in before)
-        List<HistoricTaskInstance> dedupList = new ArrayList<>(latestByProcIns.values());
-        dedupList.sort((a, b) -> {
-            Date da = a.getCreateTime();
-            Date db = b.getCreateTime();
-            long ta = (da == null) ? Long.MIN_VALUE : da.getTime();
-            long tb = (db == null) ? Long.MIN_VALUE : db.getTime();
-            return Long.compare(tb, ta); // : in before
-        });
-
-        // 7. ( after collection)
-        int pageSize = pageQuery.getPageSize();
-        int pageNum = pageQuery.getPageNum();
-        int offset = pageSize * (pageNum - 1);
-        int total = dedupList.size();
-        List<HistoricTaskInstance> pageHistoricTasks;
-        if (offset >= total) {
-            pageHistoricTasks = Collections.emptyList();
-        } else {
-            int toIndex = Math.min(offset + pageSize, total);
-            pageHistoricTasks = dedupList.subList(offset, toIndex);
-        }
-
-        // 8. after HistoricTaskInstance WorkOrderVo ( fillCommonFields)
-        List<WorkOrderVo> voList = new ArrayList<>();
-        for (HistoricTaskInstance hist : pageHistoricTasks) {
             WorkOrderVo vo = fillCommonFields(
                     baseMap,
                     processQuery,
-                    sysUser,
-                    hist.getProcessInstanceId(), // workflow instance id
-                    hist.getId(), // historic task id
-                    hist.getName(), // task
-                    hist.getCreateTime(), // createTime, /
-                    hist.getProcessDefinitionId(), // workflow definition id
-                    hist.getProcessVariables() // workflow variable
-            );
+                    tenant,
+                    hist.getProcessInstanceId(),
+                    hist.getId(),
+                    hist.getName(),
+                    hist.getCreateTime(),
+                    hist.getProcessDefinitionId(),
+                    hist.getProcessVariables());
             if (vo == null) {
-                continue; // fillCommonFields can in baseMap null
+                continue;
             }
-
-            // already field: info (from history workflow instance in )
             HistoricProcessInstance pi = historyService.createHistoricProcessInstanceQuery()
-                    .processInstanceTenantId(sysUser.getTenantId())
+                    .processInstanceTenantId(tenant)
                     .processInstanceId(hist.getProcessInstanceId())
                     .singleResult();
             if (pi != null) {
@@ -769,9 +720,6 @@ public class WorkOrderServiceImpl extends ServiceImpl<WorkOrderMapper, WorkOrder
             }
             voList.add(vo);
         }
-
-        // 9. object
-        Page<WorkOrderVo> page = new Page<>(pageNum, pageSize);
         page.setTotal(total);
         page.setRecords(voList);
         return TableDataInfo.build(page);
@@ -780,61 +728,88 @@ public class WorkOrderServiceImpl extends ServiceImpl<WorkOrderMapper, WorkOrder
     @Override
     public TableDataInfo<WorkOrderVo> selectPageClaimWorkOrderList(ProcessQuery processQuery, WorkOrderBo workOrderBo,
             PageQuery pageQuery, SysUser sysUser) {
-        Page<WorkOrderVo> page = new Page<>();
-        TaskQuery taskQuery = null;
-        Map<String, WorkOrderVo> workOrderMap = getWorkOrderMap(workOrderBo, "active-safety:workorder:claimable");
-        Set<String> processInstances = workOrderMap.keySet();
-        if (CollUtil.isEmpty(processInstances)) {
-            return TableDataInfo.build(Collections.emptyList());
-        }
-
+        workOrderBo.setWorkOrderAppAll(processQuery.getWorkOrderAppAll());
+        workOrderBo.setWorkOrderSynthesisAll(processQuery.getWorkOrderSynthesisAll());
+        int pageNum = resolvePageNum(pageQuery);
+        int pageSize = resolvePageSize(pageQuery);
+        Page<WorkOrderVo> page = new Page<>(pageNum, pageSize);
+        String tenant = requireMatchingTrustedTenant(sysUser);
+        boolean ordinaryAllowed = cn.dev33.satoken.stp.StpUtil.hasPermission("active-safety:workorder:claimable");
+        List<String> candidateGroups;
         try {
-            taskQuery = taskService.createTaskQuery().taskTenantId(sysUser.getTenantId()).active()
-                    .includeProcessVariables().processInstanceIdIn(processInstances)
-                    .taskCandidateUser(sysUser.getUserId())
-                    .taskCandidateGroupIn(TaskUtils.getCandidateGroup(sysUser)).orderByTaskCreateTime().desc();
-
+            candidateGroups = TaskUtils.getCandidateGroup(sysUser);
         } catch (Exception e) {
             throw new RuntimeException("当前用户无所属组织机构");
         }
-        // Build
-        ProcessUtils.buildProcessSearch(taskQuery, processQuery, processEngine, sysUser);
+        List<String> categoryIds = resolveCategoryIds(processQuery);
+        Date taskBeginTime = parseTaskParamDate(processQuery, "beginTime");
+        Date taskEndTime = parseTaskParamDate(processQuery, "endTime");
 
-        processCategoryForTaskQuery(processQuery, taskQuery);
-
-        long pageTotal = taskQuery.count();
+        long pageTotal = workOrderMapper.countClaimWorkOrderTaskIds(
+                tenant, sysUser.getUserId(), candidateGroups, ordinaryAllowed, workOrderBo, processQuery, categoryIds, taskBeginTime, taskEndTime);
         if (pageTotal <= 0) {
-            return TableDataInfo.build();
+            page.setTotal(0);
+            page.setRecords(Collections.emptyList());
+            return TableDataInfo.build(page);
+        }
+        long offset = (long) (pageNum - 1) * pageSize;
+        if (offset >= pageTotal) {
+            page.setTotal(pageTotal);
+            page.setRecords(Collections.emptyList());
+            return TableDataInfo.build(page);
+        }
+        List<String> taskIds = workOrderMapper.selectClaimWorkOrderTaskIdsPage(
+                tenant, sysUser.getUserId(), candidateGroups, ordinaryAllowed, workOrderBo, processQuery, categoryIds, taskBeginTime, taskEndTime, offset, pageSize);
+        if (CollUtil.isEmpty(taskIds)) {
+            page.setTotal(pageTotal);
+            page.setRecords(Collections.emptyList());
+            return TableDataInfo.build(page);
         }
 
-        int offset = pageQuery.getPageSize() * (pageQuery.getPageNum() - 1);
-        List<Task> taskList = taskQuery.listPage(offset, pageQuery.getPageSize());
+        List<Task> fetchedTasks = taskService.createTaskQuery()
+                .taskTenantId(tenant)
+                .includeProcessVariables()
+                .taskIds(taskIds)
+                .list();
+        Map<String, Task> taskById = fetchedTasks.stream()
+                .collect(Collectors.toMap(Task::getId, Function.identity(), (a, b) -> a));
+        Set<String> pageProcInsIds = fetchedTasks.stream()
+                .map(Task::getProcessInstanceId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<String, WorkOrderVo> workOrderMap = getWorkOrderMap(workOrderBo, "active-safety:workorder:claimable", pageProcInsIds);
+
         List<WorkOrderVo> flowList = new ArrayList<>();
-        for (Task task : taskList) {
+        for (String taskId : taskIds) {
+            Task task = taskById.get(taskId);
+            if (task == null) {
+                continue;
+            }
             WorkOrderVo workOrders = workOrderMap.get(task.getProcessInstanceId());
             if (workOrders == null) {
-                continue; //
+                continue;
             }
-            // current workflowinfo
             workOrders.setTaskId(task.getId());
             workOrders.setCreateTime(task.getCreateTime());
             workOrders.setTaskName(task.getName());
-            // workflow definitioninfo
             ProcessDefinition pd = repositoryService.createProcessDefinitionQuery()
-                    .processDefinitionTenantId(sysUser.getTenantId()).processDefinitionId(task.getProcessDefinitionId())
+                    .processDefinitionTenantId(tenant).processDefinitionId(task.getProcessDefinitionId())
                     .singleResult();
-            workOrders.setProcDefName(pd.getName());
-            workOrders.setProcDefVersion(pd.getVersion());
+            if (pd != null) {
+                workOrders.setProcDefName(pd.getName());
+                workOrders.setProcDefVersion(pd.getVersion());
+            }
             workOrders.setCategoryName(categoryLookupService.queryCategoryName(workOrders.getWorkorderId(),
                     processQuery.getCategoryType()));
-            // workflow info
             HistoricProcessInstance historicProcessInstance = historyService.createHistoricProcessInstanceQuery()
-                    .processInstanceTenantId(sysUser.getTenantId()).processInstanceId(task.getProcessInstanceId())
+                    .processInstanceTenantId(tenant).processInstanceId(task.getProcessInstanceId())
                     .singleResult();
-            String userId = historicProcessInstance.getStartUserId();
-            String userName = userService.selectUserNameById(userId);
-            workOrders.setStartUserId(userId);
-            workOrders.setStartUserName(userName);
+            if (historicProcessInstance != null) {
+                String userId = historicProcessInstance.getStartUserId();
+                String userName = userService.selectUserNameById(userId);
+                workOrders.setStartUserId(userId);
+                workOrders.setStartUserName(userName);
+            }
             workOrders.setId(workOrders.getId());
             workOrders.setTitle(workOrders.getTitle());
             flowList.add(workOrders);
@@ -842,6 +817,76 @@ public class WorkOrderServiceImpl extends ServiceImpl<WorkOrderMapper, WorkOrder
         page.setTotal(pageTotal);
         page.setRecords(flowList);
         return TableDataInfo.build(page);
+    }
+
+    private int resolvePageNum(PageQuery pageQuery) {
+        return (pageQuery == null || pageQuery.getPageNum() == null || pageQuery.getPageNum() < 1)
+                ? 1 : pageQuery.getPageNum();
+    }
+
+    private int resolvePageSize(PageQuery pageQuery) {
+        return (pageQuery == null || pageQuery.getPageSize() == null || pageQuery.getPageSize() < 1)
+                ? 10 : pageQuery.getPageSize();
+    }
+
+    private String requireMatchingTrustedTenant(SysUser sysUser) {
+        com.ruoyi.common.core.domain.model.LoginUser login = com.ruoyi.common.helper.LoginHelper.getLoginUser();
+        String tenant = login == null ? null : login.getTenantId();
+        if (com.ruoyi.common.utils.StringUtils.isBlank(tenant)) {
+            throw new com.ruoyi.common.exception.ServiceException("缺少可信租户标识");
+        }
+        if (sysUser != null && com.ruoyi.common.utils.StringUtils.isNotBlank(sysUser.getTenantId())
+                && !tenant.equals(sysUser.getTenantId())) {
+            throw new com.ruoyi.common.exception.ServiceException("用户租户不一致");
+        }
+        return tenant;
+    }
+
+    private List<String> resolveCategoryIds(ProcessQuery processQuery) {
+        if (processQuery == null) {
+            return Collections.emptyList();
+        }
+        if (Boolean.TRUE.equals(processQuery.getWorkOrderAppAll())) {
+            List<WorkOrderApp> apps = workOrderAppService.list();
+            if (CollUtil.isEmpty(apps)) {
+                return Collections.emptyList();
+            }
+            return apps.stream().map(WorkOrderApp::getAppId).filter(Objects::nonNull).collect(Collectors.toList());
+        }
+        if (Boolean.TRUE.equals(processQuery.getWorkOrderSynthesisAll())) {
+            List<WorkOrderSynthesis> list = workOrderSynthesisService.list();
+            if (CollUtil.isEmpty(list)) {
+                return Collections.emptyList();
+            }
+            return list.stream().map(WorkOrderSynthesis::getSynthesisId).filter(Objects::nonNull).collect(Collectors.toList());
+        }
+        return Collections.emptyList();
+    }
+
+    private Date parseTaskParamDate(ProcessQuery processQuery, String key) {
+        if (processQuery == null || processQuery.getParams() == null) {
+            return null;
+        }
+        Object raw = processQuery.getParams().get(key);
+        return raw == null ? null : DateUtils.parseDate(raw);
+    }
+
+    private Map<String, WorkOrderVo> getWorkOrderMap(WorkOrderBo workOrderBo, String requiredPage, Collection<String> procInsIds) {
+        if (CollUtil.isEmpty(procInsIds)) {
+            return Collections.emptyMap();
+        }
+        boolean ordinaryAllowed = requiredPage == null ? workflowOwnership.canAccessWorkOrders()
+            : cn.dev33.satoken.stp.StpUtil.hasPermission(requiredPage);
+        List<WorkOrderVo> workOrderList = workOrderMapper.selectVoList(
+            recognizedWorkOrders(buildQueryWrapper(workOrderBo, false), ordinaryAllowed)
+                .in(WorkOrder::getProcInsId, procInsIds));
+        return workOrderList.stream()
+                .filter(wo -> wo.getProcInsId() != null)
+                .collect(Collectors.toMap(
+                        WorkOrderVo::getProcInsId,
+                        Function.identity(),
+                        (existing, replacement) -> existing
+                ));
     }
 
     private Map<String, WorkOrderVo> getWorkOrderMap(WorkOrderBo workOrderBo, String requiredPage) {

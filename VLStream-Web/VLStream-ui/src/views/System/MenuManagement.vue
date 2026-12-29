@@ -46,8 +46,8 @@
             <el-table-column prop="path" :label="$tp('路由地址')" min-width="150" show-overflow-tooltip />
             <el-table-column prop="categoryName" :label="$tp('类型')" :width="clacPXToVW(100)" align="center">
               <template #default="scope">
-                <el-tag :type="scope.row.category === 1 ? 'primary' : 'success'">
-                  {{ scope.row.category === 1 ? $tp('菜单') : scope.row.category === 2 ? $tp('按钮') : $tp('未知') }}
+                <el-tag :type="scope.row.category === 0 ? 'warning' : scope.row.category === 1 ? 'primary' : 'success'">
+                  {{ scope.row.category === 0 ? $tp('目录') : scope.row.category === 1 ? $tp('菜单') : scope.row.category === 2 ? $tp('按钮') : $tp('未知') }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -127,12 +127,13 @@
 
         <el-form-item :label="$tp('菜单类型')" prop="category">
           <el-radio-group v-model="form.category">
+            <el-radio :label="0">{{ $tp('目录') }}</el-radio>
             <el-radio :label="1">{{ $tp('菜单') }}</el-radio>
             <el-radio :label="2">{{ $tp('按钮') }}</el-radio>
           </el-radio-group>
         </el-form-item>
 
-        <el-form-item v-if="form.category === 1" :label="$tp('路由地址')" prop="path">
+        <el-form-item v-if="form.category === 0 || form.category === 1" :label="$tp('路由地址')" prop="path">
           <el-input v-model="form.path" :placeholder="$tp('请输入路由 path (如 /system/users)')" />
         </el-form-item>
 

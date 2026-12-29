@@ -37,17 +37,17 @@
       current-row-key="id"
       @selection-change="handleSelectionChange"
     >
-      <el-table-column type="selection" :width="clacPXToVW(55)" />
-      <el-table-column :label="$tp('名称')" prop="name" show-overflow-tooltip />
-      <el-table-column :label="$tp('状态')" fixed="left" width="110">
+      <el-table-column type="selection" width="48" />
+      <el-table-column :label="$tp('名称')" prop="name" min-width="120" show-overflow-tooltip />
+      <el-table-column :label="$tp('状态')" fixed="left" width="100">
         <template #default="scope"><ProtocolAvailabilityBadge :availability="scope.row.availability" /></template>
       </el-table-column>
-      <el-table-column label="ip" prop="ip" show-overflow-tooltip />
-      <el-table-column :label="$tp('地址')" prop="addressMap" show-overflow-tooltip />
-      <el-table-column :label="$tp('设备厂商')" prop="firm" show-overflow-tooltip />
-      <el-table-column :label="$tp('设备型号')" prop="model" show-overflow-tooltip />
-      <el-table-column :label="$tp('用户名')" prop="userName" :width="clacPXToVW(100)" show-overflow-tooltip />
-      <el-table-column :label="$tp('密码')" prop="password" :width="clacPXToVW(150)">
+      <el-table-column label="ip" prop="ip" min-width="120" show-overflow-tooltip />
+      <el-table-column :label="$tp('地址')" prop="addressMap" min-width="130" show-overflow-tooltip />
+      <el-table-column :label="$tp('设备厂商')" prop="firm" min-width="96" show-overflow-tooltip />
+      <el-table-column :label="$tp('设备型号')" prop="model" min-width="96" show-overflow-tooltip />
+      <el-table-column :label="$tp('用户名')" prop="userName" width="96" show-overflow-tooltip />
+      <el-table-column :label="$tp('密码')" prop="password" width="120">
         <template #default="scope">
           <div class="password-container">
             <span v-if="!passwordVisibility[scope.row.id]">******</span>
@@ -58,15 +58,15 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column :label="$tp('播放类型')" prop="playType" :width="clacPXToVW(100)">
+      <el-table-column :label="$tp('播放类型')" prop="playType" width="90">
         <template #default="scope">
           <el-tag type="primary" v-if="scope.row.playType === '1'">{{ $tp('本地') }}</el-tag>
           <el-tag type="primary" v-if="scope.row.playType === '2'">{{ $tp('推流') }}</el-tag>
           <el-tag type="primary" v-if="scope.row.playType === '3'">EasyNTS</el-tag>
         </template>
       </el-table-column>
-      <el-table-column key="streamId" :label="$tp('流id')" prop="streamId" min-width="150" show-overflow-tooltip />
-      <el-table-column :label="$tp('操作')" align="right" fixed="right" :width="clacPXToVW(390)">
+      <el-table-column key="streamId" :label="$tp('流id')" prop="streamId" min-width="120" show-overflow-tooltip />
+      <el-table-column :label="$tp('操作')" align="right" fixed="right" width="356">
         <template #default="scope">
           <div class="operateAppBox flexRowAC" @click.stop>
             <PlatformRecordingActions protocol="ONVIF" :row-id="scope.row.id" />
@@ -1212,6 +1212,11 @@ getList();
 </script>
 
 <style scoped>
+.operateAppBox {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
 .ptz-capability-status {
   margin-top: 10px;
 }

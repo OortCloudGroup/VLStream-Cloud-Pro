@@ -278,7 +278,7 @@ const prefetchBusinessAssistant = () => {
   return businessAssistantChunk
 }
 const BusinessAssistant = defineAsyncComponent(prefetchBusinessAssistant)
-const assistantAnchor = shallowRef(null)
+const assistantAnchor = shallowRef({ dock: 'right', edgeOffset: 18, xRatio: 0.97, bottomOffset: 18 })
 const panelTransformOrigin = ref('50% 100%')
 const assistantVisited = ref(false)
 const assistantOrb = ref(null)
@@ -296,6 +296,7 @@ const capsuleSubmission = ref('')
 watch(hosting.active, () => { capsuleSubmission.value = '' }, { flush:'sync' })
 const assistantShell = createAssistantShellState({
   storage: typeof window === 'undefined' ? null : window.localStorage,
+  defaultCompactMode: 'orb',
 })
 const initialShell = assistantShell.getState()
 const businessAssistantOpen = ref(initialShell.panelVisible)
@@ -326,8 +327,8 @@ function updatePanelOriginFromTrigger(triggerEl) {
   panelTransformOrigin.value = computeTransformOrigin(sourceRect, { left: pos.left, top: pos.top, width, height })
 }
 
-const assistantPlaceholder = computed(() => hosting.active.value ? translatePhrase('询问当前画面或设置值守') : cms ? translatePhrase('让助手操作当前页面…') : translatePhrase(assistantPromptExample(
-  path => menuContainsPath(assistantMenuGroups.value, path), narrowViewport.value)))
+const assistantPlaceholder = computed(() => cms ? translatePhrase('让助手操作当前页面…') : (hosting.active.value ? translatePhrase('询问当前画面或设置值守') : translatePhrase(assistantPromptExample(
+  path => menuContainsPath(assistantMenuGroups.value, path), narrowViewport.value))))
 const sceneMode = shallowRef(null)
 const sceneEditor = shallowRef(null)
 const closeSquarePreview = shallowRef(null)
@@ -661,19 +662,21 @@ const menuRoutesMap = {
       children: [
         { path: '/vlstream/device', meta: { title: 'VLStream协议', icon: 'wvp-vls' } },
         { path: '/isup/isupDevice', meta: { title: 'ISUP协议', icon: 'wvp-haikang' } },
+        { path: '/dahua/dahuaDevice', meta: { title: '大华协议', icon: 'wvp-haikang' } },
         { path: '/ehome/device', meta: { title: 'EHome协议', icon: 'wvp-ehome' } },
         { path: '/rtsp/rtspDevice', meta: { title: 'RTSP协议', icon: 'wvp-rtsp' } },
         { path: '/onvif/cameraManage', meta: { title: 'ONVIF协议', icon: 'wvp-onvif' } },
+        { path: '/gbmanger/device', meta: { title: '国标设备', icon: 'wvp-gb' } },
+        { path: '/custom/device', meta: { title: '自定义协议', icon: '设备管理' } },
         {
           path: 'gb-protocol-menu',
-          meta: { title: '国标协议', icon: 'wvp-gb' },
+          meta: { title: '更多国标能力', icon: 'wvp-gb' },
           children: [
-            { path: '/gbmanger/device', meta: { title: '国标设备', icon: '设备管理' } },
             { path: '/gbmanger/cloudRecord', meta: { title: '云端录像', icon: '视频回放' } },
+            { path: '/gbmanger/recordPlan', meta: { title: '录像计划', icon: '视频回放' } },
             { path: '/gbmanger/streamPush', meta: { title: '推流列表', icon: '视频广场' } },
             { path: '/gbmanger/streamProxy', meta: { title: '拉流列表', icon: '视频广场' } },
             { path: '/gbmanger/platform', meta: { title: '国标级联', icon: '设备管理' } },
-            { path: '/gbmanger/recordPlan', meta: { title: '录像计划', icon: '视频回放' } },
             { path: '/gbmanger/administrativeGrouping', meta: { title: '行政分组', icon: '分组管理' } },
             { path: '/gbmanger/thoroughfare', meta: { title: '通道管理', icon: '设备管理' } },
             { path: '/gbmanger/alarm', meta: { title: '报警管理', icon: '事件' } },
@@ -681,7 +684,6 @@ const menuRoutesMap = {
             { path: '/gbmanger/wvpLive', meta: { title: '分屏监控', icon: '视频广场' } }
           ]
         },
-        { path: '/custom/device', meta: { title: '自定义', icon: '设备管理' } },
         { path: '/other-devices', meta: { title: '其他设备', icon: '其他设备' } }
       ]
     },
@@ -743,32 +745,29 @@ const menuRoutesMap = {
     }
   ],
   'algorithm-warehouse': [
-    { path: '/algorithm-management', meta: { title: '算法管理', icon: '算法管理' } },
-    { path: '/llm-provider-management', meta: { title: '大模型管理', icon: '算法管理' } },
-    {
-      path: 'dataset-annotation-menu',
-      meta: { title: '数据集与标注', icon: '数据集与标注' },
-      children: [
-        { path: '/data-management', meta: { title: '数据集管理', icon: '数据集与标注' } },
-        { path: '/smart-annotation', meta: { title: '智能标注', icon: '算法标注' } },
-        { path: '/llm-smart-annotation', meta: { title: '大模型标注', icon: '算法标注' } },
-        { path: '/algorithm-standard', meta: { title: '算法标注', icon: '算法标注' } },
-        ...annotationTools.map(toolMenuItem)
-      ]
-    },
+    { path: '/data-management', meta: { title: '1. 数据管理', icon: '数据集与标注' } },
+    { path: '/smart-annotation', meta: { title: '2. 智能标注', icon: '算法标注' } },
     {
       path: 'model-training-menu',
-      meta: { title: '模型训练', icon: '算法训练' },
+      meta: { title: '3. 模型训练与微调', icon: '算法训练' },
       children: [
-        { path: '/algorithm-training', meta: { title: '算法训练', icon: '算法训练' } },
-        { path: '/algorithm-model', meta: { title: '算法模型', icon: '算法模型' } }
+        { path: '/model-finetune', meta: { title: '一键微调工作台', icon: '算法训练' } },
+        { path: '/algorithm-training', meta: { title: '训练任务管理', icon: '算法训练' } }
       ]
     },
+    { path: '/algorithm-model', meta: { title: '4. 模型库与下发', icon: '算法模型' } },
     {
-      path: 'model-iteration-menu',
-      meta: { title: '模型迭代管理', icon: '模型迭代管理' },
-      children: iterationTools.map(toolMenuItem)
-    },
+      path: 'algo-advanced-menu',
+      meta: { title: '算法与模型配置', icon: '算法管理' },
+      children: [
+        { path: '/algorithm-management', meta: { title: '算法管理', icon: '算法管理' } },
+        { path: '/llm-provider-management', meta: { title: '大模型管理', icon: '算法管理' } },
+        { path: '/llm-smart-annotation', meta: { title: '大模型标注', icon: '算法标注' } },
+        { path: '/algorithm-standard', meta: { title: '算法标注', icon: '算法标注' } },
+        ...annotationTools.map(toolMenuItem),
+        ...iterationTools.map(toolMenuItem)
+      ]
+    }
   ],
   'ai-computing': [
     { path: '/container-instances', meta: { title: '训练任务', icon: '容器实例' } },
@@ -781,8 +780,6 @@ const menuRoutesMap = {
     { path: '/system/menus', meta: { title: '菜单管理', icon: '菜单管理' } },
     { path: '/system/depts', meta: { title: '部门管理', icon: '部门管理' } },
     { path: '/system/posts', meta: { title: '岗位管理', icon: '岗位管理' } },
-    { path: '/system/data-scopes', meta: { title: '数据权限', icon: '数据权限' } },
-    { path: '/system/api-scopes', meta: { title: '接口权限', icon: '接口权限' } },
     { path: '/system/device-firmwares', meta: { title: 'VLS协议设备固件管理', icon: '固件管理' } },
     { path: '/system/platform-logo', meta: { title: '平台设置', icon: '平台设置' } }
   ]
@@ -928,8 +925,13 @@ const getActiveMenuByRoute = (routePath) => {
     return 'video-aggregation'
   }
   for (const menuKey of Object.keys(menuRoutesMap)) {
-    const routes = getMenuRoutes(menuKey)
+    const routes = tenantMode.value === 'loading' ? (menuRoutesMap[menuKey] || []) : getMenuRoutes(menuKey)
     if (menuContainsPath(routes, routePath)) {
+      return menuKey
+    }
+  }
+  for (const menuKey of Object.keys(menuRoutesMap)) {
+    if (menuContainsPath(menuRoutesMap[menuKey] || [], routePath)) {
       return menuKey
     }
   }
@@ -937,7 +939,7 @@ const getActiveMenuByRoute = (routePath) => {
 }
 
 // , Set menu
-watch(() => route.path, (newPath) => {
+watch([() => route.path, tenantMode, menuPermissions], ([newPath]) => {
   const activeMenu = getActiveMenuByRoute(newPath)
   if (activeMenu !== activeTopMenu.value) {
     activeTopMenu.value = activeMenu

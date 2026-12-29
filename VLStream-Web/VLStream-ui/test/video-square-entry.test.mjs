@@ -249,3 +249,56 @@ test('switching view before its workspace mounts discards the draft for the prev
         assert.deepEqual(prompts,['高亮链路'])
     } finally {h.stop()}
 })
+
+test('returning to video after a scene point preview restores the previous multi-window workspace', async () => {
+    const h = square('video', 'grid', 4, false, true)
+    try {
+        const s = h.state
+        const camA = { id: 'cam-a', deviceName: 'A' }
+        const camB = { id: 'cam-b', deviceName: 'B' }
+        const camX = { id: 'cam-x', deviceName: 'X' }
+        s.displaySettings.value.deviceTypes = ['CUSTOM']
+        s.deviceList.value = [camA, camB, camX]
+        const dialog = s.layoutDialogs.value[0]
+        dialog.cameras[0] = camA
+        dialog.cameras[1] = camB
+
+        await s.setSquareView('topology')
+        assert.equal(s.layoutClosed.value, true)
+
+        s.openDeviceInSingleWindow(camX)
+        assert.equal(s.layoutClosed.value, false)
+        assert.equal(dialog.pointPreview, true)
+        assert.equal(dialog.layoutCount, 1)
+        assert.equal(dialog.cameras[0].id, 'cam-x')
+
+        await s.setSquareView('bim')
+        assert.equal(s.layoutClosed.value, true)
+        assert.equal(dialog.pointPreview, false)
+
+        await s.setSquareView('video')
+        assert.equal(s.layoutClosed.value, false)
+        assert.equal(s.presentationMode.value, 'grid')
+        assert.equal(dialog.layoutCount, 4)
+        assert.deepEqual(dialog.cameras.map(camera => camera?.id ?? null), ['cam-a', 'cam-b', null, null])
+    } finally {
+        h.stop()
+    }
+})
+
+test('returning to video stays closed when the user had closed video before leaving', async () => {
+    const h = square('video', 'grid', 4, true, true)
+    try {
+        const s = h.state
+        s.displaySettings.value.deviceTypes = ['CUSTOM']
+        s.deviceList.value = [{ id: 'cam-x', deviceName: 'X' }]
+        await s.setSquareView('topology')
+        s.openDeviceInSingleWindow(s.deviceList.value[0])
+        assert.equal(s.layoutClosed.value, false)
+        await s.setSquareView('video')
+        assert.equal(s.layoutClosed.value, true)
+        assert.equal(s.layoutDialogs.value[0].layoutCount, 0)
+    } finally {
+        h.stop()
+    }
+})

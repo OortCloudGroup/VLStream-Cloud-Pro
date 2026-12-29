@@ -79,7 +79,7 @@ public class PlusWebInvokeTimeInterceptor implements HandlerInterceptor {
     }
 
     static boolean isSensitiveRequest(String uri, Object mapping) {
-        // Use the resolved controller pattern too, including context paths and encoded requests.
+        // Match the resolved Spring route too, including an encoded URI or custom context path.
         String pattern = String.valueOf(mapping);
         return "/blade-auth/token".equals(uri)
             || uri.contains("/vls/iot/gateways")

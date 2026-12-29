@@ -172,8 +172,6 @@ import { canAccessPage } from '@/utils/menuAccess.mjs'
 import { menuPermissions, navigationUser } from '@/utils/menuAccessState'
 import { currentLocale, translatePhrase } from '@/i18n'
 
-import iconAlgoTunnel from '@/assets/img/workbench/algo_tunnel.png'
-import iconOperationLog from '@/assets/img/workbench/operation_log.png'
 import iconVideoPlaza from '@/assets/img/workbench/video_plaza.png'
 import iconSceneGovernance from '@/assets/img/workbench/scene_governance.png'
 import iconEventManagement from '@/assets/img/workbench/event_management.png'
@@ -222,10 +220,10 @@ const functionListSource = [
   { label: '场景治理', path: '/scene-governance', icon: iconSceneGovernance },
   { label: '事件管理', path: '/event-management', icon: iconEventManagement },
   { label: '算法超市', path: '/algorithm-management', icon: iconAlgoMarket },
-  { label: '算法隧道', icon: iconAlgoTunnel },
+  { label: '一键微调', path: '/model-finetune', icon: iconAlgoTraining },
   { label: '设备管理', path: '/vlstream/device', icon: iconDeviceManagement },
   { label: '视频回放', path: '/video-playback', icon: iconVideoPlayback },
-  { label: '操作日志', icon: iconOperationLog },
+  { label: '大华设备', path: '/dahua/dahuaDevice', icon: iconDeviceManagement },
   { label: '算法自主训练', path: '/algorithm-training', icon: iconAlgoTraining },
   { label: '算法编排', path: '/algorithm-task', icon: iconAlgoOrchestration }
 ]

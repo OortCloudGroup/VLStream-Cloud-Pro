@@ -38,7 +38,10 @@ import javax.annotation.Resource;
 import javax.servlet.http.HttpServletResponse;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Model dispatch status and signed hardware download endpoints.
@@ -153,6 +156,55 @@ public class VlsModelDispatchController extends BladeController {
 		@RequestParam(required = false) String status,
 		@RequestParam(defaultValue = "50") Integer limit) {
 		return R.data(taskService.listRecent(deviceId, status, limit == null ? 50 : limit));
+	}
+
+	@SaCheckPermission(value = {"vls:menu:algorithm-arrangement", "vls:menu:vlstream:device"}, mode = SaMode.OR)
+	@GetMapping("/model/{modelId}/summary")
+	@Operation(summary = "查询模型多格式产物就绪情况及已部署设备列表")
+	public R<Map<String, Object>> modelSummary(@PathVariable Long modelId) {
+		com.ruoyi.vlstream.test.vlstream.pojo.entity.AlgorithmModel model = modelMapper.selectById(modelId);
+		String tenant = com.ruoyi.common.helper.TenantContextHolder.getTenantId();
+		if (model == null || StringUtils.isBlank(tenant) || !tenant.equals(model.getTenantId())) {
+			return R.fail("模型不存在或无权访问");
+		}
+		Map<String, Object> summary = new LinkedHashMap<String, Object>();
+		summary.put("modelId", String.valueOf(model.getId()));
+		summary.put("modelName", model.getModelName());
+		summary.put("version", model.getVersion());
+		summary.put("algorithmId", model.getAlgorithmId() == null ? null : String.valueOf(model.getAlgorithmId()));
+		summary.put("trainingId", model.getTrainingId() == null ? null : String.valueOf(model.getTrainingId()));
+		summary.put("ptReady", StringUtils.isNotBlank(model.getModelPath()));
+		summary.put("onnxReady", StringUtils.isNotBlank(model.getOnnxModelPath()));
+		summary.put("rknnReady", StringUtils.isNotBlank(model.getRknnModelPath()));
+		summary.put("omReady", StringUtils.isNotBlank(model.getOmModelOutputPath()));
+		summary.put("modelPath", model.getModelPath());
+		summary.put("onnxModelPath", model.getOnnxModelPath());
+		summary.put("rknnModelPath", model.getRknnModelPath());
+		summary.put("omModelOutputPath", model.getOmModelOutputPath());
+		List<ModelDispatchTask> recent = taskService.listRecent(null, null, 200);
+		List<Map<String, Object>> deployedDevices = new ArrayList<Map<String, Object>>();
+		int successCount = 0;
+		for (ModelDispatchTask t : recent) {
+			boolean matchTraining = model.getTrainingId() != null && model.getTrainingId().equals(t.getTrainingId());
+			boolean matchAlgo = model.getTrainingId() == null && model.getAlgorithmId() != null && model.getAlgorithmId().equals(t.getAlgorithmId());
+			if (!matchTraining && !matchAlgo) {
+				continue;
+			}
+			if ("SUCCESS".equalsIgnoreCase(t.getDispatchStatus())) {
+				successCount++;
+			}
+			Map<String, Object> item = new LinkedHashMap<String, Object>();
+			item.put("requestId", t.getRequestId());
+			item.put("deviceId", t.getDeviceId());
+			item.put("modelType", t.getModelType());
+			item.put("dispatchStatus", t.getDispatchStatus());
+			item.put("deployedAt", t.getDeployedAt());
+			item.put("failureReason", t.getFailureReason());
+			deployedDevices.add(item);
+		}
+		summary.put("deployedDevices", deployedDevices);
+		summary.put("deployedSuccessCount", successCount);
+		return R.data(summary);
 	}
 
 	/**

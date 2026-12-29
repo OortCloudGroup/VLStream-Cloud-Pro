@@ -105,7 +105,10 @@
                     <VideoSquarePlaybackControls overlay :compact="compactToolbar(index - 1)"
                       :ptz-open="showPtz && activeWindowIndex === index - 1" :muted="windowMedia[index - 1]?.muted ?? true"
                       :can-mute="windowMedia[index - 1]?.canMute" :can-screenshot="windowMedia[index - 1]?.canScreenshot"
+                      :playback-mode="inlinePlaybackWindows.has(windowKey(index - 1))"
+                      :can-playback="!!dialog.cameras[index - 1]?.deviceData"
                       can-close :fullscreen="playerFullscreen" :busy="capturing"
+                      @toggle-playback="runWindowAction(index - 1, () => toggleInlinePlayback(index - 1))"
                       @toggle-mute="runWindowAction(index - 1, toggleSpeaker)" @screenshot="runWindowAction(index - 1, captureActiveFrame)"
                       :hosting-open="hostingKey === windowKey(index - 1)"
                       @ai-hosting="runWindowAction(index - 1, () => toggleHosting(index - 1))"
@@ -131,9 +134,18 @@
                   <!-- if data, -->
                   <template v-if="dialog.cameras[index - 1]">
                     <!-- OPlayer -->
-                    <div v-if="sharesThumbnailPlayers && dialog.cameras[index - 1].deviceData?.catalogSource === 'VIDEO_SQUARE'"
+                    <VideoSquareDevicePlayer v-if="(inlinePlaybackWindows.has(windowKey(index - 1)) || !sharesThumbnailPlayers) && dialog.cameras[index - 1].deviceData?.catalogSource === 'VIDEO_SQUARE'"
+                      :key="dialog.cameras[index - 1].id" :device="dialog.cameras[index - 1].deviceData"
+                      :inline-playback="inlinePlaybackWindows.has(windowKey(index - 1))"
+                      :active-schedule-map="activeScheduleMap"
+                      @return-live="inlinePlaybackWindows.delete(windowKey(index - 1))"
+                      @open-playback="inlinePlaybackWindows.add(windowKey(index - 1))"
+                      @source-change="selectedSources[index - 1] = $event" />
+                    <div v-else-if="sharesThumbnailPlayers && dialog.cameras[index - 1].deviceData?.catalogSource === 'VIDEO_SQUARE'"
                       :ref="element => setPreviewTarget(windowTargets, index - 1, element)" class="window-preview-target" />
-                    <VideoSquareDevicePlayer v-else-if="dialog.cameras[index - 1].deviceData?.catalogSource === 'VIDEO_SQUARE'" :key="dialog.cameras[index - 1].id" :device="dialog.cameras[index - 1].deviceData" @source-change="selectedSources[index - 1] = $event" />
+                    <VideoSquareInlinePlayback v-else-if="inlinePlaybackWindows.has(windowKey(index - 1)) && dialog.cameras[index - 1].deviceData?.catalogSource === 'VLSTREAM'"
+                      :protocol="'VLSTREAM'" :row-id="dialog.cameras[index - 1].deviceData.id"
+                      @return-live="inlinePlaybackWindows.delete(windowKey(index - 1))" />
                     <VlsDevicePlayer v-else-if="dialog.cameras[index - 1].deviceData?.catalogSource === 'VLSTREAM'" :key="dialog.cameras[index - 1].id" :device="dialog.cameras[index - 1].deviceData" compact-status />
                     <div
                       v-else-if="dialog.cameras[index - 1].deviceData && dialog.cameras[index - 1].deviceData.streamUrl"
@@ -207,6 +219,7 @@ import { translatePhrase as uiText } from '@/i18n'
 
 import VlsDevicePlayer from '@/components/VlsDevicePlayer.vue'
 import VideoSquareDevicePlayer from '@/views/VideoAggregation/components/VideoSquareDevicePlayer.vue'
+import VideoSquareInlinePlayback from '@/views/VideoAggregation/components/VideoSquareInlinePlayback.vue'
 import { computed, inject, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { assistantKey } from '@/utils/assistantConversation.mjs'
 import { useHoverScroll } from '@/composables/useHoverScroll'
@@ -237,6 +250,7 @@ const props = defineProps({
   autoPreview: Boolean,
   embedded: Boolean,
   active: { type: Boolean, default: true },
+  activeScheduleMap: { type: Object, default: () => ({}) },
   dialog: {
     type: Object,
     required: true
@@ -271,6 +285,7 @@ const sharedPreviews = computed(() => {
   }
   props.dialog.cameras.slice(0, props.dialog.layoutCount).forEach((camera, index) => {
     if (camera?.deviceData?.catalogSource !== 'VIDEO_SQUARE') return
+    if (inlinePlaybackWindows.has(windowKey(index))) return
     const target = windowTargets.get(index)
     if (target) players.set(camera.id, { device: camera.deviceData, target, thumbnail: false })
   })
@@ -418,6 +433,12 @@ const videoAreaElement = ref(null)
 const assistant = inject(assistantKey, null)
 const hostingKey = computed(() => assistant?.visible.value ? assistant.hosting.active.value?.key : null)
 const hostingWindows = shallowReactive(new Set())
+const inlinePlaybackWindows = shallowReactive(new Set())
+function toggleInlinePlayback(index) {
+  const id = windowKey(index)
+  if (inlinePlaybackWindows.has(id)) inlinePlaybackWindows.delete(id)
+  else inlinePlaybackWindows.add(id)
+}
 function windowSource(index) {
   const camera = props.dialog.cameras[index]
   return hostingSource(camera?.deviceData, sharesThumbnailPlayers.value ? sharedSources.get(camera?.id) : selectedSources.value[index])
@@ -432,6 +453,19 @@ function clearHosting() {
   hostingWindows.clear()
 }
 watch(() => assistant?.hosting.generation.value, clearHosting, { flush: 'sync' })
+watch(() => props.dialog.cameras.slice(0, props.dialog.layoutCount).map((camera, index) => [windowKey(index), camera?.id || '']), (nextPairs, prevPairs) => {
+  const prevMap = new Map(prevPairs || [])
+  const activeIds = new Set()
+  for (const [id, camId] of nextPairs) {
+    activeIds.add(id)
+    if (!camId || (prevMap.has(id) && prevMap.get(id) !== camId)) {
+      inlinePlaybackWindows.delete(id)
+    }
+  }
+  for (const id of [...inlinePlaybackWindows]) {
+    if (!activeIds.has(id)) inlinePlaybackWindows.delete(id)
+  }
+})
 watch(() => props.dialog.cameras.slice(0, props.dialog.layoutCount).map((camera, index) => camera && windowKey(index)), ids => {
   for (const id of hostingWindows) if (!ids.includes(id)) hostingWindows.delete(id)
 })

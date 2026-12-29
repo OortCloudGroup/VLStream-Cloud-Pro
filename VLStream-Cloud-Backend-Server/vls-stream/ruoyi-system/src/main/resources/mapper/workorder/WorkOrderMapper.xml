@@ -1,0 +1,276 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.workorder.mapper.WorkOrderMapper">
+
+    <!-- All table names are strictly lowercase for Linux MySQL 8.4 (lower_case_table_names=0). -->
+    <sql id="workOrderOwnedJoin">
+        INNER JOIN vls_workflow_ownership vwo
+            ON vwo.tenant_id = CAST(#{tenant} AS BINARY)
+           AND vwo.proc_ins_id = CAST(${procInsExpr} AS BINARY)
+           AND (
+               vwo.business_type = 'PERIODIC_WORK_ORDER'
+               OR (vwo.business_type = 'WORK_ORDER' AND #{ordinaryAllowed} = 1)
+           )
+        INNER JOIN work_order w
+            ON w.del_flag = '0'
+           AND w.tenant_id = #{tenant}
+           AND w.proc_ins_id IS NOT NULL
+           AND CAST(w.tenant_id AS BINARY) = vwo.tenant_id
+           AND CAST(w.proc_ins_id AS BINARY) = vwo.proc_ins_id
+           <if test="bo != null">
+               <if test="bo.systemId != null and bo.systemId != ''">AND w.system_id = #{bo.systemId}</if>
+               <if test="bo.projectId != null and bo.projectId != ''">AND w.project_id LIKE CONCAT('%', #{bo.projectId}, '%')</if>
+               <if test="bo.workorderId != null and bo.workorderId != ''">AND w.workorder_id = #{bo.workorderId}</if>
+               <if test="bo.processKey != null and bo.processKey != ''">AND w.process_key = #{bo.processKey}</if>
+               <if test="bo.workorderNumber != null and bo.workorderNumber != ''">AND w.workorder_number = #{bo.workorderNumber}</if>
+               <if test="bo.title != null and bo.title != ''">AND w.title = #{bo.title}</if>
+               <if test="bo.description != null and bo.description != ''">AND w.description = #{bo.description}</if>
+               <if test="bo.workorderStatus != null and bo.workorderStatus != ''">AND w.workorder_status = #{bo.workorderStatus}</if>
+               <if test="bo.priority != null and bo.priority != ''">AND w.priority = #{bo.priority}</if>
+               <if test="bo.processStatus != null and bo.processStatus != ''">AND w.process_status = #{bo.processStatus}</if>
+               <if test="bo.source != null and bo.source != ''">AND w.source = #{bo.source}</if>
+               <if test="bo.compensation != null and bo.compensation != ''">AND w.compensation = #{bo.compensation}</if>
+               <if test="bo.evaluate != null and bo.evaluate != ''">AND w.evaluate = #{bo.evaluate}</if>
+               <if test="bo.roomNumber != null and bo.roomNumber != ''">AND w.room_number = #{bo.roomNumber}</if>
+               <if test="bo.attachmentUrls != null and bo.attachmentUrls != ''">AND w.attachment_urls = #{bo.attachmentUrls}</if>
+               <if test="bo.createTime != null">AND w.create_time &gt;= #{bo.createTime}</if>
+               <if test="bo.updateTime != null">AND w.update_time &lt;= #{bo.updateTime}</if>
+           </if>
+           <if test="categoryIds != null and categoryIds.size() > 0">
+               AND w.workorder_id IN
+               <foreach collection="categoryIds" item="catId" open="(" separator="," close=")">
+                   #{catId}
+               </foreach>
+           </if>
+    </sql>
+
+    <sql id="ownWorkOrderWhere">
+        hp.TENANT_ID_ = #{tenant}
+        AND hp.START_USER_ID_ = #{userId}
+        <if test="pq != null">
+            <if test="pq.processKey != null and pq.processKey != ''">AND pd.KEY_ = #{pq.processKey}</if>
+            <if test="pq.processName != null and pq.processName != ''">AND pd.NAME_ = #{pq.processName}</if>
+            <if test="pq.category != null and pq.category != ''">AND pd.CATEGORY_ = #{pq.category}</if>
+            <if test="pq.proStartBeginTime != null and pq.proStartEndTime != null">
+                AND hp.START_TIME_ &gt;= #{pq.proStartBeginTime}
+                AND hp.START_TIME_ &lt;= #{pq.proStartEndTime}
+            </if>
+            <if test="pq.state != null and pq.state != ''">
+                AND EXISTS (
+                    SELECT 1 FROM act_hi_varinst hv
+                    WHERE hv.PROC_INST_ID_ = hp.ID_
+                      AND hv.TASK_ID_ IS NULL
+                      AND hv.NAME_ = 'processStatus'
+                      AND hv.TEXT_ = #{pq.state}
+                )
+            </if>
+        </if>
+        <if test="categoryIds != null and categoryIds.size() > 0">
+            AND pd.CATEGORY_ IN
+            <foreach collection="categoryIds" item="catId" open="(" separator="," close=")">
+                #{catId}
+            </foreach>
+        </if>
+    </sql>
+
+    <sql id="runtimeTaskCommonWhere">
+        t.TENANT_ID_ = #{tenant}
+        AND t.SUSPENSION_STATE_ = 1
+        <if test="pq != null">
+            <if test="pq.processKey != null and pq.processKey != ''">AND pd.KEY_ LIKE CONCAT('%', #{pq.processKey}, '%')</if>
+            <if test="pq.processName != null and pq.processName != ''">AND pd.NAME_ LIKE CONCAT('%', #{pq.processName}, '%')</if>
+            <if test="pq.category != null and pq.category != ''">AND pd.CATEGORY_ = #{pq.category}</if>
+            <if test="pq.proStartBeginTime != null and pq.proStartEndTime != null">
+                AND EXISTS (
+                    SELECT 1 FROM act_hi_procinst hp
+                    WHERE hp.ID_ = t.PROC_INST_ID_
+                      AND hp.END_TIME_ IS NULL
+                      AND hp.TENANT_ID_ = #{tenant}
+                      AND hp.START_TIME_ &gt;= #{pq.proStartBeginTime}
+                      AND hp.START_TIME_ &lt;= #{pq.proStartEndTime}
+                )
+            </if>
+        </if>
+        <if test="taskBeginTime != null and taskEndTime != null">
+            AND t.CREATE_TIME_ &gt;= #{taskBeginTime}
+            AND t.CREATE_TIME_ &lt;= #{taskEndTime}
+        </if>
+        <if test="categoryIds != null and categoryIds.size() > 0">
+            AND pd.CATEGORY_ IN
+            <foreach collection="categoryIds" item="catId" open="(" separator="," close=")">
+                #{catId}
+            </foreach>
+        </if>
+    </sql>
+
+    <sql id="finishedTaskWhere">
+        ht.PROC_INST_ID_ IS NOT NULL
+        AND ht.END_TIME_ IS NOT NULL
+        AND ht.ASSIGNEE_ = #{userId}
+        <if test="categoryIds != null and categoryIds.size() > 0">
+            AND pd.CATEGORY_ IN
+            <foreach collection="categoryIds" item="catId" open="(" separator="," close=")">
+                #{catId}
+            </foreach>
+        </if>
+    </sql>
+
+    <sql id="claimCandidateWhere">
+        t.ASSIGNEE_ IS NULL
+        AND EXISTS (
+            SELECT 1 FROM act_ru_identitylink il
+            WHERE il.TASK_ID_ = t.ID_
+              AND il.TYPE_ = 'candidate'
+              AND (
+                  il.USER_ID_ = #{userId}
+                  <if test="candidateGroups != null and candidateGroups.size() > 0">
+                      OR il.GROUP_ID_ IN
+                      <foreach collection="candidateGroups" item="groupId" open="(" separator="," close=")">
+                          #{groupId}
+                      </foreach>
+                  </if>
+              )
+        )
+    </sql>
+
+    <select id="countOwnWorkOrderProcInsIds" resultType="long">
+        SELECT COUNT(DISTINCT hp.ID_)
+        FROM act_hi_procinst hp
+        INNER JOIN act_re_procdef pd ON pd.ID_ = hp.PROC_DEF_ID_
+        <include refid="workOrderOwnedJoin">
+            <property name="procInsExpr" value="hp.ID_"/>
+        </include>
+        <where>
+            <include refid="ownWorkOrderWhere"/>
+        </where>
+    </select>
+
+    <select id="selectOwnWorkOrderProcInsIdsPage" resultType="string">
+        SELECT hp.ID_
+        FROM act_hi_procinst hp
+        INNER JOIN act_re_procdef pd ON pd.ID_ = hp.PROC_DEF_ID_
+        <include refid="workOrderOwnedJoin">
+            <property name="procInsExpr" value="hp.ID_"/>
+        </include>
+        <where>
+            <include refid="ownWorkOrderWhere"/>
+        </where>
+        GROUP BY hp.ID_, hp.START_TIME_
+        ORDER BY hp.START_TIME_ DESC, hp.ID_ DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countTodoWorkOrderTaskIds" resultType="long">
+        SELECT COUNT(DISTINCT t.ID_)
+        FROM act_ru_task t
+        INNER JOIN act_re_procdef pd ON pd.ID_ = t.PROC_DEF_ID_
+        <include refid="workOrderOwnedJoin">
+            <property name="procInsExpr" value="t.PROC_INST_ID_"/>
+        </include>
+        <where>
+            <include refid="runtimeTaskCommonWhere"/>
+            AND t.ASSIGNEE_ = #{userId}
+            <if test="pq != null and pq.state != null and pq.state != ''">
+                AND EXISTS (
+                    SELECT 1 FROM act_ru_variable rv
+                    WHERE rv.PROC_INST_ID_ = t.PROC_INST_ID_
+                      AND rv.TASK_ID_ IS NULL
+                      AND rv.NAME_ = 'processStatus'
+                      AND rv.TEXT_ = #{pq.state}
+                )
+            </if>
+        </where>
+    </select>
+
+    <select id="selectTodoWorkOrderTaskIdsPage" resultType="string">
+        SELECT t.ID_
+        FROM act_ru_task t
+        INNER JOIN act_re_procdef pd ON pd.ID_ = t.PROC_DEF_ID_
+        <include refid="workOrderOwnedJoin">
+            <property name="procInsExpr" value="t.PROC_INST_ID_"/>
+        </include>
+        <where>
+            <include refid="runtimeTaskCommonWhere"/>
+            AND t.ASSIGNEE_ = #{userId}
+            <if test="pq != null and pq.state != null and pq.state != ''">
+                AND EXISTS (
+                    SELECT 1 FROM act_ru_variable rv
+                    WHERE rv.PROC_INST_ID_ = t.PROC_INST_ID_
+                      AND rv.TASK_ID_ IS NULL
+                      AND rv.NAME_ = 'processStatus'
+                      AND rv.TEXT_ = #{pq.state}
+                )
+            </if>
+        </where>
+        GROUP BY t.ID_, t.CREATE_TIME_
+        ORDER BY t.CREATE_TIME_ DESC, t.ID_ DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countFinishedWorkOrderTaskIds" resultType="long">
+        SELECT COUNT(DISTINCT ht.PROC_INST_ID_)
+        FROM act_hi_taskinst ht
+        INNER JOIN act_re_procdef pd ON pd.ID_ = ht.PROC_DEF_ID_
+        <include refid="workOrderOwnedJoin">
+            <property name="procInsExpr" value="ht.PROC_INST_ID_"/>
+        </include>
+        <where>
+            <include refid="finishedTaskWhere"/>
+        </where>
+    </select>
+
+    <select id="selectFinishedWorkOrderTaskIdsPage" resultType="string">
+        SELECT ht.ID_
+        FROM act_hi_taskinst ht
+        INNER JOIN act_re_procdef pd ON pd.ID_ = ht.PROC_DEF_ID_
+        <include refid="workOrderOwnedJoin">
+            <property name="procInsExpr" value="ht.PROC_INST_ID_"/>
+        </include>
+        <where>
+            <include refid="finishedTaskWhere"/>
+            AND NOT EXISTS (
+                SELECT 1 FROM act_hi_taskinst ht2
+                WHERE ht2.PROC_INST_ID_ = ht.PROC_INST_ID_
+                  AND ht2.END_TIME_ IS NOT NULL
+                  AND ht2.ASSIGNEE_ = #{userId}
+                  AND (
+                      ht2.START_TIME_ &gt; ht.START_TIME_
+                      OR (ht2.START_TIME_ = ht.START_TIME_ AND ht2.ID_ &gt; ht.ID_)
+                  )
+            )
+        </where>
+        GROUP BY ht.ID_, ht.START_TIME_
+        ORDER BY ht.START_TIME_ DESC, ht.ID_ DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countClaimWorkOrderTaskIds" resultType="long">
+        SELECT COUNT(DISTINCT t.ID_)
+        FROM act_ru_task t
+        INNER JOIN act_re_procdef pd ON pd.ID_ = t.PROC_DEF_ID_
+        <include refid="workOrderOwnedJoin">
+            <property name="procInsExpr" value="t.PROC_INST_ID_"/>
+        </include>
+        <where>
+            <include refid="runtimeTaskCommonWhere"/>
+            AND <include refid="claimCandidateWhere"/>
+        </where>
+    </select>
+
+    <select id="selectClaimWorkOrderTaskIdsPage" resultType="string">
+        SELECT t.ID_
+        FROM act_ru_task t
+        INNER JOIN act_re_procdef pd ON pd.ID_ = t.PROC_DEF_ID_
+        <include refid="workOrderOwnedJoin">
+            <property name="procInsExpr" value="t.PROC_INST_ID_"/>
+        </include>
+        <where>
+            <include refid="runtimeTaskCommonWhere"/>
+            AND <include refid="claimCandidateWhere"/>
+        </where>
+        GROUP BY t.ID_, t.CREATE_TIME_
+        ORDER BY t.CREATE_TIME_ DESC, t.ID_ DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+</mapper>

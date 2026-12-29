@@ -39,7 +39,7 @@ const routes = [
   {
     path: '/',
     component: () => import('@/layout/index.vue'),
-    redirect: cms ? '/ai' : '/workspace',
+    redirect: cms ? '/ai' : '/video-square',
     meta: { requiresAuth: true },
     children: [
       ...(cms ? [{
@@ -387,6 +387,12 @@ const routes = [
         meta: { title: '算法训练', icon: '算法训练' }
       },
       {
+        path: '/model-finetune',
+        name: 'ModelFineTuneWorkspace',
+        component: () => import('@/views/AlgorithmTraining/ModelFineTuneWorkspace.vue'),
+        meta: { title: '一键微调', icon: '算法训练', parentMenu: 'algorithm-warehouse' }
+      },
+      {
         path: '/ssh-connection',
         name: 'SSHConnection',
         component: () => import('@/views/AlgorithmTraining/SSHConnection.vue'),
@@ -541,10 +547,20 @@ const routes = [
         meta: { title: '我的工单', icon: '工单', workOrderForms: true }
       },
       {
+        path: '/active-safety/work-orders/todo',
+        redirect: '/active-safety/work-orders/pending',
+        meta: { hideInMenu: true }
+      },
+      {
         path: '/active-safety/work-orders/pending',
         name: 'ActiveSafetyWorkOrdersPending',
         component: () => import('@/views/events/page/workOrderDesignManage/pendingWorkOrder.vue'),
         meta: { title: '待办工单', icon: '工单', workOrderForms: true }
+      },
+      {
+        path: '/active-safety/work-orders/done',
+        redirect: '/active-safety/work-orders/completed',
+        meta: { hideInMenu: true }
       },
       {
         path: '/active-safety/work-orders/completed',
@@ -557,6 +573,11 @@ const routes = [
         name: 'ActiveSafetyWorkOrdersClaimable',
         component: () => import('@/views/events/page/workOrderDesignManage/workOrderClaim.vue'),
         meta: { title: '可接工单', icon: '工单', workOrderForms: true }
+      },
+      {
+        path: '/active-safety/settings/active-safety',
+        redirect: '/active-safety/settings/secure',
+        meta: { hideInMenu: true }
       },
       {
         path: '/active-safety/settings/secure',

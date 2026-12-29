@@ -28,6 +28,7 @@ import 'virtual:svg-icons-register'
 import '@/assets/wvp/iconfont.css'
 import '@/assets/wvp/compat.scss'
 import '@/assets/style/polish.scss'
+import '@/styles/vls-modern-polish.css'
 import { installWvpCompat } from '@/utils/wvpCompat'
 // VLStream token apaas
 installSessionMessageGuard(ElMessage)

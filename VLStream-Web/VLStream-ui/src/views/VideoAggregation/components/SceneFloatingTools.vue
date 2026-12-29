@@ -239,7 +239,7 @@ onBeforeUnmount(detachListeners)
 .scene-tools-dock {
   position: absolute;
   top: var(--toolbar-inset, 82px);
-  right: 20px;
+  right: 16px;
   z-index: 12;
   display: flex;
   flex-direction: column;
@@ -377,14 +377,14 @@ onBeforeUnmount(detachListeners)
 }
 
 .scene-tools-panel {
-  margin-top: 10px;
-  width: min(392px, calc(100vw - 40px));
-  max-height: min(640px, calc(100dvh - var(--toolbar-inset, 82px) - 148px));
-  min-height: 160px;
+  margin-top: 8px;
+  width: min(320px, calc(100vw - 32px));
+  max-height: min(520px, calc(100dvh - var(--toolbar-inset, 82px) - 110px));
+  min-height: 140px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: 16px;
+  border-radius: 14px;
   box-sizing: border-box;
   -webkit-backdrop-filter: blur(24px) saturate(150%);
   backdrop-filter: blur(24px) saturate(150%);
@@ -392,8 +392,8 @@ onBeforeUnmount(detachListeners)
 
 .scene-tools-dock.is-inline .scene-tools-panel {
   position: absolute;
-  top: calc(100% + 14px);
-  right: calc(-16px - var(--panel-shift-x, 0px));
+  top: calc(100% + 10px);
+  right: calc(-8px - var(--panel-shift-x, 0px));
   margin-top: 0;
   z-index: 65;
 }

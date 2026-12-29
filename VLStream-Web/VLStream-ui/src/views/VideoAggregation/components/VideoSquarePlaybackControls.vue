@@ -1,8 +1,8 @@
 <template>
   <div class="square-playback-controls" :class="{ 'is-compact': compact, 'is-overlay': overlay }" role="toolbar" :aria-label="$tp('视频控制')" @pointerdown="handlePointerDown" @dblclick.stop @click.stop>
-    <button type="button" class="playback-control" data-action="microphone" disabled
-      :aria-label="$tp('麦克风')" :title="$tp('当前预览未开放对讲')">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="13" rx="4" /><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" /></svg>
+    <button type="button" class="playback-control playback-mode-btn" :class="{ 'is-active': playbackMode }" data-action="playback" :disabled="!canPlayback || busy"
+      :aria-label="$tp(playbackMode ? '返回直播' : '录像回放')" :aria-pressed="playbackMode" :title="$tp(playbackMode ? '返回直播' : '就地回放录像')" @click="dispatch('toggle-playback')">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
     </button>
     <button type="button" class="playback-control" data-action="speaker" :disabled="!canMute || busy"
       :aria-label="$tp('扬声器')" :aria-pressed="!muted" :title="$tp(muted ? '开启声音' : '关闭声音')" @click="dispatch('toggle-mute')">
@@ -42,18 +42,20 @@ const props = defineProps({
   canMute: Boolean,
   canScreenshot: Boolean,
   canClose: Boolean,
+  canPlayback: { type: Boolean, default: true },
+  playbackMode: { type: Boolean, default: false },
   fullscreen: Boolean,
   busy: Boolean,
 })
-const emit = defineEmits(['toggle-mute', 'screenshot', 'toggle-ptz', 'ai-hosting', 'toggle-fullscreen', 'close-video'])
+const emit = defineEmits(['toggle-playback', 'toggle-mute', 'screenshot', 'toggle-ptz', 'ai-hosting', 'toggle-fullscreen', 'close-video'])
 function handlePointerDown(event) {
   if (event.target.closest('button, input, select, textarea, a')) event.stopPropagation()
 }
 function dispatch(action, event) {
   if (action === 'close-video' && event?.detail > 1) return
-  if (props.busy || (action === 'toggle-mute' && !props.canMute) ||
+  if (props.busy || (action === 'toggle-mute' && !props.canMute) || (action === 'toggle-playback' && !props.canPlayback) ||
     (action === 'screenshot' && !props.canScreenshot) || (action === 'close-video' && !props.canClose)) return
-  if (['toggle-mute', 'screenshot', 'toggle-ptz', 'ai-hosting', 'toggle-fullscreen', 'close-video'].includes(action)) emit(action)
+  if (['toggle-playback', 'toggle-mute', 'screenshot', 'toggle-ptz', 'ai-hosting', 'toggle-fullscreen', 'close-video'].includes(action)) emit(action)
 }
 </script>
 
@@ -82,7 +84,11 @@ function dispatch(action, event) {
 .playback-control svg { display:none; }
 .playback-control::before { content:''; width:24px; height:24px; background:currentColor; mask:var(--control-icon) center / contain no-repeat; pointer-events:none; }
 .is-compact .playback-control::before { width:17px; height:17px; }
-.playback-control[data-action="microphone"] { --control-icon:url('../../../assets/mastergo/video-square/microphone.svg'); order:0; }
+.playback-control[data-action="playback"] { order: 0; }
+.playback-control[data-action="playback"]::before { display: none; }
+.playback-control[data-action="playback"] svg { display: block; width: 20px; height: 20px; }
+.is-compact .playback-control[data-action="playback"] svg { width: 15px; height: 15px; }
+.playback-control[data-action="playback"].is-active { background: #0ea5e9; color: #fff; }
 .playback-control[data-action="speaker"] { --control-icon:url('../../../assets/mastergo/video-square/speaker.svg'); order:1; }
 .playback-control[data-action="screenshot"] { --control-icon:url('../../../assets/mastergo/video-square/screenshot.svg'); order:2; }
 .playback-control[data-action="ptz"] { --control-icon:url('../../../assets/mastergo/video-square/ptz.svg'); order:3; }

@@ -144,7 +144,7 @@ public class LlmReviewManagementService {
 	private AlgorithmLlmReviewConfig defaultAlgorithmConfig(Long algorithmId) {
 		AlgorithmLlmReviewConfig defaults = new AlgorithmLlmReviewConfig();
 		defaults.setAlgorithmId(algorithmId);
-		defaults.setProviderId(systemProviderService.getOrCreate().getId());
+		defaults.setProviderId(resolveDefaultProviderId());
 		defaults.setEnabled(false);
 		defaults.setPromptTemplate(DEFAULT_PROMPT);
 		defaults.setDecisionThreshold(new BigDecimal("0.8000"));
@@ -152,6 +152,22 @@ public class LlmReviewManagementService {
 		defaults.setFailureStrategy("MANUAL_REVIEW");
 		defaults.setImageMode("FULL_AND_CROP");
 		return defaults;
+	}
+
+	private Long resolveDefaultProviderId() {
+		List<LlmProvider> enabled = providerMapper.selectList(new LambdaQueryWrapper<LlmProvider>()
+			.eq(LlmProvider::getEnabled, true)
+			.orderByDesc(LlmProvider::getUpdateTime)
+			.orderByDesc(LlmProvider::getId));
+		if (enabled != null) {
+			for (LlmProvider provider : enabled) {
+				if (provider != null && !systemProviderService.isSystemProvider(provider)
+					&& StringUtils.isNotBlank(provider.getApiKeyCiphertext())) {
+					return provider.getId();
+				}
+			}
+		}
+		return systemProviderService.getOrCreate().getId();
 	}
 
 	public AlgorithmLlmReviewConfig getEventReviewConfig() {

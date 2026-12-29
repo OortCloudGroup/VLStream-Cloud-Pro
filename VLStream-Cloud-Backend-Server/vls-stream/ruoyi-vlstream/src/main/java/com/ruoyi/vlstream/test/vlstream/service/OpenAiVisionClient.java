@@ -542,7 +542,7 @@ public class OpenAiVisionClient {
 		body.set("model", model);
 		body.set("temperature", 0);
 		body.set("stream", false);
-		if (originalImageMimeType != null) body.set("max_tokens", 16384);
+		body.set("max_tokens", originalImageMimeType != null ? 16384 : 2048);
 		JSONArray messages = new JSONArray();
 		messages.add(message);
 		body.set("messages", messages);
@@ -595,14 +595,91 @@ public class OpenAiVisionClient {
 
 	private String stripCodeFence(String raw) {
 		String value = StringUtils.trimToEmpty(raw);
+		int searchFrom = 0;
+		while (true) {
+			int fenceStart = value.indexOf("```", searchFrom);
+			if (fenceStart < 0) {
+				break;
+			}
+			int firstLine = value.indexOf('\n', fenceStart);
+			int fenceEnd = firstLine >= 0 ? value.indexOf("```", firstLine + 1) : -1;
+			if (firstLine < 0 || fenceEnd <= firstLine) {
+				break;
+			}
+			String fenced = value.substring(firstLine + 1, fenceEnd).trim();
+			if (fenced.startsWith("{") && fenced.endsWith("}")) {
+				return fenced;
+			}
+			searchFrom = fenceEnd + 3;
+		}
 		if (value.startsWith("```")) {
 			int firstLine = value.indexOf('\n');
-			int lastFence = value.lastIndexOf("```");
-			if (firstLine >= 0 && lastFence > firstLine) {
-				return value.substring(firstLine + 1, lastFence).trim();
+			int closeFence = firstLine >= 0 ? value.indexOf("```", firstLine + 1) : -1;
+			if (firstLine >= 0 && closeFence > firstLine) {
+				return value.substring(firstLine + 1, closeFence).trim();
 			}
 		}
+		int objStart = value.indexOf('{');
+		int objEnd = value.lastIndexOf('}');
+		if (objStart >= 0 && objEnd > objStart) {
+			String span = value.substring(objStart, objEnd + 1).trim();
+			if (isJsonObject(span)) {
+				return span;
+			}
+			String nested = findBalancedJsonObject(value);
+			if (nested != null) {
+				return nested;
+			}
+			return span;
+		}
 		return value;
+	}
+
+	private boolean isJsonObject(String candidate) {
+		try {
+			JSONUtil.parseObj(candidate);
+			return true;
+		} catch (Exception ignored) {
+			return false;
+		}
+	}
+
+	private String findBalancedJsonObject(String value) {
+		int depth = 0;
+		int start = -1;
+		boolean inString = false;
+		boolean escaped = false;
+		for (int i = 0; i < value.length(); i++) {
+			char ch = value.charAt(i);
+			if (inString) {
+				if (escaped) {
+					escaped = false;
+				} else if (ch == '\\') {
+					escaped = true;
+				} else if (ch == '"') {
+					inString = false;
+				}
+				continue;
+			}
+			if (ch == '"') {
+				inString = true;
+			} else if (ch == '{') {
+				if (depth == 0) {
+					start = i;
+				}
+				depth++;
+			} else if (ch == '}' && depth > 0) {
+				depth--;
+				if (depth == 0 && start >= 0) {
+					String candidate = value.substring(start, i + 1).trim();
+					if (isJsonObject(candidate)) {
+						return candidate;
+					}
+					start = -1;
+				}
+			}
+		}
+		return null;
 	}
 
 	private String read(InputStream input) throws Exception {

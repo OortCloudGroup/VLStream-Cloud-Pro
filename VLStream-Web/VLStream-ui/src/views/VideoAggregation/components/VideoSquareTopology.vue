@@ -272,7 +272,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue'
 import {
   Connection,
   Cpu,
@@ -322,6 +322,7 @@ const useLegacyMode = computed(() => {
 })
 
 // Unified real-time topology controls
+const viewportRef = ref(null)
 const filterCategory = ref('ALL')
 const filterOnline = ref('ALL')
 const searchKeyword = ref('')
@@ -441,11 +442,77 @@ function adjustZoom(delta) {
   zoom.value = Math.max(0.45, Math.min(1.85, Math.round((zoom.value + delta) * 100) / 100))
 }
 
-function resetView() {
-  zoom.value = 1
-  pan.x = 0
-  pan.y = 0
+function fitView() {
+  if (useLegacyMode.value) return
+  const el = viewportRef.value
+  if (!el) return
+  const vw = el.clientWidth
+  const vh = el.clientHeight
+  if (vw <= 0 || vh <= 0) return
+
+  const style = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null
+  const padLeft = parseFloat(style?.paddingLeft || '20') || 20
+  const padRight = parseFloat(style?.paddingRight || '20') || 20
+  const padTop = parseFloat(style?.paddingTop || '90') || 90
+  const padBottom = parseFloat(style?.paddingBottom || '24') || 24
+  const availW = Math.max(200, vw - padLeft - padRight - 24)
+  const availH = Math.max(160, vh - padTop - padBottom - 24)
+
+  const nodes = layout.value.nodes || []
+  let minX = 0
+  let minY = 0
+  let maxX = layout.value.width || 960
+  let maxY = layout.value.height || 360
+  if (nodes.length) {
+    minX = Infinity
+    minY = Infinity
+    maxX = -Infinity
+    maxY = -Infinity
+    for (const node of nodes) {
+      minX = Math.min(minX, node.x)
+      minY = Math.min(minY, node.y)
+      maxX = Math.max(maxX, node.x + node.width)
+      maxY = Math.max(maxY, node.y + node.height)
+    }
+    minY = Math.max(0, minY - 30)
+  }
+
+  const headerEl = el.querySelector?.('.topo-column-headers')
+  const headerHeight = Math.ceil(headerEl?.offsetHeight || 32)
+  const contentW = Math.max(1, maxX - minX)
+  const contentH = Math.max(1, (maxY - minY) + headerHeight)
+  const scale = Math.max(0.45, Math.min(1.15, Math.min(availW / contentW, availH / contentH)))
+  const roundedScale = Math.round(scale * 100) / 100
+
+  zoom.value = roundedScale
+  pan.x = Math.round((vw - padLeft - padRight - contentW * roundedScale) / 2 - minX * roundedScale)
+  pan.y = Math.round(Math.max(0, (vh - padTop - padBottom - contentH * roundedScale) / 2) - minY * roundedScale)
 }
+
+function resetView() {
+  fitView()
+}
+
+let viewportObserver = null
+onMounted(() => {
+  nextTick(fitView)
+  if (typeof ResizeObserver !== 'undefined' && viewportRef.value) {
+    viewportObserver = new ResizeObserver(() => {
+      if (props.active && !useLegacyMode.value) fitView()
+    })
+    viewportObserver.observe(viewportRef.value)
+  }
+})
+onBeforeUnmount(() => {
+  viewportObserver?.disconnect()
+  viewportObserver = null
+})
+watch(
+  [() => layout.value.width, () => layout.value.height, () => layout.value.nodes.length, () => props.active],
+  ([, , , active]) => {
+    if (active && !useLegacyMode.value) nextTick(fitView)
+  }
+)
 
 function startPan(e) {
   if (e.button !== 0 || e.target.closest('.u-node-card')) return
@@ -679,7 +746,7 @@ function selectLegacy(node) {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   box-sizing: border-box;
   position: relative;
   background-image: radial-gradient(color-mix(in srgb, var(--sw-muted, #64748b) 20%, transparent) 1px, transparent 1px);
