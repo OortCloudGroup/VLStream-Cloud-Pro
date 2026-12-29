@@ -745,28 +745,32 @@ const menuRoutesMap = {
     }
   ],
   'algorithm-warehouse': [
-    { path: '/data-management', meta: { title: '1. 数据管理', icon: '数据集与标注' } },
-    { path: '/smart-annotation', meta: { title: '2. 智能标注', icon: '算法标注' } },
+    { path: '/algorithm-management', meta: { title: '算法管理', icon: '算法管理' } },
+    { path: '/llm-provider-management', meta: { title: '大模型管理', icon: '算法管理' } },
     {
-      path: 'model-training-menu',
-      meta: { title: '3. 模型训练与微调', icon: '算法训练' },
+      path: 'dataset-annotation-menu',
+      meta: { title: '数据集与标注', icon: '数据集与标注' },
       children: [
-        { path: '/model-finetune', meta: { title: '一键微调工作台', icon: '算法训练' } },
-        { path: '/algorithm-training', meta: { title: '训练任务管理', icon: '算法训练' } }
-      ]
-    },
-    { path: '/algorithm-model', meta: { title: '4. 模型库与下发', icon: '算法模型' } },
-    {
-      path: 'algo-advanced-menu',
-      meta: { title: '算法与模型配置', icon: '算法管理' },
-      children: [
-        { path: '/algorithm-management', meta: { title: '算法管理', icon: '算法管理' } },
-        { path: '/llm-provider-management', meta: { title: '大模型管理', icon: '算法管理' } },
+        { path: '/data-management', meta: { title: '数据集管理', icon: '数据集与标注' } },
+        { path: '/smart-annotation', meta: { title: '智能标注', icon: '算法标注' } },
         { path: '/llm-smart-annotation', meta: { title: '大模型标注', icon: '算法标注' } },
         { path: '/algorithm-standard', meta: { title: '算法标注', icon: '算法标注' } },
-        ...annotationTools.map(toolMenuItem),
-        ...iterationTools.map(toolMenuItem)
+        ...annotationTools.map(toolMenuItem)
       ]
+    },
+    {
+      path: 'model-training-menu',
+      meta: { title: '模型训练', icon: '算法训练' },
+      children: [
+        { path: '/model-finetune', meta: { title: '一键微调工作台', icon: '算法训练' } },
+        { path: '/algorithm-training', meta: { title: '算法训练', icon: '算法训练' } },
+        { path: '/algorithm-model', meta: { title: '算法模型', icon: '算法模型' } }
+      ]
+    },
+    {
+      path: 'model-iteration-menu',
+      meta: { title: '模型迭代管理', icon: '模型迭代管理' },
+      children: iterationTools.map(toolMenuItem)
     }
   ],
   'ai-computing': [
