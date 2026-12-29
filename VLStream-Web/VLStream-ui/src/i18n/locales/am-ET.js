@@ -1,7 +1,10 @@
 // Amharic UI translations keyed by the Chinese source phrase.
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
+import { visionEnglish } from '../uiEnglish.js'
+
 export default {
+  ...visionEnglish,
   "数据集与标注": "የውሂብ ስብስቦች እና መለያዎች",
   "模型训练": "ሞዴል ማሰልጠኛ",
   "登录": "ግባ",
@@ -6786,5 +6789,9 @@ export default {
   "正在查询…": "Checking…",
   "询问当前画面或设置值守": "Ask about this view or set up monitoring",
   "有人离开画面就提醒我": "Alert me when someone leaves the frame",
-  "命中会将抓拍和告警提交到平台。持续分析消耗 OortCloud 额度，抽帧可能漏检。停播或离页即停止。": "Matches send an alert and snapshots to the platform. Checks use OortCloud credits and may miss brief events. Monitoring ends when playback stops or you leave this page."
+  "命中会将抓拍和告警提交到平台。持续分析消耗 OortCloud 额度，抽帧可能漏检。停播或离页即停止。": "Matches send an alert and snapshots to the platform. Checks use OortCloud credits and may miss brief events. Monitoring ends when playback stops or you leave this page.",
+  "，暂无可用 ONNX": ", የሚገኝ ONNX አርቲፋክት የለም",
+  "ONNX 模型": "ONNX ሞዴል",
+  "暂无可用 ONNX 产物": "ምንም የሚገኙ ONNX አርቲፋክቶች የሉም",
+  "请选择支持的非空音频文件，最大 500 MiB": "ፋይል ይምረጡ · ኦዲዮ (0 < የፋይል መጠን ≤ 500 MiB)"
 }

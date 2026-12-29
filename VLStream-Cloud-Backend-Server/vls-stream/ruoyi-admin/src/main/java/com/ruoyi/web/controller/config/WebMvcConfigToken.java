@@ -57,7 +57,7 @@ public class WebMvcConfigToken implements WebMvcConfigurer {
         if (openApiAuthInterceptor == null) throw new IllegalStateException("Open API authentication interceptor missing");
         registry.addInterceptor(openApiAuthInterceptor).addPathPatterns("/open/v1/iot/**");
         registry.addInterceptor(authorizationInterceptor).addPathPatterns("/**");
-        registry.addInterceptor(assistantPlatformAccess).addPathPatterns("/vls/assistant/**");
+        registry.addInterceptor(assistantPlatformAccess).addPathPatterns("/vls/assistant/**", "/vlsLlmReview/oortcloud-authorization");
     }
 
     static boolean isPublicMarketRead(String method, String path) {

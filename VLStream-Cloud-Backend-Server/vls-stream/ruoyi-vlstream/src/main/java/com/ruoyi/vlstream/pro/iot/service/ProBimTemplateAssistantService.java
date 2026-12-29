@@ -45,8 +45,15 @@ public class ProBimTemplateAssistantService {
     private final OpenAiVisionClient client;
 
     public ModelChoices models() {
-        LlmProvider provider = providers.requireAuthorized();
-        return new ModelChoices(provider.getModelName(), client.listSceneModels(provider));
+        LlmProvider local = providers.vision();
+        String visionModel = local != null && Boolean.TRUE.equals(local.getAuthorized()) ? local.getModelName() : null;
+        try {
+            LlmProvider provider = providers.requireAuthorized();
+            return new ModelChoices(provider.getModelName(), client.listSceneModels(provider), visionModel);
+        } catch (ServiceException unavailable) {
+            if (visionModel == null) throw unavailable;
+            return new ModelChoices(null, Collections.emptyList(), visionModel);
+        }
     }
 
     public SavedTemplateScene latest(String tenant, String owner, String templateId) {
@@ -66,7 +73,7 @@ public class ProBimTemplateAssistantService {
         Suite suite = load(tenant, owner, templateId);
         ObjectNode current = suite.entry;
         checkRevision(current, request.revision);
-        LlmProvider provider = providers.requireAuthorized();
+        LlmProvider provider = request.visionProvider ? providers.requireVision() : providers.requireAuthorized();
         String model = StringUtils.trimToNull(request.model);
         if (model == null) model = provider.getModelName();
         else if (model.length() > 200 || !client.listSceneModels(provider).contains(model)) {
@@ -272,6 +279,7 @@ public class ProBimTemplateAssistantService {
 
     @Data
     public static class GenerateTemplateRequest {
+        private boolean visionProvider;
         private String prompt;
         private String model;
         private Integer revision;

@@ -1,11 +1,11 @@
 <template>
   <el-dialog :model-value="true" append-to-body align-center :title="$tp('测试触发') + ' · ' + rule.name"
-    width="min(600px, 94vw)" :close-on-click-modal="false" :close-on-press-escape="!running"
+    width="min(600px, 94vw)" :close-on-click-modal="!running" :close-on-press-escape="!running"
     :show-close="!running" @close="emit('close')">
     <div class="simulation">
       <el-upload drag :accept="AUDIO_ACCEPT" :auto-upload="false" :show-file-list="false" :disabled="running" @change="choose">
         <strong>{{ file?.name || $tp('拖入音频或点击选择文件') }}</strong>
-        <div>WAV · MP3 · M4A · OGG · FLAC · WebM / ≤ 25 MiB</div>
+        <div>WAV · MP3 · M4A · OGG · FLAC · WebM / ≤ 500 MiB</div>
       </el-upload>
       <el-switch v-model="createEvent" :disabled="running" :active-text="$tp('命中后写入事件中心（验证完整闭环）')" />
       <el-alert v-if="error" type="error" :title="translateUiMessage(error)" :closable="false" />
@@ -50,8 +50,8 @@ function reset() {
 }
 function choose(entry) {
   reset()
-  file.value = validAudioFile(entry.raw) ? entry.raw : null
-  if (!file.value) error.value = translatePhrase('请选择支持的非空音频文件，最大 25 MiB')
+  file.value = validAudioFile(entry.raw, 500 * 1024 * 1024) ? entry.raw : null
+  if (!file.value) error.value = translatePhrase('请选择支持的非空音频文件，最大 500 MiB')
 }
 async function detect() {
   if (running.value || !file.value) return

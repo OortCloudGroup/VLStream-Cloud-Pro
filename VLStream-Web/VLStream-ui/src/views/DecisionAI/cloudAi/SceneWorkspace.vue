@@ -193,7 +193,7 @@
     </el-dialog>
 
     <!-- 保留原场景模板配置弹窗 -->
-    <el-dialog v-model="opened" :title="editingId ? '配置场景模板' : '新建场景模板'" width="880px" class="cloud-ai-dialog" :close-on-click-modal="false" destroy-on-close>
+    <el-dialog v-model="opened" :title="editingId ? '配置场景模板' : '新建场景模板'" width="880px" class="cloud-ai-dialog" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" destroy-on-close>
       <el-alert v-if="formError" :title="formError" type="error" :closable="false" show-icon />
       <el-form ref="formRef" :model="form" label-position="top" :rules="rules" v-loading="formLoading">
         <section class="cloud-ai-section">

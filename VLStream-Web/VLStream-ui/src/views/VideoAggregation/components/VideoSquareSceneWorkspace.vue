@@ -183,11 +183,17 @@
                                     <div v-if="openToolMenu === 'model' && choices" class="tool-popover" role="listbox" :aria-label="$tp('本次生成模型')">
                                         <div class="popover-head">{{ $tp('本次生成模型') }}</div>
                                         <div class="popover-list">
-                                            <button type="button" role="option" class="popover-option" :class="{ 'is-active': selectedModel === '' }"
-                                                :aria-selected="selectedModel === ''" @click="chooseModel('')">
+                                            <button v-if="choices.visionModel" type="button" role="option" class="popover-option"
+                                                :class="{ 'is-active': visionSelected }" :aria-selected="visionSelected" @click="chooseModel('', true)">
+                                                <span class="option-main" data-i18n-ignore>{{ choices.visionModel }}</span>
+                                                <span class="option-badge">{{ $tp('内置视觉 · 免费') }}</span>
+                                                <Check v-if="visionSelected" class="option-check" aria-hidden="true" />
+                                            </button>
+                                            <button v-if="choices.defaultModel" type="button" role="option" class="popover-option" :class="{ 'is-active': !visionSelected && selectedModel === '' }"
+                                                :aria-selected="!visionSelected && selectedModel === ''" @click="chooseModel('')">
                                                 <span class="option-main" data-i18n-ignore>{{ choices.defaultModel }}</span>
                                                 <span class="option-badge">{{ $tp('租户默认模型') }}</span>
-                                                <Check v-if="selectedModel === ''" class="option-check" aria-hidden="true" />
+                                                <Check v-if="!visionSelected && selectedModel === ''" class="option-check" aria-hidden="true" />
                                             </button>
                                             <button v-for="model in choices.models" :key="model" type="button" role="option" class="popover-option"
                                                 :class="{ 'is-active': selectedModel === model }" :aria-selected="selectedModel === model"
@@ -339,7 +345,8 @@ const undoCount = computed(() => saved.value?.undoCount || 0)
 const busy = computed(() => phase.value === 'generating' || phase.value === 'loading')
 const starters = computed(() => sceneStarters[props.mode])
 const followUps = computed(() => sceneFollowUps[props.mode])
-const modelLabel = computed(() => selectedModel.value || choices.value?.defaultModel || '')
+const visionSelected = ref(false)
+const modelLabel = computed(() => visionSelected.value ? choices.value?.visionModel : selectedModel.value || choices.value?.defaultModel || '')
 const lastReplyFailed = computed(() => ['failed', 'stopped'].includes(messages.value.filter(m => m.role === 'assistant').at(-1)?.state))
 const status = computed(() => phase.value === 'generating' ? (isBim.value ? '正在调整当前模板' : '正在生成') : phase.value === 'loading' ? '正在载入'
     : phase.value === 'error' ? '需要重新载入' : runtimeErrors.value.length ? '页面运行有问题'
@@ -651,8 +658,9 @@ async function loadModels() {
         const getModels = isBim.value ? getBimTemplateAssistantModels : getVideoSquareSceneModels
         const response = await getModels({ signal: local.signal, localAuthToken: snapshot.token, platformAuthToken: snapshot.platformToken })
         if (local.signal.aborted || !authManager.isIdentityCurrent(snapshot)) return
-        if (!response.data?.defaultModel || !Array.isArray(response.data.models)) throw new Error('模型列表响应无效')
+        if ((!response.data?.defaultModel && !response.data?.visionModel) || !Array.isArray(response.data.models)) throw new Error('模型列表响应无效')
         choices.value = response.data
+        if (!response.data.defaultModel) visionSelected.value = true
         if (selectedModel.value && !response.data.models.includes(selectedModel.value)) selectedModel.value = ''
     } catch (failure) {
         if (!local.signal.aborted && authManager.isIdentityCurrent(snapshot)) modelError.value = failure.message || '模型列表响应无效'
@@ -747,6 +755,10 @@ function retryMessage(message) {
 async function submit(text) {
     const instruction = String(text ?? prompt.value).trim().slice(0, 2000)
     if (phase.value !== 'ready' || !instruction || !candidatesReady.value) return
+    if (visionSelected.value && !choices.value?.visionModel) {
+        modelError.value = '当前模型不可用，请切换模型或在大模型管理中检查授权。'
+        return
+    }
     if (checkIdentity()) { await load(); return }
     const options = begin()
     phase.value = 'generating'
@@ -761,7 +773,7 @@ async function submit(text) {
     selectedCandidateIds.value = null
     fresh.value = false
     try {
-        const data = { prompt: instruction, model: selectedModel.value || undefined, revision: revision.value, fresh: startFresh || undefined }
+        const data = { prompt: instruction, visionProvider: visionSelected.value, model: visionSelected.value ? choices.value?.visionModel : selectedModel.value || undefined, revision: revision.value, fresh: startFresh || undefined }
         const onPreview = scene => {
             if (!current(options)) return
             if (isBim.value) {
@@ -876,6 +888,10 @@ function clearScene() {
     userStopped = loadingModels.value = fresh.value = false
     bimPatch.value = null
     bimCustomized.value = false
+    identity = undefined
+    choices.value = null
+    selectedModel.value = modelError.value = ''
+    visionSelected.value = false
     saved.value = draft.value = point.value = null
     prompt.value = error.value = toast.value = ''
     selectedCandidateIds.value = null
@@ -929,7 +945,8 @@ function toggleToolMenu(name) {
     cameraQuery.value = ''
     openToolMenu.value = name
 }
-function chooseModel(model) {
+function chooseModel(model, vision = false) {
+    visionSelected.value = vision
     selectedModel.value = model
     closeToolMenu()
     nextTick(() => field.value?.focus({ preventScroll: true }))

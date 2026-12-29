@@ -52,7 +52,7 @@ public class AudioAlgorithmTestService {
     }
 
     public List<LlmProvider> listProviders() {
-        return management.listProviders();
+        return management.listProviders().stream().filter(provider -> !provider.isVisionProvider()).collect(Collectors.toList());
     }
 
     public Map<String, Object> localModels(String category) {
@@ -70,6 +70,7 @@ public class AudioAlgorithmTestService {
 
     private LlmProvider provider(Long id) {
         if (id == null) throw new ServiceException("请选择中转服务");
+        if (LlmSystemProviderService.VISION_ID.equals(id)) throw new ServiceException("视觉模型不支持音频输入或语音合成");
         LlmProvider provider = management.getProvider(id);
         if (provider == null || !Boolean.TRUE.equals(provider.getEnabled())) throw new ServiceException("中转服务不存在或未启用");
         if ((system.isSystemProvider(provider) || Boolean.TRUE.equals(provider.getSystemProvider())) && !system.isAuthorized(provider))
@@ -114,8 +115,37 @@ public class AudioAlgorithmTestService {
         String category = algorithm.getCategory().getCode();
         String task = AudioLocalModelRuntime.task(category);
         String tenant = CloudAiService.tenant();
-        if (algorithm.getTenantId() != null && !tenant.equals(algorithm.getTenantId())) throw new ServiceException("算法不属于当前租户", 403);
+        if (algorithm.getTenantId() != null && !tenant.equals(algorithm.getTenantId())
+                && !Boolean.TRUE.equals(algorithm.getCatalogSeed())) {
+            throw new ServiceException("算法不属于当前租户", 403);
+        }
         AlgorithmModel model = runtime.requireModel(request.modelId, task);
+        if (AudioLocalModelRuntime.SYNTHESIS.equals(task)) {
+            String text = StringUtils.trimToEmpty(request.text);
+            if (text.isEmpty() || text.length() > 4000) throw new ServiceException("合成文本须为 1 至 4000 个字符");
+            try {
+                Path wavOut = Files.createTempFile(runtime.workDir(), "tts-", ".wav");
+                try {
+                    long start = System.nanoTime();
+                    JsonNode output = runtime.runTextSynthesis(model, text, wavOut);
+                    byte[] wavBytes = Files.readAllBytes(wavOut);
+                    Map<String, Object> result = new LinkedHashMap<>();
+                    result.put("engine", "local");
+                    result.put("task", category);
+                    result.put("modelName", model.getModelName());
+                    result.put("audioBase64", Base64.getEncoder().encodeToString(wavBytes));
+                    result.put("audioMimeType", "audio/wav");
+                    result.put("audioFilename", "synthesis.wav");
+                    result.put("audioDurationMs", output.path("durationMs").asInt());
+                    result.put("durationMs", (System.nanoTime() - start) / 1000000);
+                    return result;
+                } finally {
+                    Files.deleteIfExists(wavOut);
+                }
+            } catch (IOException failure) {
+                throw new ServiceException("本地语音合成失败，请检查模型归档与依赖");
+            }
+        }
         double confidence = request.confidence == null ? 0.5 : request.confidence;
         if (!(confidence > 0 && confidence <= 1)) throw new ServiceException("置信度须大于 0 且不超过 1");
         if (StringUtils.length(request.wakeWord) > 500 || StringUtils.length(request.candidateLabels) > 4000) {
@@ -140,6 +170,15 @@ public class AudioAlgorithmTestService {
                     Set<String> words = new LinkedHashSet<>();
                     output.path("matches").forEach(match -> words.add(match.path("label").asText()));
                     result.put("matchedWords", new ArrayList<>(words));
+                } else if (AudioLocalModelRuntime.ASR.equals(task)) {
+                    result.put("transcript", output.path("transcript").asText(""));
+                } else if (AudioLocalModelRuntime.TRANSLATION.equals(task)) {
+                    result.put("transcript", output.path("transcript").asText(""));
+                    result.put("translatedText", output.path("translatedText").asText(""));
+                    if (output.hasNonNull("targetLanguage")) result.put("targetLanguage", output.path("targetLanguage").asText());
+                } else if (AudioLocalModelRuntime.VOICEPRINT.equals(task)) {
+                    result.put("predictions", output.path("matches"));
+                    if (output.hasNonNull("speaker")) result.put("speaker", output.path("speaker").asText());
                 } else {
                     result.put("predictions", output.path("matches"));
                 }

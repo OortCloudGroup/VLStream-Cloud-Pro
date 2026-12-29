@@ -191,7 +191,7 @@
       v-model="showModelDialog"
       :title="isEditingModel ? $tp('编辑算法模型') : $tp('新增算法模型')"
       width="35%"
-      :close-on-click-modal="false"
+      :close-on-click-modal="!modelDialogLoading"
       @close="handleModelDialogClose"
     >
       <el-form
@@ -704,7 +704,9 @@ const downloadModelFile = async (modelRow) => {
       return
     }
 
-    const downloadType = isAudioAnnotationType(originalData.annotationType) ? originalData.modelFormat || 'pt' : await promptDownloadModelType(modelRow)
+    const downloadType = isAudioAnnotationType(originalData.annotationType) && !originalData.trainingId
+      ? originalData.modelFormat || 'pt'
+      : await promptDownloadModelType(modelRow)
     identity.assertCurrent()
     if (!downloadType) {
       return

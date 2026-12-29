@@ -1,7 +1,10 @@
 // Nepali UI translations keyed by the Chinese source phrase.
 // Reviewed TSV entries in catalog.js take precedence. Generated from the
 // multi-language localization guide; edit entries directly when reviewing.
+import { visionEnglish } from '../uiEnglish.js'
+
 export default {
+  ...visionEnglish,
   "数据集与标注": "डेटासेट र लेबलिङ",
   "模型训练": "मोडेल प्रशिक्षण",
   "登录": "साइन इन गर्नुहोस्",
@@ -6786,5 +6789,9 @@ export default {
   "正在查询…": "Checking…",
   "询问当前画面或设置值守": "Ask about this view or set up monitoring",
   "有人离开画面就提醒我": "Alert me when someone leaves the frame",
-  "命中会将抓拍和告警提交到平台。持续分析消耗 OortCloud 额度，抽帧可能漏检。停播或离页即停止。": "Matches send an alert and snapshots to the platform. Checks use OortCloud credits and may miss brief events. Monitoring ends when playback stops or you leave this page."
+  "命中会将抓拍和告警提交到平台。持续分析消耗 OortCloud 额度，抽帧可能漏检。停播或离页即停止。": "Matches send an alert and snapshots to the platform. Checks use OortCloud credits and may miss brief events. Monitoring ends when playback stops or you leave this page.",
+  "，暂无可用 ONNX": ", उपलब्ध ONNX आर्टिफ्याक्ट छैन",
+  "ONNX 模型": "ONNX मोडेल",
+  "暂无可用 ONNX 产物": "उपलब्ध ONNX आर्टिफ्याक्टहरू छैनन्",
+  "请选择支持的非空音频文件，最大 500 MiB": "फाइल चयन गर्नुहोस् · अडियो (0 < फाइल आकार ≤ 500 MiB)"
 }
