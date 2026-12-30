@@ -9,10 +9,19 @@
   <div class="video-square" :class="{ 'is-dark': isDarkMode, 'is-video-view': viewMode === 'video', 'is-panel-right': viewMode === 'map', 'is-device-panel-open': !devicePanelCollapsed, 'is-default-video': viewMode === 'video' && presentationMode === 'default', 'is-bg-swap': viewMode !== 'video' }">
     <VideoSquareSharingPanel v-model="showSharing" :initial-owner-id="sharingOwnerId" :owned-devices="currentDevices" />
     <!-- main need to -->
-    <div class="main-content" :style="{ '--toolbar-inset': toolbarInset + 'px' }">
+    <div ref="squareContent" class="main-content" :data-bim-split="bimSplit?.edge"
+      :style="{ '--toolbar-inset': toolbarInset + 'px', ...bimSplitStyle }">
       <div class="fullscreen-toolbar-trigger" aria-hidden="true"></div>
       <div ref="bottomWorkspace" class="square-bottom-workspace" :class="{ 'is-bottom': presentationMode === 'bottom' }"
         :style="{ '--toolbar-inset': toolbarInset + 'px' }"></div>
+      <div v-if="bimSplit" :key="bimSplit.key" class="bim-video-divider" role="separator" tabindex="0"
+        :aria-label="$tp('调整 BIM 与视频区域大小')" :title="$tp('拖动调整大小，双击恢复默认比例')"
+        :aria-orientation="bimSplit.edge === 'right' ? 'vertical' : 'horizontal'"
+        :aria-valuemin="bimSplit.length - bimSplit.max - bimSplit.divider"
+        :aria-valuemax="bimSplit.length - bimSplit.min - bimSplit.divider"
+        :aria-valuenow="bimSplit.length - bimSplit.size - bimSplit.divider"
+        @pointerdown="beginBimSplit" @pointermove="moveBimSplit" @pointerup="moveBimSplit" @lostpointercapture="splitDrag = null"
+        @dblclick="resetBimSplit" @keydown="stepBimSplit"></div>
       <div id="square-scene-overlay"></div>
       <!-- info -->
       <div v-if="showDebugInfo" class="debug-panel">
@@ -67,7 +76,7 @@
             :layout-mode="layoutMode"
             :show-extended-layout="showExtendedLayout"
             :is-fullscreen="isFullscreen"
-            :open-window-count="openWindowCount"
+            :open-window-count="viewMode === 'bim' && layoutClosed ? 0 : openWindowCount"
             panel-side="right"
             :panel-collapsed="devicePanelCollapsed"
             @layout-select="handleLayoutSelect"
@@ -98,6 +107,7 @@
               v-show="!layoutClosed"
               :dialog="dialog"
               :active="!layoutClosed"
+              :bim-pane-size="bimSplit?.size"
               :presentation-mode="presentationMode"
               :thumbnail-devices="previewDevices" :show-thumbnails="!layoutClosed"
               :auto-preview="defaultAutoPreview"
@@ -328,6 +338,7 @@ import './video-square-loading.css'
 // Import controlcomponent
 import VideoLayoutControls from '@/components/VideoLayoutControls.vue'
 import { applyVideoPresentation } from '@/utils/videoSquarePresentation.mjs'
+import { bimVideoSplit } from '@/utils/videoSquareWindowWorkspace.mjs'
 import { readVideoSquarePreferences, saveVideoSquarePreferences } from '@/utils/videoSquareWorkspacePreferences.mjs'
 import { toggleVideoFullscreen, videoFullscreenContext } from '@/utils/videoSquareFullscreen.mjs'
 
@@ -340,7 +351,7 @@ import VideoSquareDevicePanel from './components/VideoSquareDevicePanel.vue'
 import VideoSquareCatalogTable from './components/VideoSquareCatalogTable.vue'
 import VideoSquareSharingPanel from './components/VideoSquareSharingPanel.vue'
 import VideoSquareDevicePicker from './components/VideoSquareDevicePicker.vue'
-import { catalogVideoCamera, assignVideoWindow, resizeVideoLayout, videoGridStyle, createEmptyVideoLayout, closeVideoWindow, fillLayoutWindows, customLayoutDimensions, VIDEO_LAYOUT_OPTIONS } from '@/utils/videoSquareLayout.mjs'
+import { catalogVideoCamera, assignVideoWindow, resizeVideoLayout, videoGridStyle, createEmptyVideoLayout, closeVideoWindow, fillLayoutWindows, customLayoutDimensions, resolveLayoutSpec, VIDEO_LAYOUT_OPTIONS } from '@/utils/videoSquareLayout.mjs'
 import { useCustomAvailabilityClock } from '@/utils/useCustomAvailabilityClock'
 import PlatformRecordingActions from '@/components/PlatformRecordingActions.vue'
 import { defaultVideoSource, videoSourceOnline } from '@/utils/videoSquareCatalog'
@@ -428,6 +439,7 @@ if (businessAssistant) {
   }, { immediate: true }))
   onUnmounted(() => {
     if (businessAssistant.sceneEditor.value === openSceneEditor) {
+        if (businessAssistant.sceneVideoInset) businessAssistant.sceneVideoInset.value = null
       businessAssistant.scenePanelOpen.value = false
       businessAssistant.sceneEditor.value = null
       businessAssistant.sceneMode.value = null
@@ -545,6 +557,8 @@ const setSquareView = async value => {
   else updateMapMarkers()
   mapInstance?.invalidateSize()
 }
+const squareContent = ref(null)
+const squareSize = ref({width: 0, height: 0})
 const bottomWorkspace = ref(null)
 const floatingTools = ref(null)
 const toolbarInset = ref(82)
@@ -566,10 +580,14 @@ const closeDevicePanel = async () => {
 }
 let toolbarObserver
 onMounted(() => {
-  toolbarObserver = new ResizeObserver(() => {
-    toolbarInset.value = Math.ceil(floatingTools.value?.offsetHeight || 0) + 40
+  toolbarObserver = new ResizeObserver(entries => {
+    for (const {target} of entries) {
+      if (target === floatingTools.value) toolbarInset.value = Math.ceil(target.offsetHeight) + 40
+      if (target === squareContent.value) squareSize.value = {width: target.clientWidth, height: target.clientHeight}
+    }
   })
   if (floatingTools.value) toolbarObserver.observe(floatingTools.value)
+  if (squareContent.value) toolbarObserver.observe(squareContent.value)
 })
 onUnmounted(() => toolbarObserver?.disconnect())
 const handleDeviceSelect = device => {
@@ -637,6 +655,7 @@ const BOTTOM_DEFAULT_WINDOW_COUNT = 4
 const MAX_BOTTOM_VIDEO_WINDOWS = 25
 const selectPresentation = mode => {
   if (!['default', 'bottom'].includes(mode)) return
+  if (viewMode.value === 'bim') layoutClosed.value = false
   if (mode === 'default') closedPreviewIds.value = new Set()
   presentationMode.value = mode
   if (!layoutDialogs.value[0]?.layoutCount) restoreLayoutWindows()
@@ -732,6 +751,55 @@ const initialLayoutCount = 1
 const initialLayoutVariant = 'grid'
 const layoutDialogs = ref([createEmptyVideoLayout({id:1000,count:initialLayoutCount,variant:initialLayoutVariant,zIndex:3001,closed:layoutClosed.value})])
 const openWindowCount = computed(() => layoutDialogs.value.reduce((total, dialog) => total + (dialog.layoutCount || 0), 0))
+// Keep the same player and WebGL instances mounted. Their ResizeObservers
+// reflow the windows and camera independently as the divider moves.
+const splitRatios = ref({})
+const bimSplit = computed(() => {
+  if (viewMode.value !== 'bim' || layoutClosed.value) return null
+  const dialog = layoutDialogs.value[0]
+  if (!dialog?.layoutCount || dialog.minimized || dialog.pointPreview) return null
+  const rows = presentationMode.value === 'grid' ? resolveLayoutSpec(dialog.layoutCount, dialog.layoutVariant).rows : 1
+  return bimVideoSplit(squareSize.value, presentationMode.value, splitRatios.value, rows)
+})
+const bimSplitStyle = computed(() => bimSplit.value && ({
+  '--bim-video-size': bimSplit.value.size + 'px',
+  '--bim-divider-size': bimSplit.value.divider + 'px',
+}))
+if (businessAssistant?.sceneVideoInset) {
+  watch(bimSplit, split => {
+    businessAssistant.sceneVideoInset.value = split && { [split.edge]: split.size + split.divider }
+  })
+}
+let splitDrag = null
+const beginBimSplit = event => {
+  if (event.button !== 0 || !event.isPrimary) return
+  // When the pane grows, draggable video cells can move under the original
+  // press location. Suppress native HTML drag for this gesture only.
+  event.preventDefault()
+  event.currentTarget.focus({preventScroll: true})
+  const {edge, size} = bimSplit.value
+  const axis = edge === 'right' ? 'clientX' : 'clientY'
+  event.currentTarget.setPointerCapture(event.pointerId)
+  splitDrag = {axis, start: event[axis], size}
+}
+const setBimVideoSize = size => {
+  const {key, min, max, length} = bimSplit.value
+  splitRatios.value[key] = Math.min(max, Math.max(min, size)) / length
+}
+const moveBimSplit = event => {
+  if (!splitDrag || !event.currentTarget.hasPointerCapture(event.pointerId)) return
+  setBimVideoSize(splitDrag.size + splitDrag.start - event[splitDrag.axis])
+}
+const resetBimSplit = () => { delete splitRatios.value[bimSplit.value.key] }
+const stepBimSplit = event => {
+  const {edge, size, min, max} = bimSplit.value
+  const [back, next] = edge === 'right' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown']
+  if (event.key === 'Enter') resetBimSplit()
+  else if (event.key === back || event.key === next) setBimVideoSize(size + (event.key === back ? 16 : -16))
+  else if (event.key === 'Home' || event.key === 'End') setBimVideoSize(event.key === 'Home' ? max : min)
+  else return
+  event.preventDefault()
+}
 const nextLayoutDialogId = ref(1001)
 const maxLayoutZIndex = ref(3001)
 const ensureLayoutDialog = () => {
@@ -1453,6 +1521,7 @@ const handleExtendedLayoutSelect = (count, variant = 'grid') => {
   showExtendedLayout.value = false
 
   // after dialog
+  if (viewMode.value === 'bim') presentationMode.value = 'grid'
   openVideoDialogs(count, variant)
 
   console.log('选择扩展布局:', count)
@@ -1570,6 +1639,10 @@ const closeLayoutDialog = (dialogId) => {
 let collapsedVideoWorkspace = null
 const closeAllVideos = () => {
   const open = layoutDialogs.value.filter(dialog => dialog.layoutCount > 0)
+  if (viewMode.value === 'bim' && layoutClosed.value && open.length) {
+    layoutClosed.value = false
+    return
+  }
   if (!open.length) {
     if (collapsedVideoWorkspace) {
       const allowed = new Map(visibleDevices.value.map(device => [device.id, device]))

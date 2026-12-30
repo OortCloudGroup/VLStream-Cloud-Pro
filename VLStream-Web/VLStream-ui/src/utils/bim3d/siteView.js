@@ -63,8 +63,9 @@ export function measureOverview(site) {
 
 // Device anchors remain in world space. If a badge lands over a worker,
 // displace just its text to the closest edge of the working area.
-export function placeCaptions(tags, markers, camera, width, height, areas = []) {
+export function placeCaptions(tags, markers, camera, width, height, areas = [], toolbarInset = 0) {
   const slots = [], point = new THREE.Vector3()
+  const top = Math.min(height * 0.4, toolbarInset || (height > 365 ? 84 : 16))
   const clear = (x, y, half) => areas.every(a => x - half > a.right || x + half < a.left ||
     y - 17 > a.bottom || y + 17 < a.top)
   function project(object) {
@@ -79,11 +80,12 @@ export function placeCaptions(tags, markers, camera, width, height, areas = []) 
     if (!project(label)) continue
     const { x } = point, y = point.y - 12
     let dx = 0, dy = 0
-    if (!clear(x, y, 18)) {
+    if (y < top || !clear(x, y, 18)) {
       const options = areas.flatMap(area => [[0, area.top - 20 - y], [0, area.bottom + 20 - y],
         [area.left - 22 - x, 0], [area.right + 22 - x, 0]])
+      if (y < top) options.push([0, top - y], [0, top + 28 - y], [0, top + 56 - y])
       options.sort(([a, b], [c, d]) => Math.abs(a + b) - Math.abs(c + d))
-      const offset = options.find(([u, v]) => x + u > 20 && x + u < width - 20 && y + v > 20 && y + v < height - 15 &&
+      const offset = options.find(([u, v]) => x + u > 20 && x + u < width - 20 && y + v >= top && y + v < height - 15 &&
         clear(x + u, y + v, 18) && slots.every(slot => Math.abs(slot.y - y - v) >= 26 || Math.abs(slot.x - x - u) >= 38))
       if (offset) [dx, dy] = offset
     }
@@ -102,7 +104,6 @@ export function placeCaptions(tags, markers, camera, width, height, areas = []) 
   for (const { tag, x, y } of visible) {
     const half = tag.userData.halfWidth
     const px = width > half * 2 + 12 ? THREE.MathUtils.clamp(x, half + 6, width - half - 6) : x
-    const top = height > 365 ? 84 : 16
     let shift = THREE.MathUtils.clamp(y, top, Math.max(top, height - 17)) - y
     const offsets = tag.userData.cutaway ? [-18, -48, 12, -78, 42, 72, 102, 132]
       : [0, -30, 30, -60, 60, -90, 90, -120, 120]

@@ -65,6 +65,8 @@ export const siteEnglish = {
   "拖动工具栏": "Drag toolbar",
   "默认展示": "Default view",
   "底部排列": "Bottom arrangement",
+  "调整 BIM 与视频区域大小": "Resize the BIM and video panes",
+  "拖动调整大小，双击恢复默认比例": "Drag to resize or double-click to reset",
   "展开左侧设备栏": "Expand left device panel",
   "收起左侧设备栏": "Collapse left device panel",
   "展开右侧设备栏": "Expand right device panel",

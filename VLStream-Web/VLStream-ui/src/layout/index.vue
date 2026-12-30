@@ -85,7 +85,8 @@
         </div>
       </div>
     </el-header>
-    <AssistantOrb ref="assistantOrb" :model-value="assistantDraft" @update:model-value="editCapsuleDraft" v-model:anchor="assistantAnchor"
+    <AssistantOrb ref="assistantOrb" :model-value="assistantDraft" @update:model-value="editCapsuleDraft"
+      :anchor="orbAnchor" @update:anchor="assistantAnchor = $event"
       :visible="assistantCompactVisible && !scenePanelOpen && !route.meta.cmsHome" :expanded="businessAssistantOpen"
       :compact-mode="assistantCompactMode" :orb-state="assistantOrbVisualState"
       :pending="assistantPending || !!capsuleSubmission || !!hosting.active.value?.state.asking" :placeholder="assistantPlaceholder"
@@ -278,7 +279,15 @@ const prefetchBusinessAssistant = () => {
   return businessAssistantChunk
 }
 const BusinessAssistant = defineAsyncComponent(prefetchBusinessAssistant)
-const assistantAnchor = shallowRef({ dock: 'right', edgeOffset: 18, xRatio: 0.97, bottomOffset: 18 })
+const defaultAnchor = { dock: 'right', edgeOffset: 18, xRatio: 0.97, bottomOffset: 18 }
+const assistantAnchor = shallowRef(defaultAnchor)
+const sceneVideoInset = shallowRef(null)
+const orbAnchor = computed(() => {
+  // Keep the default orb off the player controls. A user-dragged anchor wins.
+  if (!sceneVideoInset.value || assistantAnchor.value !== defaultAnchor) return assistantAnchor.value
+  const {right = 0, bottom = 0} = sceneVideoInset.value
+  return {...defaultAnchor, edgeOffset: defaultAnchor.edgeOffset + right, bottomOffset: defaultAnchor.bottomOffset + bottom}
+})
 const panelTransformOrigin = ref('50% 100%')
 const assistantVisited = ref(false)
 const assistantOrb = ref(null)
@@ -838,7 +847,7 @@ const menuContainsPath = (items, routePath) => {
 
 provide(assistantKey, {
   hosting, visible: businessAssistantOpen, restoreFocus: restoreAssistantTriggerFocus,
-  sceneMode, sceneEditor, sceneDraft, sceneScope, sceneAllowed, scenePanelOpen, closeSquarePreview,
+    sceneMode, sceneEditor, sceneDraft, sceneScope, sceneAllowed, scenePanelOpen, closeSquarePreview, sceneVideoInset,
   home: cms ? {
     draft: assistantDraft,
     ready: computed(() => ['single', 'multi'].includes(tenantMode.value)),

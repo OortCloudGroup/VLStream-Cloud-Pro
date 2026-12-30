@@ -68,6 +68,43 @@ export function siteIndex(site, imported) {
   }
 }
 
+// OrbitControls reads the mouse binding once, on pointerdown. Choose the action
+// during capture so crossing a building in the middle of a pan never changes it.
+export function bindScenePointer({ canvas, controls, signal, pick, hitsModel, hover, choose }) {
+  let press
+  const moved = event => Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4
+  const updateHover = building => {
+    canvas.style.cursor = building ? 'pointer' : 'grab'
+    hover(building)
+  }
+  canvas.addEventListener('pointerdown', event => {
+    press = null
+    if (!controls.enabled || event.button !== 0 || !event.isPrimary) return
+    const building = pick(event)
+    const modified = event.ctrlKey || event.metaKey || event.shiftKey
+    if (event.pointerType !== 'touch') {
+      // Modified left drag already pans with the default ROTATE binding.
+      controls.mouseButtons.LEFT = modified || !controls.enablePan || building || hitsModel(event)
+        ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN
+    }
+    if (building && !modified) press = { id: event.pointerId, x: event.clientX, y: event.clientY, building }
+    canvas.style.cursor = 'grabbing'
+    hover(null)
+  }, { capture: true, signal })
+  canvas.addEventListener('pointermove', event => {
+    if (press && moved(event)) press = null
+    if (!event.buttons) updateHover(pick(event))
+  }, { signal })
+  canvas.addEventListener('pointerup', event => {
+    const building = pick(event)
+    if (press && press.id === event.pointerId && !moved(event) && building === press.building) choose(building)
+    press = null
+    updateHover(building)
+  }, { signal })
+  canvas.addEventListener('pointercancel', () => { press = null; updateHover(null) }, { signal })
+  canvas.addEventListener('pointerleave', () => updateHover(null), { signal })
+}
+
 export function createBimSceneEngine({ container, quality = 'auto', callbacks = {} }) {
   let renderer
   try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' }) }
@@ -126,8 +163,8 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
     const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0, 0.48, 1)
     const lighting = createContactLighting(renderer, scene, bloom)
     cleanup.push(() => lighting.dispose(), () => bloom.dispose())
-    let themeId = 'night', fade, flight, focused, hovered, pointerStart, tier = quality === 'low' ? 3 : 0
-    let autoFrame = false, shadowTime = 0, closeWork
+    let themeId = 'night', fade, flight, focused, hovered, tier = quality === 'low' ? 3 : 0
+    let autoFrame = false, manualAspect, toolbarInset = 0, shadowTime = 0, closeWork
     const colorKeys = ['skyTop', 'skyHorizon', 'fogColor', 'sunColor']
     const numberKeys = ['envIntensity', 'exposure', 'hemiIntensity', 'sunIntensity', 'bloomStrength', 'bloomThreshold', 'stars', 'fogDensity', 'daylight', 'sunElevation']
     function palette(id) {
@@ -182,6 +219,7 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
     }
     function fly(position, target) {
       dolly.reset()
+      manualAspect = null
       flight = { start: performance.now(), from: camera.position.clone(), origin: controls.target.clone(), position, target }
     }
     function inspect(mode) {
@@ -274,11 +312,14 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
     }
     function cut(position, target) {
       flight = null
+      manualAspect = null
       controls.target.copy(target)
       camera.position.copy(position)
       controls.update()
     }
-    controls.addEventListener('start', () => { flight = null; autoFrame = false; dolly.reset() })
+    controls.addEventListener('start', () => {
+      flight = null; autoFrame = false; manualAspect = camera.aspect; dolly.reset()
+    })
     function workAreas() {
       if (custom || inspectionMode || !stationTag?.visible) return []
       return projectActivities(site?.work, camera, canvas.clientWidth, canvas.clientHeight)
@@ -314,19 +355,16 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
         event.deltaY * units, event.target === stationTag.element)) return
       event.preventDefault()
       event.stopPropagation()
-      flight = null; autoFrame = false; controls.autoRotate = false
+      flight = null; autoFrame = false; manualAspect = camera.aspect; controls.autoRotate = false
       hovered = null; highlight()
       controls.update()
     }, { capture: true, passive: false, signal: events.signal })
-    const listen = (element, name, handler) => element.addEventListener(name, handler, { signal: events.signal })
     function pick(event) { return !custom && !inspectionMode && rayFor(event).intersectObjects(proxies, false).find(hit => hit.object.visible)?.object.parent.userData.buildingData }
     function choose(building) { if (building) { focusBuilding(building.buildingId); handlers.onBuildingClick?.(building.buildingId) } }
-    listen(canvas, 'pointermove', event => { if (!event.buttons) { hovered = pick(event); canvas.style.cursor = hovered ? 'pointer' : 'grab'; highlight() } })
-    listen(canvas, 'pointerleave', () => { hovered = null; highlight() })
-    listen(canvas, 'pointerdown', event => { pointerStart = event.button === 0 ? [event.clientX, event.clientY] : null })
-    listen(canvas, 'pointerup', event => {
-      if (pointerStart && Math.hypot(event.clientX - pointerStart[0], event.clientY - pointerStart[1]) <= 4) choose(pick(event))
-      pointerStart = null
+    bindScenePointer({
+      canvas, controls, signal: events.signal, pick, choose,
+      hitsModel: event => inspectionMode || (custom && rayFor(event).intersectObjects(custom.meshes, false).some(hit => hit.object.visible)),
+      hover: building => { hovered = building; highlight() },
     })
     function setActiveLevel(index) {
       dolly.reset()
@@ -410,6 +448,7 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
       }
       const pose = site.recipe.camera.overview
       autoFrame = !!pose.fit
+      manualAspect = null
       controls.autoRotate = false; controls.target.fromArray(pose.target); camera.position.fromArray(pose.pos); controls.update()
       windowStart = frames = 0
       resize(true)
@@ -417,7 +456,9 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
     function resize(reframe = false) {
       if (!container.clientWidth || !container.clientHeight) return
       const width = Math.max(1, container.clientWidth), height = Math.max(1, container.clientHeight)
-      const aspectChanged = camera.aspect !== width / height
+      toolbarInset = parseFloat(getComputedStyle(container).getPropertyValue('--toolbar-inset')) || 0
+      const previousAspect = camera.aspect
+      const aspectChanged = previousAspect !== width / height
       camera.aspect = width / height
       camera.zoom = section ? inspectionZoom(camera.aspect) : 1
       camera.updateProjectionMatrix()
@@ -425,6 +466,14 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
         const { position, target } = inspectionMode ? station.pose(inspectionMode, camera.aspect) : overviewPose()
         flight = null
         controls.target.copy(target); camera.position.copy(position); controls.update()
+      } else if (aspectChanged && site && !flight && !inspectionMode) {
+        // Fit the user's current view into a narrower pane without replacing
+        // their pan, rotation or zoom. Expanding back restores the distance.
+        manualAspect ??= previousAspect
+        const ratio = Math.min(previousAspect, manualAspect) / Math.min(camera.aspect, manualAspect)
+        camera.position.sub(controls.target).multiplyScalar(ratio).add(controls.target)
+        dolly.reset()
+        controls.update()
       }
       renderer.setSize(width, height); labels.setSize(width, height); lighting.resize(width, height)
     }
@@ -446,7 +495,7 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
       for (const water of site.waters) water.userData.setReflectionActive(water === nearest, themeId, sky.sunDir)
     }
     const unavailable = error => { renderer.setAnimationLoop(null); handlers.onUnavailable?.(error) }
-    listen(canvas, 'webglcontextlost', unavailable)
+    canvas.addEventListener('webglcontextlost', unavailable, { signal: events.signal })
     const tick = now => {
       if (!container.clientWidth || !container.clientHeight || document.hidden) { last = windowStart = frames = 0; return }
       if (canvas.width <= 2 || canvas.height <= 2 || Math.abs(canvas.clientWidth - container.clientWidth) > 2 || Math.abs(canvas.clientHeight - container.clientHeight) > 2) resize()
@@ -481,7 +530,7 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
       lighting.draw(camera, radius, delta)
       if (!inspectionMode) {
         labels.render(scene, camera)
-        if (!custom) placeCaptions(tags, pins.markers, camera, canvas.clientWidth, canvas.clientHeight, areas)
+        if (!custom) placeCaptions(tags, pins.markers, camera, canvas.clientWidth, canvas.clientHeight, areas, toolbarInset)
       }
       if (quality === 'auto' && tier < 3 && site) {
         windowStart ||= now; frames++

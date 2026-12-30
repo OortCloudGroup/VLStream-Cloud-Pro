@@ -12,7 +12,7 @@ const fakeComponent = name => defineComponent({
   name, props: { compactStatus: { type: Boolean, default: false }, description: String },
   setup: (props, { slots }) => () => h('div', { 'data-player': name, 'data-compact-status': String(props.compactStatus) }, props.description || slots.default?.()),
 })
-const components = Object.fromEntries(['VlsDevicePlayer', 'RtspDevicePlayer', 'SquareProtocolDevicePlayer', 'CameraRtcPlayer', 'RtcPlayer', 'Hikvision', 'ElSelect', 'ElOption', 'ElEmpty'].map(name => [name, fakeComponent(name)]))
+const components = Object.fromEntries(['VideoSquareInlinePlayback', 'VlsDevicePlayer', 'RtspDevicePlayer', 'SquareProtocolDevicePlayer', 'CameraRtcPlayer', 'RtcPlayer', 'Hikvision', 'ElSelect', 'ElOption', 'ElEmpty'].map(name => [name, fakeComponent(name)]))
 components.ElButton = defineComponent({ setup: (_, { slots }) => () => h('button', slots.default?.()) })
 components.PlatformRecordingActions = fakeComponent('PlatformRecordingActions')
 
@@ -24,6 +24,8 @@ function harness(path, values, dependencies = {}) {
   const deps = { computed, reactive, ref, watch, nextTick, __testEnv: {}, location: { protocol: 'http:' }, ...components,
     useDeviceRecording: () => ref(false),
     usePreviewReconnect: () => {}, // Timer lifecycle is covered by reconnect.test.mjs.
+    openGatewayLive: async () => { throw new Error('Unexpected gateway preview') },
+    stopGatewayLive: async () => {},
     getMqttSquareStatus() {}, getMqttSquareStreams() {}, createMqttSquarePreview() {},
     CAMERA_RTC_SOCKET_URL: 'wss://fixture.invalid', squareCameraRtcConfig: value => value,
     onBeforeUnmount: action => unmounts.push(action), onMounted: action => mounts.push(action),
@@ -337,7 +339,7 @@ test('CameraRTC compact indicator expires without stopping a session that can st
 
 test('video square alone opts each real protocol branch into compact display and uses no signal fallback', async () => {
   const deps = { VIDEO_PROTOCOLS: [{ value: 'VLSTREAM', path: '/device', label: 'VLStream' }], videoSourceKey: source => `${source.protocol}:${source.rowId}`,
-    defaultVideoSource: sources => sources?.[0], canPreviewVideoSource: source => source.status === 'ONLINE', videoSourceOnline: source => source.status === 'ONLINE', videoSourceState: source => source.status || 'UNKNOWN', customStatusDetail: () => 'UNKNOWN' }
+    defaultVideoSource: sources => sources?.[0], canPreviewVideoSource: source => source.status === 'ONLINE', videoSourceOnline: source => source?.status === 'ONLINE', videoSourceState: source => source.status || 'UNKNOWN', customStatusDetail: () => 'UNKNOWN' }
   for (const [source, name] of [[{ protocol: 'VLSTREAM', rowId: '1', status: 'ONLINE' }, 'VlsDevicePlayer'], [{ protocol: 'ONVIF', rowId: '2', playType: '1' }, 'RtspDevicePlayer'], [{ protocol: 'CUSTOM', rowId: '3' }, 'SquareProtocolDevicePlayer']]) {
     const player = harness('views/VideoAggregation/components/VideoSquareDevicePlayer.vue', { device: { deviceName: 'controlled', sources: [source] } }, deps)
     await flush()
@@ -346,7 +348,10 @@ test('video square alone opts each real protocol branch into compact display and
     player.close()
   }
   const missing = harness('views/VideoAggregation/components/VideoSquareDevicePlayer.vue', { device: { sources: [] } }, deps)
-  assert.match(await missing.html(), /无信号/)
+  const missingHtml = await missing.html()
+  assert.match(missingHtml, /设备离线/)
+  assert.doesNotMatch(missingHtml, /data-player=|查看回放|重新连接|<button/)
+  assert.deepEqual(missing.events, [['source-change', null]])
   missing.close()
   const offline = harness('views/VideoAggregation/components/VideoSquareDevicePlayer.vue', { device: { sources: [{ protocol: 'VLSTREAM', rowId: '1', status: 'OFFLINE' }] } }, deps)
   assert.match(await offline.html(), /data-player="VlsDevicePlayer"/)
@@ -459,7 +464,7 @@ test('a player moved to the main window resumes its decoded video and returns to
   player.close()
 })
 
-test('compact failed canvases contain only no signal, with no management or reconnect controls', async () => {
+test('failed previews hide diagnostics and device management, playback fallback requires explicit opt-in', async () => {
   const protocolDeps = { VIDEO_PROTOCOLS: [{ value: 'VLSTREAM', path: '/device', label: 'VLStream' }], videoSourceKey: source => `${source.protocol}:${source.rowId}`,
     defaultVideoSource: sources => sources?.[0], canPreviewVideoSource: () => false, videoSourceOnline: () => false, videoSourceState: () => 'OFFLINE', customStatusDetail: () => 'UNKNOWN' }
   const fallback = harness('views/VideoAggregation/components/VideoSquareDevicePlayer.vue', { device: { sources: [{ protocol: 'VLSTREAM', rowId: '1' }] } }, protocolDeps)
@@ -477,8 +482,16 @@ test('compact failed canvases contain only no signal, with no management or reco
     const html = await player.html()
     assert.match(html, /无信号/)
     assert.equal(html.includes('前往设备页'), false)
-    assert.equal(html.includes('重新连接'), false)
-    assert.equal(html.includes('<button'), false)
+    assert.doesNotMatch(html, /INTERNAL_DIAGNOSTIC|查看回放/)
+    if (path.endsWith('/SquareProtocolDevicePlayer.vue')) {
+      assert.match(html, /重新连接/)
+      assert.equal((html.match(/<button/g) || []).length, 1)
+      player.props.canPlaybackFallback = true
+      assert.match(await player.html(), /查看回放/)
+      assert.deepEqual(player.events, [])
+    } else {
+      assert.doesNotMatch(html, /重新连接|<button/)
+    }
     player.props.compactStatus = false
     assert.match(await player.html(), /重新连接/)
     player.close()

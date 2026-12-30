@@ -52,7 +52,7 @@
         <div class="dialog-main-content">
           <!--  -->
           <div class="video-player-section">
-            <div ref="videoAreaElement" class="video-area" :class="[`presentation-${presentationMode}`, { 'is-multi-screen': presentationMode !== 'bottom' && dialog.layoutCount > 1 }]" @playing.capture="rememberFrame" @loadeddata.capture="rememberFrame"
+              <div ref="videoAreaElement" class="video-area" :class="[`presentation-${presentationMode}`, { 'is-multi-screen': presentationMode !== 'bottom' && dialog.layoutCount > 1, 'in-bim-pane': bimPaneSize }]" @playing.capture="rememberFrame" @loadeddata.capture="rememberFrame"
               @focusin="handleCarouselFocus" @focusout="handleCarouselFocus"
               @loadedmetadata.capture="rememberAspect" @resize.capture="rememberAspect" @emptied.capture="refreshMediaState" @volumechange.capture="refreshMediaState">
               <!-- 缩略图横条随窗口数量联动：收起所有视频后一并隐藏，重新打开视频时自动恢复 -->
@@ -166,7 +166,7 @@
 
                         <!-- device item -->
                         <div class="placeholder-actions">
-                          <button class="action-btn primary" @click="addDeviceToWindow(index - 1)">
+                          <button class="action-btn primary" :aria-label="$tp('添加设备')" :title="$tp('添加设备')" @click="addDeviceToWindow(index - 1)">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
                               <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
                             </svg> {{ $tp('添加设备') }} </button>
@@ -245,6 +245,7 @@ import { resolveLayoutSpec } from '@/utils/videoSquareLayout.mjs'
 // Props
 const props = defineProps({
   presentationMode: { type: String, default: 'grid' },
+  bimPaneSize: Number,
   thumbnailDevices: { type: Array, default: () => [] },
   showThumbnails: { type: Boolean, default: true },
   autoPreview: Boolean,
@@ -496,7 +497,12 @@ const pointPreview = computed(() => props.dialog.pointPreview && props.presentat
 const movableWindows = computed(() => pointPreview.value || props.presentationMode === 'bottom')
 const windowSize = () => {
   const {width, height} = workspaceSize.value
-  if (!pointPreview.value) return uniformWindowSize(width, height)
+  if (!pointPreview.value) {
+    const size = uniformWindowSize(width, height)
+    // Keep the full drag surface for detached videos and the original carousel width.
+    if (props.bimPaneSize && props.presentationMode === 'bottom') size.height = Math.min(height, props.bimPaneSize)
+    return size
+  }
   const previewWidth = Math.max(1, Math.min(582.4, width * .88, height * .75 * 16 / 9))
   return {width:previewWidth, height:previewWidth * 9 / 16}
 }
@@ -519,7 +525,9 @@ watch([showPtz, carouselElement], ([open]) => carouselMarquee.setPaused('ptz', o
 // Use the same browser layout-unit edge for both neighbours, avoiding fractional hairline seams.
 const layoutEdge = value => Math.round(value * 64) / 64
 const layoutSpec = computed(() => resolveLayoutSpec(props.dialog.layoutCount, props.dialog.layoutVariant || 'grid'))
-const packedGrid = computed(() => props.dialog.layoutCount ? packVideoWindows({...availableGridSize.value, ...layoutSpec.value}) : {width:0,height:0,boxes:[]})
+const packedGrid = computed(() => props.dialog.layoutCount
+  ? packVideoWindows({...availableGridSize.value, ...layoutSpec.value, fillPane: !!props.bimPaneSize})
+  : {width:0,height:0,boxes:[]})
 // Unified window chrome: every presentation fills its packed slot with no gutter,
 // and switches the in-picture toolbar to its narrow tier on small cells.
 const NARROW_TOOLBAR_WIDTH = 300
@@ -2255,6 +2263,7 @@ const handleDrop = (event, targetWindowIndex) => {
 .empty-placeholder .placeholder-content { display:flex; align-items:center; justify-content:center; width:100%; height:100%; }
 .empty-placeholder .placeholder-text { margin:0; }
 .empty-placeholder .placeholder-actions { position:absolute; right:8px; bottom:8px; margin:0; }
+.in-bim-pane .variant-two-overlay .video-window:first-child .placeholder-actions { left: 8px; right: auto; }
 @container video-slot (max-height:200px) {
   .empty-placeholder .placeholder-icon, .empty-placeholder .placeholder-details { display:none; }
   .empty-placeholder .placeholder-text { margin:0; font-size:12px; }
@@ -2264,6 +2273,27 @@ const handleDrop = (event, targetWindowIndex) => {
   .empty-placeholder .placeholder-content { width:100%; height:100%; padding:2px; }
   .empty-placeholder .placeholder-actions { right:2px; bottom:2px; height:24px; }
   .empty-placeholder .action-btn { min-height:0; height:100%; max-height:28px; max-width:100%; padding:0 2px; font-size:10px; }
+}
+/* A dense split can be as small as one ninth of either pane dimension. */
+.video-area.in-bim-pane .video-grid .video-window { transition: none; }
+@container video-slot (max-width: 145px) or (max-height: 88px) {
+  .in-bim-pane .empty-placeholder .placeholder-content { gap: 5px; }
+  .in-bim-pane .empty-placeholder .placeholder-actions { position: static; height: auto; }
+  .in-bim-pane .empty-placeholder .action-btn {
+    width: 24px; height: min(24px, 100cqh); min-height: 0; padding: 0; font-size: 0; gap: 0;
+    justify-content: center; color: #c4d9f5; background: #34465d;
+  }
+  .in-bim-pane .empty-placeholder .action-btn:is(:hover, :focus-visible) { color: white; background: #2278ff; }
+}
+@container video-slot (max-width: 95px) or (max-height: 38px) {
+  .in-bim-pane .empty-placeholder .placeholder-text { display: none; }
+}
+@container video-slot (max-width: 184px) or (max-height: 56px) {
+  .video-area.in-bim-pane .video-grid .video-window > .window-titlebar.is-narrow {
+    top: 0; left: 0; max-width: 100%; min-height: 0; height: min(28px, 100cqh);
+    overflow-x: auto; overflow-y: hidden; scrollbar-width: none; border-radius: 0;
+  }
+  .in-bim-pane .window-titlebar.is-narrow :deep(.square-playback-controls) { flex-wrap: nowrap; }
 }
 
 /* ===== 统一窗口观感：单画面 / 四分屏 / 底部排列共用同一套圆角、描边与内部控制条 =====

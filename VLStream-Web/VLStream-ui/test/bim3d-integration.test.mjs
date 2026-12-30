@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { createMaterialLibrary } from '../src/utils/bim3d/materials.js'
 import { applyBuildingLevel, buildSceneFromTemplate } from '../src/utils/bim3d/sceneBuilder.js'
 import { createPinLayer } from '../src/utils/bim3d/pinLayer.js'
@@ -8,10 +9,50 @@ import { BIM_TEMPLATES, BIM_THEMES } from '../src/utils/bimTemplateCatalog.mjs'
 import { createWorldAtmosphere, surroundingKind } from '../src/utils/bim3d/environment.js'
 import { createRealisticWater, disposeWater, syncWaterTheme } from '../src/utils/bim3d/waterSystem.js'
 import { normalizeImportedModel, parseGlbBuffer, saveCustomGlb, loadStoredGlb, deleteStoredGlb, MAX_GLB_BYTES } from '../src/utils/bim3d/glbImporter.js'
-import { siteIndex } from '../src/utils/bim3d/BimSceneEngine.js'
+import { bindScenePointer, siteIndex } from '../src/utils/bim3d/BimSceneEngine.js'
 import { measureOverview, placeCaptions, pondPose } from '../src/utils/bim3d/siteView.js'
 import { createWorkDolly, projectActivities } from '../src/utils/bim3d/inspections/workView.js'
 import { resolveWorkSite } from '../src/utils/bim3d/inspections/workSites.js'
+
+test('BIM primary drag pans the background, orbits buildings and separates clicks from drags', () => {
+  const canvas = Object.assign(new EventTarget(), {
+    style: {}, clientHeight: 500, clientWidth: 700, ownerDocument: new EventTarget(),
+    setPointerCapture() {}, releasePointerCapture() {},
+  })
+  const camera = new THREE.PerspectiveCamera(38, 1.4, 0.25, 3200)
+  camera.position.set(0, 10, 50)
+  const controls = new OrbitControls(camera)
+  const events = new AbortController(), tower = {}, chosen = []
+  bindScenePointer({canvas, controls, signal:events.signal, pick:e => e.clientX > 300 ? tower : null,
+    hitsModel:e => e.clientX < 10, hover() {}, choose:building => chosen.push(building)})
+  controls.connect(canvas)
+  const send = (type, x, y, extra={}) => {
+    const event = Object.assign(new Event(type), {pointerId:1, isPrimary:true, pointerType:'mouse',
+      clientX:x, clientY:y, button:0, buttons:type === 'pointerup' ? 0 : 1, ...extra})
+    canvas.dispatchEvent(event)
+    if (type !== 'pointercancel') canvas.ownerDocument.dispatchEvent(event)
+  }
+  try {
+    const direction = () => camera.position.clone().sub(controls.target).normalize()
+    const initial = direction()
+    send('pointerdown',210,160); send('pointermove',320,80); send('pointerup',320,80)
+    assert.ok(controls.target.y < 0 && controls.target.x < 0)
+    assert.ok(direction().distanceTo(initial) < 1e-8)
+    const target = controls.target.clone()
+    send('pointerdown',350,160); send('pointermove',200,160); send('pointerup',350,160)
+    assert.ok(direction().distanceTo(initial) > 0.1 && controls.target.equals(target))
+    send('pointerdown',350,160); send('pointercancel',350,160); send('pointerup',350,160)
+    assert.equal(chosen.length,0)
+    send('pointerdown',350,160); send('pointerup',352,161)
+    assert.deepEqual(chosen,[tower])
+    send('pointerdown',5,150)
+    assert.equal(controls.mouseButtons.LEFT,THREE.MOUSE.ROTATE)
+    send('pointerup',5,150)
+    send('pointerdown',100,150,{ctrlKey:true})
+    assert.equal(controls.mouseButtons.LEFT,THREE.MOUSE.ROTATE)
+    send('pointerup',100,150)
+  } finally { events.abort(); controls.dispose() }
+})
 
 function triangleGlb() {
   const positions = new Float32Array([0,0,0, 0,0,1, 1,0,0])
@@ -249,6 +290,20 @@ test('a modified or removed host cannot leave a floating work site', () => {
   assert.equal(resolveWorkSite(recipe), undefined)
   recipe.entities = []
   assert.equal(resolveWorkSite(recipe), undefined)
+})
+
+test('a short BIM viewport moves the badge below the toolbar, keeping the device anchored', () => {
+  const camera = new THREE.OrthographicCamera(-320,320,180,-180,0.1,1000)
+  camera.position.z = 80
+  camera.updateMatrixWorld()
+  const label = Object.assign(new THREE.Object3D(), { element: { style: {} } })
+  label.position.y = 120
+  label.updateMatrixWorld()
+  placeCaptions([], [{label}], camera, 640, 360, [], 82)
+  assert.equal(label.element.style.translate, '0px 34px')
+  assert.equal(label.position.y, 120)
+  placeCaptions([], [{label}], camera, 640, 360, [], 16)
+  assert.equal(label.element.style.translate, '')
 })
 
 test('stacked rooftop captions make room for the device and each other', () => {

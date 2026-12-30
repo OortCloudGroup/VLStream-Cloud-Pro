@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { clampVideoWindow, uniformWindowSize, isWindowDragGesture, fitVideoPicture, packVideoWindows } from '../src/utils/videoSquareWindowWorkspace.mjs'
+import { bimVideoSplit, clampVideoWindow, uniformWindowSize, isWindowDragGesture, fitVideoPicture, packVideoWindows } from '../src/utils/videoSquareWindowWorkspace.mjs'
 import { applyVideoPresentation } from '../src/utils/videoSquarePresentation.mjs'
 import { resolveLayoutSpec, VIDEO_LAYOUT_OPTIONS } from '../src/utils/videoSquareLayout.mjs'
 import { videoStripLoopWidth, videoStripWrappedCount } from '../src/composables/useVideoMarquee.mjs'
@@ -65,6 +65,39 @@ test('picture fits its decoded ratio without crop or a forced tall canvas', () =
 })
 
 const near=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-6,`${actual} != ${expected}`)
+test('BIM keeps at least half the workspace across presets, custom grids, resize and extreme divider drags', () => {
+    const layouts = [...VIDEO_LAYOUT_OPTIONS]
+    for (let r = 1; r <= 9; r++) for (let c = 1; c <= 9; c++) {
+        layouts.push({count:r*c, variant:`custom-${r}x${c}`})
+    }
+    assert.equal(bimVideoSplit({width:0,height:0}, 'grid'), null)
+    assert.equal(bimVideoSplit({width:1181,height:1209}, 'grid', {bottom:0}, 9).size, 288)
+    for (const [width, height, edge] of [[1181,1209,'bottom'], [1106,708,'right'], [1340,840,'right'], [720,720,'bottom']]) {
+        const workspace = {width, height}
+        for (const ratio of [-2, undefined, 2]) {
+            for (const mode of ['bottom','default','grid']) {
+                const split = bimVideoSplit(workspace, mode, {right:ratio, bottom:ratio, strip:ratio})
+                assert.equal(split.edge, mode === 'bottom' ? 'bottom' : edge)
+                assert.ok(split.size >= split.min && split.size + split.divider <= split.length / 2)
+                if (mode !== 'grid') continue
+                const pane = edge === 'right' ? {width:split.size, height:height-82} : {width, height:split.size}
+                for (const {count,variant} of layouts) {
+                    const grid = packVideoWindows({...pane, ...resolveLayoutSpec(count,variant), fillPane:true})
+                    assert.equal(grid.boxes.length, count)
+                    near(grid.width, pane.width)
+                    near(grid.height, pane.height)
+                    for (const box of grid.boxes) {
+                        assert.ok(box.x >= 0 && box.y >= 0 && box.width > 0 && box.height > 0)
+                        assert.ok(box.x + box.width <= pane.width + 1e-6 && box.y + box.height <= pane.height + 1e-6)
+                    }
+                }
+            }
+        }
+    }
+    const standalone = packVideoWindows({width:400, height:600, ...resolveLayoutSpec(16)})
+    near(standalone.width / standalone.height, 16/9)
+})
+
 test('manual layouts keep every window inside the 16:9 canvas with the documented order', () => {
     for (const option of VIDEO_LAYOUT_OPTIONS) {
         const spec = resolveLayoutSpec(option.count, option.variant)

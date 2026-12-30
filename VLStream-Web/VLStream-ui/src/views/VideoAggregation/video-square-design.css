@@ -173,6 +173,59 @@
 .video-square.is-panel-right .square-bottom-workspace { left: 0; right: 0; }
 .video-square .square-bottom-workspace.is-bottom { padding-top: 0; }
 
+/* BIM shares the available rectangle with the video pane. Keep the toolbars
+   anchored to the full workspace, independent of the WebGL viewport. */
+.video-square .main-content[data-bim-split] {
+  --bim-reserved: calc(var(--bim-video-size) + var(--bim-divider-size));
+  background: #0f1216;
+}
+.main-content[data-bim-split="bottom"] .map-area > :deep(.scene-workspace) {
+  bottom: var(--bim-reserved);
+  height: auto;
+}
+.main-content[data-bim-split="right"] .map-area > :deep(.scene-workspace) {
+  right: var(--bim-reserved);
+  width: auto;
+}
+.main-content[data-bim-split="bottom"] .square-bottom-workspace:not(.is-bottom) {
+  top: auto;
+  height: var(--bim-video-size);
+  padding: 0;
+}
+.main-content[data-bim-split="right"] .square-bottom-workspace {
+  left: auto;
+  width: var(--bim-video-size);
+}
+.main-content[data-bim-split] .square-bottom-workspace :deep(.video-grid) { min-height: 0; }
+.main-content[data-bim-split] .is-bottom :deep(.window-carousel-navigation) { right: 84px; }
+.main-content[data-bim-split] .square-bottom-workspace :deep(.square-thumbnail) {
+  flex-basis: 106px;
+  aspect-ratio: 16 / 9;
+}
+.bim-video-divider {
+  position: absolute;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  user-select: none;
+  background: #d5e1ef;
+}
+.bim-video-divider[aria-orientation="horizontal"] {
+  inset: auto 0 var(--bim-video-size);
+  height: var(--bim-divider-size);
+  cursor: row-resize;
+}
+.bim-video-divider[aria-orientation="vertical"] {
+  inset: 0 var(--bim-video-size) 0 auto;
+  width: var(--bim-divider-size);
+  cursor: col-resize;
+}
+.bim-video-divider::after { content: ""; width: 48px; height: 4px; border-radius: 4px; background: #6d87a8; }
+.bim-video-divider[aria-orientation="vertical"]::after { width: 4px; height: 48px; }
+.bim-video-divider:is(:hover, :focus-visible, :active) { background: #a7cbff; outline: none; }
+.bim-video-divider:is(:hover, :focus-visible, :active)::after { background: #2278ff; }
+
 .video-square :deep(.floating-drag-handle) { cursor:grab; touch-action:none; border:0; background:transparent; color:#778da2; font-size:22px; }
 .video-square :deep(.square-device-panel) { top:82px !important; bottom:auto; height:min(760px, calc(100% - 100px)); padding-top:12px !important; border-radius:12px; box-shadow:0 10px 32px #0004; }
 .video-square :deep(.playback-control:not(:disabled):hover), .video-square :deep(.playback-control:focus-visible) { background:#2278ff !important; transform:translateY(-3px) scale(1.08); box-shadow:0 4px 16px #2278ff99; outline:2px solid #90bcff; }

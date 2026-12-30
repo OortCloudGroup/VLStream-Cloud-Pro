@@ -12,7 +12,7 @@ const component = new Function(script)()
 const render = compile(descriptor.template.content)
 
 function toolbar(values = {}) {
-  const props = reactive({ compact: false, overlay: false, ptzOpen: false, hostingOpen: false, muted: true, canMute: false, canScreenshot: false, canClose: false, fullscreen: false, busy: false, ...values })
+  const props = reactive({ compact: false, overlay: false, playbackMode: false, canPlayback: true, ptzOpen: false, hostingOpen: false, muted: true, canMute: false, canScreenshot: false, canClose: false, fullscreen: false, busy: false, ...values })
   const events = []
   const setup = component.setup(props, { expose() {}, emit: (...args) => events.push(args) })
   const context = proxyRefs({ ...setup, $tp: value => value })
@@ -33,14 +33,12 @@ test('toolbar pointer handler keeps button clicks isolated and lets header gaps 
 })
 
 test('actual toolbar renders all seven design controls in order and leaves unknown capabilities static', async () => {
-  const h = toolbar()
+  const h = toolbar({ canPlayback: false })
   const buttons = h.buttons()
-  assert.deepEqual(buttons.map(button => button.props['data-action']), ['microphone', 'speaker', 'screenshot', 'ptz', 'ai-hosting', 'fullscreen', 'close'])
-  for (const index of [0]) {
-    assert.notEqual(buttons[index].props.disabled, undefined)
-    assert.notEqual(buttons[index].props.disabled, false)
-    assert.equal(buttons[index].props.onClick, undefined)
-  }
+  assert.deepEqual(buttons.map(button => button.props['data-action']), ['playback', 'speaker', 'screenshot', 'ptz', 'ai-hosting', 'fullscreen', 'close'])
+  assert.equal(buttons[0].props.disabled, true)
+  buttons[0].props.onClick()
+  h.setup.dispatch('toggle-playback')
   h.setup.dispatch('microphone')
   assert.deepEqual(h.events, [])
   buttons[4].props.onClick()
@@ -55,9 +53,9 @@ test('actual toolbar renders all seven design controls in order and leaves unkno
 
 test('real template handlers emit only local preview actions and obey availability/busy state', () => {
   const h = toolbar({ canMute: true, canScreenshot: true, canClose: true })
-  const actionable = [1, 2, 3, 4, 5, 6]
+  const actionable = [0, 1, 2, 3, 4, 5, 6]
   for (const index of actionable) h.buttons()[index].props.onClick()
-  assert.deepEqual(h.events, [['toggle-mute'], ['screenshot'], ['toggle-ptz'], ['ai-hosting'], ['toggle-fullscreen'], ['close-video']])
+  assert.deepEqual(h.events, [['toggle-playback'], ['toggle-mute'], ['screenshot'], ['toggle-ptz'], ['ai-hosting'], ['toggle-fullscreen'], ['close-video']])
   h.events.length = 0
   h.props.busy = true
   for (const index of actionable) {
@@ -66,8 +64,8 @@ test('real template handlers emit only local preview actions and obey availabili
     button.props.onClick()
   }
   assert.deepEqual(h.events, [])
-  h.props.busy = false; h.props.canMute = false; h.props.canScreenshot = false; h.props.canClose = false
-  for (const index of [1, 2, 6]) h.buttons()[index].props.onClick()
+  h.props.busy = false; h.props.canPlayback = false; h.props.canMute = false; h.props.canScreenshot = false; h.props.canClose = false
+  for (const index of [0, 1, 2, 6]) h.buttons()[index].props.onClick()
   assert.deepEqual(h.events, [], 'programmatic invocations cannot bypass disabled capability guards')
 })
 

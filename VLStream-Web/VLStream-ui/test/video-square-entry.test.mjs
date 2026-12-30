@@ -5,6 +5,7 @@ import * as Vue from 'vue'
 import {parse, compileScript} from 'vue/compiler-sfc'
 import * as layout from '../src/utils/videoSquareLayout.mjs'
 import {applyVideoPresentation} from '../src/utils/videoSquarePresentation.mjs'
+import {bimVideoSplit} from '../src/utils/videoSquareWindowWorkspace.mjs'
 const descriptor=parse(readFileSync(new URL('../src/views/VideoAggregation/VideoSquareRefactored.vue',import.meta.url),'utf8')).descriptor
 const compiled=compileScript(descriptor,{id:'square-entry'})
 const code=compiled.content.replace(/^import .*$/gm,'').replaceAll('import.meta.env','({})').replaceAll('import.meta.url',JSON.stringify(import.meta.url)).replace('export default','return')
@@ -54,6 +55,41 @@ test('layouts and repeated bottom selection preserve the view and never auto-bin
         assert.equal(s.layoutDialogs.value[0].layoutCount,1);assert.deepEqual(h.calls,[]);h.stop()
     }
 })
+test('BIM alone reserves a pane for open layouts and restores the same split after collapse', () => {
+    const h = square('bim','grid',16,false,true,{bimVideoSplit})
+    const s = h.state
+    try {
+        s.squareSize.value = {width:1181, height:1209}
+        assert.equal(s.bimSplit.value.edge, 'bottom')
+        const windows = [...s.layoutDialogs.value[0].windowIds]
+        s.setBimVideoSize(410)
+        assert.equal(s.bimSplit.value.size,410)
+        assert.deepEqual(s.layoutDialogs.value[0].windowIds,windows)
+        s.closeAllVideos()
+        assert.equal(s.bimSplit.value,null)
+        s.closeAllVideos()
+        assert.equal(s.bimSplit.value.size,410)
+        s.squareSize.value = {width:1340,height:840}
+        assert.equal(s.bimSplit.value.edge,'right')
+        s.selectPresentation('bottom')
+        assert.equal(s.bimSplit.value.key,'strip')
+        s.handleExtendedLayoutSelect(1)
+        assert.equal(s.presentationMode.value,'grid')
+        assert.equal(s.bimSplit.value.edge,'right')
+        s.layoutClosed.value = true
+        assert.equal(s.bimSplit.value,null)
+        s.selectPresentation('default')
+        assert.equal(s.bimSplit.value.edge,'right')
+        for (const mode of ['video','topology','list','map']) {
+            s.viewMode.value = mode
+            assert.equal(s.bimSplit.value,null)
+        }
+        s.viewMode.value = 'bim'
+        s.openDeviceInSingleWindow({id:'point-cam'})
+        assert.equal(s.bimSplit.value,null)
+    } finally { h.stop() }
+})
+
 test('bottom loads late catalogue entries and follows the filtered order up to 25 windows', async () => {
     const h = square()
     const s = h.state
