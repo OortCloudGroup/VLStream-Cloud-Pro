@@ -885,10 +885,11 @@ async function undoLast() {
 function clearScene() {
     request?.abort()
     modelRequest?.abort()
+    // A template switch clears scene state, not the identity snapshot. Keep
+    // comparing it in checkIdentity() until a real session change is handled.
     userStopped = loadingModels.value = fresh.value = false
     bimPatch.value = null
     bimCustomized.value = false
-    identity = undefined
     choices.value = null
     selectedModel.value = modelError.value = ''
     visionSelected.value = false

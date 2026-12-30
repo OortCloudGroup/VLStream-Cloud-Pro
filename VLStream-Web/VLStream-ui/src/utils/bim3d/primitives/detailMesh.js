@@ -2,7 +2,7 @@ import * as THREE from 'three'
 
 // Assemble the small, differently coloured parts of a moving object into a
 // single indexed draw. Keep the join between rigid parts at the actual joint.
-export class PondMesh {
+export class DetailMesh {
   positions = []
   indices = []
   colors = []
@@ -36,6 +36,10 @@ export class PondMesh {
       .rotateX(Math.PI / 2 + pitch).translate(...center), color)
   }
 
+  box(color, center, size, pitch = 0, yaw = 0) {
+    this.add(new THREE.BoxGeometry(...size).rotateX(pitch).rotateY(yaw).translate(...center), color)
+  }
+
   // Cross sections from bottom to top. Offsetting each centre lets the
   // clothing follow the pose without bending a cylinder through the joints.
   profile(color, rings, sides = 20, folds = 0) {
@@ -63,8 +67,8 @@ export class PondMesh {
     return g
   }
 
-  mount(kit, name) {
-    const mesh = kit.mesh(this.geometry(), kit.mats.workwear)
+  mount(kit, name, material = kit.mats.workwear) {
+    const mesh = kit.mesh(this.geometry(), material)
     mesh.name = name
     mesh.userData.keep = true
     return mesh

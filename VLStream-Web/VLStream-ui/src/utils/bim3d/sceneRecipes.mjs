@@ -1108,7 +1108,7 @@ export const SCENE_RECIPES = [
     props: [props('trees', -141, -72, 12, 2, 24, 14)], dynamics: ['water-ripple'], waters: [water('lake', -2, 0, 146, 83)]
   }),
   buildScene('gov-public', '07', '体育场馆', 'elliptical-stadium-bowl', '碗状看台与绿茵田径场', '#6c98a5', {
-    terrain: 'flat', tint: '#bccbd2', overview: { pos: [222, 99, 218], target: [3, 13, 0] }, strata: [['草坪', 0], ['下看台', 7], ['上看台', 18]],
+    terrain: 'flat', tint: '#bccbd2', overview: { pos: [191, 198, 206], target: [3, 13, 0] }, strata: [['草坪', 0], ['下看台', 7], ['上看台', 18]],
     entities: [
       entity('stadium_bowl', '椭圆体育场', 0, 0, 204, 116, 27),
       entity('athletic_track', '场内跑道草坪', 0, 0, 151, 75, 2),
@@ -1138,7 +1138,8 @@ export const SCENE_RECIPES = [
     props: [props('parkedTrucks', -111, 44, 5, 1, 22, 0)], dynamics: ['conveyor']
   }),
   buildScene('gov-public', '10', '水利枢纽泵站', 'sluice-river-pumpworks', '河道闸坝与岸边泵房', '#478b9c', {
-    terrain: 'mountain', hydrology:'impounded', tint: '#c5c8bc', overview:{pos:[-238,106,122],target:[8,20,-4]}, strata: [['闸区', 0], ['启闭平台', 6], ['控制层', 13]],
+    terrain: 'mountain', hydrology: 'impounded', tint: '#c5c8bc',
+    overview: { fit: true, pos: [-228, 161, 97], target: [-30, 12, -2] }, strata: [['闸区', 0], ['启闭平台', 6], ['控制层', 13]],
     entities: [
       entity('filter_basin', '横河闸坝', 0, 0, 42, 127, 32, { variant: 'sluice', gates: 5 }),
       entity('clean_plant', '岸边泵房', -63, -75, 94, 35, 16,{variant:'turbine-hall'}),
@@ -1172,7 +1173,10 @@ export const SCENE_RECIPES = [
       entity('water_buoy', '水质监测浮标', -42, 23, 5, 5, 4),
       entity('pitched_villa', '塘边管理房', 123, 28, 40, 30, 9,{farmhouse:true})
     ],
-    roads: [...road(6, false, [160, 94], [91, 73], [91, -82], [-140, -82])],
+    roads: [
+      ...road(5.6, false, [189, 97], [91, 73], [91, -82], [-142, -82], [-142, 63], [91, 63]),
+      ...road(5, false, [91, 28], [104, 28]),
+    ].map(segment => ({ ...segment, farmTrack: true })),
     waters: [{...water('lake', -28, -10, 204, 122),carveOnly:true}], props: [props('boats', 21, -46, 2, 1, 15, 0)],
     dynamics: ['paddle-aerator', 'water-ripple', 'pond-inspection', 'mitten-crab']
   }),

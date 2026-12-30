@@ -1,6 +1,9 @@
 import * as THREE from 'three'
 import { animate, definePrimitive, each, grid, TAU } from './core.js'
 import { vehicle } from './props.js'
+import { occupant } from './occupants.js'
+import { riversideWalk, telemetryPier } from './riverfront.js'
+import { spillwayFlow } from './spillway.js'
 
 const sides = [-1, 1],
   yellow = '#ffb313',
@@ -240,38 +243,39 @@ const yard = station('rebar_material_yard', (kit) => {
 })
 function foam(kit, x, y, z, width, length) {
   const froth = kit.moving('turbulence', x, y, z)
-  each(32, (i, p) =>
-    froth.oval(
-      p * width,
-      0.1,
-      Math.sin(i * 13) * length * 0.36,
-      0.4 + (i % 3) * 0.28,
-      0.35,
-      1 + (i % 4) * 0.45,
-      'whitewater',
-    ),
-  )
+  // Several short, broken currents instead of an evenly spaced sine wave.
+  const unit = i => Math.abs(Math.sin(i * 43.58 + x * 1.42) * 283.725) % 1
+  each(138, i => {
+    const run = unit(i * 3 + 1), branch = (i % 5 + 0.5) / 5
+    const u = branch + (unit(i * 7) - 0.5) * (0.098 + run * 0.184) + Math.sin(49 * branch + run * 7) * 0.043
+    const drop = froth.mesh(new THREE.IcosahedronGeometry(1, 0), i % 4 ? 'whitewater' : 'netRipple',
+      (u - 0.5) * width * 0.91, 0.02 + unit(i + 2) * 0.062, (run - 0.5) * length * 0.952)
+    const size = (0.37 + unit(i * 7 + 1)) * (1 - 0.58 * run)
+    drop.scale.set(size * width * 0.034, 0.072 + size * 0.094, size * 0.081 * length)
+    drop.rotation.y = 0.27 * Math.sin(i * 3.49)
+  })
   animate(kit.ctx, 'aeration', (_, time) => {
-    froth.parent.position.z = z + Math.sin(time * 3 + x) * 0.8
-    froth.parent.scale.y = 1 + 0.45 * Math.cos(time * 6)
+    froth.parent.position.z = z + Math.sin(time * 2.8 + x) * 0.46
+    froth.parent.scale.y = 1.08 + 0.38 * Math.cos(time * 5.43 + x)
+    froth.parent.scale.x = 1 + Math.sin(2.51 * time + z) * 0.032
   })
 }
-const gauge = station('water_gauge_station', (kit, { flood }) => {
-  if (flood) {
-    for (const sign of sides) {
-      kit.box(20 * sign, 3, 0, 2, 6, 40, 'damConcrete')
-      rail(kit, sign * 20, 6, 0, 40, true)
-      kit.box(sign * 11, 0.32, 0, 1, 0.12, 40, 'marking')
-      kit.box(sign * 25, 4, -10, 6, 8, 9, 'concrete')
-    }
-    kit.box(0, 9, -10, 60, 2, 12, 'asphalt')
-    kit.box(0, 8, -3.9, 60, 1.5, 0.4, 'hazard')
-    rail(kit, 0, 10, -4, 60)
-    kit.box(0, 10.1, -10, 60, 0.2, 0.45, 'marking')
-    kit.box(0, 0.1, 0, 60, 0.2, 40, 'industrialWater')
-    kit = kit.part('roadside gauge', -15, 0, 8)
-    kit.parent.scale.set(0.5, 0.92, 0.48)
+const gauge = station('water_gauge_station', (kit, params) => {
+  if (!params.flood) return telemetryPier(kit, params)
+  for (const sign of sides) {
+    kit.box(20 * sign, 3, 0, 2, 6, 40, 'damConcrete')
+    rail(kit, sign * 20, 6, 0, 40, true)
+    kit.box(sign * 11, 0.32, 0, 1, 0.12, 40, 'marking')
+    kit.box(sign * 25, 4, -10, 6, 8, 9, 'concrete')
   }
+  kit.box(0, 9, -10, 60, 2, 12, 'asphalt')
+  kit.box(0, 8, -3.9, 60, 1.5, 0.4, 'hazard')
+  rail(kit, 0, 10, -4, 60)
+  kit.box(0, 10.1, -10, 60, 0.2, 0.45, 'marking')
+  kit.box(0, 0.126, 0, 60, 0.252, 40, 'asphalt')
+  kit.water(0, 0.276, -5, 37.7, 28)
+  kit = kit.part('roadside gauge', -15, 0, 8)
+  kit.parent.scale.set(0.5, 0.92, 0.48)
   kit.cyl(0, -1, 1, 6, 8, 5, 'damConcrete')
   kit.box(0, 4, -9, 9, 0.7, 22, 'rackGrille')
   for (const s of sides) {
@@ -290,10 +294,6 @@ const gauge = station('water_gauge_station', (kit, { flood }) => {
   kit.cyl(-3, 6, -10, 1.7, 1, 4, 'metal')
 })
 const dam = station('spillway_dam', (kit, { gates = 4 }) => {
-  each(gates, (_, p) => {
-    kit.box(p * 54, 12, -1, 54 / gates - 3, 1, 2, 'steel')
-    for (const sign of sides) line(kit, yellow, 0.2, [p * 54 + sign * 3, 8, -1], [p * 54 + sign * 3, 13, -1])
-  })
   const span = 54 / gates
   kit.box(0, 6, -13, 60, 12, 12, 'damConcrete')
   kit.box(0, 0.4, 3, 60, 1, 33, 'concrete')
@@ -303,22 +303,51 @@ const dam = station('spillway_dam', (kit, { gates = 4 }) => {
     kit.cyl(x, 7, 2, 1.5, 1.5, 14, 'concrete')
     line(kit, 'damConcrete', 1.4, [x, 12, 0], [x, 1, 16])
   })
+  spillwayFlow(kit, gates)
   each(gates, (_, p) => {
     const x = p * 54
-    kit.cyl(x, 9, -5, 4, 4, span - 3, blue, 24).rotation.z = TAU / 4
-    each(7, (i) => {
-      const t = (i + 0.5) / 7
-      kit.box(x, 1 + 6 * (1 - t) ** 2, 14 * t, span - 3, 0.8, 2.6, 'whitewater').rotation.x = Math.atan(
-        0.86 * (1 - t),
-      )
+    const gate = kit.part('radial gate', x, 9, -5)
+    gate.cyl(0, 0, 0, 4, 4, span - 3, '#1a5b8b', 36).rotation.z = TAU / 4
+    each(4, (row) => {
+      const a = row * 0.31 - 0.39
+      gate.box(0, 4 * Math.sin(a), 4 * Math.cos(a), span - 3.1, 0.093, 0.18, '#204664').rotation.x = -a
     })
-    foam(kit, x, 1.2, 16, span - 3, 6)
+    each(Math.round(span * 0.48), (_, offset) => {
+      gate.cyl(offset * (span - 3), 0, 0, 4.08, 4.08, 0.107, '#4685a1', 36).rotation.z = TAU / 4
+    })
+    kit.box(x, 12, -1, span - 3, 0.43, 2, 'steel')
+    for (const s of sides) {
+      const sx = x + s * (span / 2 - 2.75)
+      kit.cyl(sx, 10.6, -0.71, 0.18, 0.18, 3.74, 'gas')
+      kit.cyl(sx, 8.6, -0.71, 0.105, 0.105, 1.24, 'stainless')
+      kit.cyl(sx, 8.08, -0.86, 0.26, 0.26, 0.68, 'steel').rotation.x = Math.PI / 2
+    }
+    for (const side of sides) {
+      const px = x + side * (span - 4.6) / 2
+      kit.box(px, 11.7, -3.72, 0.29, 5.78, 0.31, 'steel')
+      kit.cyl(px, 14.2, -4.23, 0.65, 0.65, 1.15, 'metal').rotation.z = TAU / 4
+      kit.box(px, 14.88, -4.2, 0.48, 0.23, 0.6, 'lamp')
+    }
+    kit.box(x, 14.12, -4.23, span - 5.12, 0.23, 0.26, 'metal')
   })
+  for (const side of sides) {
+    const px = side * 28.15
+    kit.cyl(px, 15.13, -10.1, 0.11, 0.21, 3.82, 'metal')
+    kit.box(px, 17.1, -9.67, 0.54, 0.23, 1.46, 'lamp')
+  }
+  each(11, (_, f) => kit.box(f * 60, 13.48, -7, 2.94, 0.04, 0.1, 'marking'))
   kit.box(0, 13, -7, 60, 0.8, 8, 'asphalt')
   for (const z of [-11, -3]) rail(kit, 0, 13, z, 60, false, 'metal')
   kit.box(19, 15, -7, 13, 4, 7, 'ivory')
-  kit.box(19, 15.6, -7, 13.2, 1.9, 7.2, 'display')
-  kit.box(19, 17.5, -7, 15, 0.7, 9, blue)
+  kit.box(19, 15.6, -7, 13.2, 1.9, 7.2, 'windscreen')
+  each(8, (_, p) => kit.box(19 + p * 14.8, 15.62, -7, 0.13, 2.2, 7.28, 'trim'))
+  each(5, (_, p) => kit.box(19, 15.62, -7 + p * 8.8, 13.32, 2.2, 0.11, 'trim'))
+  for (const s of sides) {
+    const roof = kit.part('standing seam roof', 19, 17.58, -7 + s * 2.26)
+    roof.parent.rotation.x = s * 0.172
+    roof.box(0, 0, 0, 15, 0.31, 4.67, '#285979')
+    each(19, (_, p) => roof.box(p * 15, 0.17, 0, 0.08, 0.095, 4.65, '#407397'))
+  }
 })
 const outfall = station('drainage_outfall', (kit) => {
   kit.box(0, 7, -13, 48, 14, 12, 'damConcrete')
@@ -329,35 +358,37 @@ const outfall = station('drainage_outfall', (kit) => {
     line(kit, 'metal', 0.55, [s * 14, 13, -8], [s * 27, 8, 12])
   }
   each(15, (_, p) => line(kit, 'steel', 0.34, [p * 23, 10, -6], [p * 23, 0, -3]))
-  kit.box(0, 0.55, 4, 23, 0.8, 20, 'industrialWater')
-  foam(kit, 0, 1, 6, 23, 16)
-  each(22, (_, p) => kit.oval(55 * p, 1, 18 - 19 * p * p, 1.4, 0.94, 1, iColor(p)))
-})
-function iColor(p) {
-  return Math.abs(p) < 0.06 ? 'ivory' : 'quayOrange'
-}
-const levee = station('levee_promenade', (kit) => {
-  each(6, (i) => kit.box(0, 1.4 * (6 - i), -13.8 + i * 6.6, 60, 0.24, 0.5, 'plinth'))
-  for (const sign of sides) {
-    kit.box(sign * 12, 10.5, -15, 0.36, 4, 1, 'metal')
-    kit.box(sign * 12, 12, -15, 3, 2, 0.45, yellow)
-    kit.cyl(sign * 12, 13, -14, 0.8, 0.3, 1.6, 'dark').rotation.x = TAU / 4
+  kit.box(0, 0.55, 4, 23, 0.8, 20, 'water')
+  kit.box(0, 14.12, -13, 46, 0.38, 7.99, 'rackGrille')
+  for (const s of sides) {
+    const rack = kit.part('screen hoist', s * 13, 14.29, -10.31)
+    rack.box(0, 0.64, 0, 3.26, 1.37, 3.14, 'plinth')
+    rack.cyl(0, 1.79, 0, 0.96, 0.96, 3.1, 'steel').rotation.z = TAU / 4
+    rack.box(0, 2.75, 0, 3.61, 0.31, 3.18, 'gas')
+    rack.box(0, 2.09, 1.51, 1.24, 0.2, 0.31, 'lamp')
+    kit.box(s * 21, 12.5, -7.02, 0.31, 1.14, 0.31, 'lamp')
+    for (const f of [-1,1]) line(kit, 'steel', 0.108, [s * 13, 16, -9], [s * 10 + f * 0.93, 10, -5.35])
   }
-  each(6, (i) => kit.box(0, (6 - i) * 0.7, -17 + i * 6.6, 60, (6 - i) * 1.4, 6.7, 'concrete'))
-  kit.box(0, 9, -19, 60, 2, 1, 'plinth')
-  rail(kit, 0, 8.4, -14, 60, false, 'steel')
-  each(4, (_, p) => {
-    const x = p * 60
-    kit.box(x, 13, -16, 0.32, 9, 0.6, 'ink')
-    kit.box(x, 17, -14, 0.9, 0.55, 5, 'lamp')
-    kit.box(x + 3, 11, -13, 2.3, 4, 0.5, blue)
-    kit.ring(x + 3, 11, -12, 1.05, 2, 0.43, red).rotation.x = TAU / 4
-    for (const sign of sides) kit.box(x + 3 + sign, 11, -12, 0.7, 1, 1, 'chalk')
+  for (const y of [3.15, 6.93, 9.71]) kit.box(0, y, -3 - y * 0.308, 23, 0.36, 0.51, 'metal')
+  foam(kit, 0, 1, 6, 23, 16)
+  each(26, (i, p) => {
+    const z = 18 - 19 * p * p
+    kit.rod([55 * p - 1.11, 0.6, z + p * 0.74], [55 * p + 1.11, 0.6, z - p * 0.74], 0.17, 'ink')
+    kit.cyl(55 * p, 0.47, z, 0.63, 0.63, 1.79, i % 5 ? 'quayOrange' : 'ivory').rotation.z = Math.PI / 2
   })
 })
+const levee = station('levee_promenade', riversideWalk)
 function channel(kit, uv) {
   kit.box(0, 2, 0, 60, 4, 40, 'concrete')
-  kit.box(0, 4.1, 0, 57, 0.3, 38, 'industrialWater')
+  kit.box(0, 4.1, 0, 57, 0.3, 38, 'water')
+  for (const s of sides) {
+    rail(kit, 29 * s, 6.05, 0, 39.8, true, 'metal')
+    kit.box(29 * s, 6, 0, 1.91, 0.15, 40, 'plinth')
+    for (const f of [-1,1]) {
+      kit.cyl(28.96 * s, 8.79, f * 17, 0.172, 0.223, 5.47, 'steel')
+      kit.box(28.96 * s, 11.5, f * 17, 1.64, 0.291, 1.09, 'lamp')
+    }
+  }
   each(4, (i) => kit.box(-29 + i * 19.3, 3, 0, 1.6, 6, 40, 'concrete'))
   each(3, (_, p) => {
     const x = p * 58
@@ -442,7 +473,7 @@ function bins(kit, x, z) {
     bin.box(0, 2, 1.55, 1, 0.8, 0.1, 'chalk')
   })
 }
-const street = station('commercial_street_block', (kit, { market }) => {
+const street = station('commercial_street_block', (kit, { market, workBay, w: width }) => {
   kit.box(0, 0.2, 0, 60, 0.4, 40, 'paving')
   each(market ? 3 : 4, (i, p) => {
     const x = p * 60,
@@ -464,6 +495,7 @@ const street = station('commercial_street_block', (kit, { market }) => {
     each(12, (n, f) => {
       kit.box(x + f * w, 5, 4, w / 12, 0.35, 4.8, n % 2 ? color : 'ivory').rotation.x = 0.3
     })
+    if (workBay?.entry.action === 'stalls' && Math.abs(x * width / 60 - workBay.x) < 9) return
     if (i) {
       kit.cyl(x, 6, 11, 0.5, 5, 2, color, 10)
       kit.cyl(x, 3, 11, 0.19, 0.19, 6, 'steel')
@@ -648,15 +680,22 @@ const loading = station('hazmat_loading_rack', (kit) => {
   kit.cyl(26, 4, 0, 2, 0.7, 1, teal)
 })
 function bench(kit, x, z, w = 16) {
-  kit.box(x, 4, z, w, 0.6, 7, 'metal')
-  kit.box(x, 1, z, w, 0.3, 7, 'steel')
-  grid(2, 2, (w - 2) * 2, 11, (dx, dz) => kit.box(x + dx, 2, z + dz, 0.5, 4, 0.5, 'steel'))
+  kit.box(x, 4, z, w, 0.6, 7, 'stainless')
+  kit.box(x, 1, z, w, 0.3, 7, 'stainless')
+  grid(2, 2, (w - 2) * 2, 11, (dx, dz) => kit.box(x + dx, 2, z + dz, 0.5, 4, 0.5, 'metal'))
+  if (w > 9) {
+    const n = Math.round(w / 5.3)
+    each(n, (_, p) => {
+      kit.box(x + p * w, 2.42, z + 2.97, w / n - 0.18, 2.45, 0.56, 'metal')
+      kit.box(x + p * w, 3.12, z + 3.33, 2.13, 0.14, 0.18, 'ink')
+    })
+  }
 }
 function sink(kit, x, z, count) {
   each(count, (i) => {
     const cx = x + i * 8
     bench(kit, cx, z, 8)
-    kit.box(cx, 4.35, z, 7, 0.23, 6, 'steel')
+    kit.box(cx, 4.35, z, 7, 0.23, 6, 'stainless')
     kit.box(cx, 4.5, z, 6, 0.16, 5, 'industrialWater')
     line(kit, 'metal', 0.28, [cx, 4, z - 3], [cx, 8, z - 3], [cx, 8, z], [cx, 7, z])
   })
@@ -681,7 +720,8 @@ const kitchen = station(
       central = variant === 'central'
     kit.box(15, 7, -18.5, 23, 7, 0.65, 'display')
     kit.box(15, 4, -16, 24, 0.6, 5, 'metal')
-    each(6, (_, p) => kit.cyl(15 + p * 21, 4.6, -15, 1.3, 1, 0.6, 'ivory'))
+    each(6, (_, p) => each(4, j => kit.cyl(15 + p * 21, 4.54 + j * 0.283, -15, 1.3, 1.03, 0.312, 'ivory')))
+    kit.box(15, 8.8, -17.9, 23, 0.25, 0.26, 'lamp')
     if (!prep) {
       const z = hotel ? 0 : -12,
         x = hotel ? 0 : -11,
@@ -694,8 +734,9 @@ const kitchen = station(
         kit.cyl(cx, 5.8, z, 2.65, 1.3, 1.3, 'dark')
         line(kit, 'wood', 0.27, [cx, 6, z + 2], [cx + 1, 6.5, z + 4])
       })
-      kit.box(x, 11, z, w + 1, 1.5, 9, 'metal')
-      kit.box(x, 12, z, w - 3, 1, 6, 'steel')
+      occupant(kit, x - 5, 0.312, z + 5.28, Math.PI, 4.1, 'chef')
+      kit.box(x, 11, z, w + 1, 1.5, 9, 'stainless')
+      kit.box(x, 12, z, w - 3, 1, 6, 'metal')
       for (const sign of sides) {
         kit.box(x + sign * w * 0.29, 15, z, 5, 6, 4, 'metal')
         kit.box(x + sign * w * 0.23, 10.2, z + 4, w * 0.42, 0.35, 0.5, 'lamp')
@@ -709,9 +750,18 @@ const kitchen = station(
         bench(kit, x, z, 18)
         each(3, (i, p) => {
           kit.box(x + p * 17, 4.5, z, 4, 0.42, 4, i ? 'wood' : teal)
-          kit.oval(x + p * 17, 5, z, 1, 0.6, 1, i ? 'leafLight' : red)
+          each(7, (j, f) => {
+            const tone = i === 2 ? '#c98c44' : i ? j % 2 ? '#768c31' : '#91b544' : j % 2 ? '#cd3824' : '#ffa83c'
+            kit.oval(x + p * 17 + f * 2.91, 5 + (j % 2) * 0.164, z + Math.sin(j * 4.14) * 0.914, 0.526, 0.44, i ? 0.759 : 0.523, tone)
+          })
+          kit.box(x + p * 17 + 2.74, 4.431, z, 0.62, 0.173, 2.52, 'metal')
+          kit.box(x + p * 17 + 2.74, 4.421, z + 1.76, 0.28, 0.247, 1.13, 'ink')
         })
       }
+    occupant(kit, -14.7, 0.32, islands[0] + 5.396, 3.24, 4.1, 'chef', 1)
+    occupant(kit, 4.99, 0.32, islands[0] - 5.15, -0.214, 4.08, 'chef')
+    if (prep || central) occupant(kit, 10.12, 0.32, islands.at(-1) - 5.236, 0.238, 4.32, 'chef', 1)
+    for (const x of [-23.74, 2.53, 22.83]) kit.box(x, 0.324, 0, 0.602, 0.049, 37.4, 'rackGrille')
     bins(kit, 16, 14)
     if (central) shelves(kit, 21, 4, 12)
   },
@@ -738,6 +788,9 @@ const washroom = station(
     kit.box(-9, 9, 10.5, 10, 1, 0.2, 'beaconCyan')
     shelves(kit, 20, 3, 12)
     each(10, (i) => (kit.cyl(-24 + i * 0.52, 6, 6, 2, 2, 0.36, 'chalk').rotation.z = TAU / 4))
+    occupant(kit, -21.47, 0.32, 11.17, 3.34, 4.52, 'chef', 1)
+    occupant(kit, 4.23, 0.32, -2.01, 3.037, 4.1, 'chef')
+    each(4, (_, p) => each(5, j => kit.cyl(5.69 + p * 8.66, 5.121 + 0.32 * j, 6.43, 1.032, 0.94, 0.331, 'ivory', 14)))
     bins(kit, 15, 15)
   },
   true,
@@ -755,6 +808,8 @@ const pantry = station(
     for (const z of [-3, 10]) shelves(kit, -14, z, 26)
     shelves(kit, 15, -3, 22)
     bench(kit, 15, 12)
+    occupant(kit, 9, 0.32, 6.61, 0.11, 4.41, 'chef')
+    occupant(kit, -10.764, 0.32, 1.779, 2.941, 4.41, 'technician', 1)
     kit.box(15, 5, 12, 9, 1, 6, 'steel')
     cabinet(kit, 24, 9, 7, 4)
   },
@@ -774,11 +829,19 @@ const canopy = station('fuel_canopy_islands', (kit, { brand = red, lanes = 3 }) 
     kit.box(0, 17.4, sign * 14, 57, 0.3, 0.45, brand)
     kit.box(sign * 28, 17.4, 0, 0.45, 0.3, 28, brand)
   }
-  kit.box(0, 0.1, 0, 60, 0.2, 40, 'paving')
+  kit.box(0, 0.1, 0, 60, 0.2, 40, 'yard')
   kit.box(0, 15, 0, 57, 0.9, 29, 'ivory')
   kit.box(0, 16, 0, 58, 1.6, 30, brand)
   kit.box(0, 16.6, 0, 58.1, 0.23, 30.1, 'lamp')
-  kit.box(0, 17, 0, 57, 0.6, 29, 'corrugated')
+  kit.box(0, 17, 0, 57, 0.6, 29, 'stainless')
+  for (const s of sides) {
+    kit.box(s * 25.421, 17.42, 0, 3.11, 0.22, 26.33, 'metal')
+    for (const z of [-10.21, 10.21]) {
+      kit.box(s * 24.52, 17.84, z, 4.22, 1.07, 2.38, 'metal')
+      kit.box(s * 24.52, 18.441, z, 3.61, 0.17, 1.85, 'rackGrille')
+    }
+  }
+  each(17, (_, f) => kit.box(f * 46, 17.39, 0, 0.141, 0.177, 26.92, 'metal'))
   each(6, (_, p) => kit.box(p * 53, 14.45, 0, 0.75, 0.22, 25, 'lamp'))
   each(lanes, (i, p) => {
     const x = p * 48
@@ -804,10 +867,20 @@ const canopy = station('fuel_canopy_islands', (kit, { brand = red, lanes = 3 }) 
         kit.cyl(x + dir * 1.6, 2, s * 9, 0.37, 0.37, 3, yellow)
       }
     }
-    const car = kit.part('waiting car', x + 6, 0.25, i % 2 ? 6 : -4)
-    car.parent.scale.setScalar(2.2)
+    for (const s of sides) {
+      kit.box(x + s * 2.53, 0.898, 0, 0.176, 0.248, 21, yellow)
+      kit.box(x, 0.265, s * 11.48, 5.08, 0.104, 1.52, 'hazard')
+      const px = x + 6.23
+      kit.box(px, 0.25, s * 14.82, 0.343, 0.068, 3.352, 'marking')
+      for (const v of sides) kit.box(px + v * 0.444, 0.256, s * 14.02, 0.339, 0.072, 1.53, 'marking').rotation.y = v * 0.718
+      kit.box(px + s * 3.394, 0.243, 0, 0.165, 0.079, 26.432, 'marking')
+      kit.mesh(new THREE.PlaneGeometry(12.2, 19).rotateX(-Math.PI / 2), 'streetPool', px, 0.309, s * 6)
+    }
+    const car = kit.part('waiting car', x + 6.182, 0.217, i % 2 ? -4 : 8.76)
+    car.parent.scale.setScalar(1.94)
     car.parent.rotation.y = TAU / 4
-    vehicle(car)
+    vehicle(car, 'cars', ['#375776', 'ivory', '#923539'][i % 3])
+    occupant(kit, x + 3.18, 0.233, i % 2 ? -2 : 7.518, 1.63, 2.08, 'technician', i)
   })
   kit.box(-26, 8, 17, 7, 16, 2, brand)
   each(3, (i) => {
@@ -816,7 +889,7 @@ const canopy = station('fuel_canopy_islands', (kit, { brand = red, lanes = 3 }) 
   })
 })
 const unloading = station('fuel_unloading_bay', (kit) => {
-  kit.box(0, 0.1, 0, 60, 0.28, 40, 'concrete')
+  kit.box(0, 0.1, 0, 60, 0.28, 40, 'yard')
   tanker(kit, -8)
   each(4, (_, p) => {
     kit.cyl(p * 50, 0.6, 10, 5, 5, 0.8, 'steel')
@@ -854,11 +927,42 @@ const store = station(
       firePoint(kit, 19, 15)
     } else {
       kit.box(-7, 7, -3, 44, 14, 29, 'ivory')
-      kit.box(-7, 6, 11.6, 42, 11, 0.5, 'display')
-      each(9, (_, p) => kit.box(-7 + p * 44, 6, 12, 0.55, 11, 0.5, 'metal'))
+      kit.box(-7, 6, 11.6, 42, 11, 0.5, '#284555')
+      kit.box(-7, 0.21, 14.82, 44, 0.47, 6.67, 'granite')
+      each(9, (i, p) => {
+        const x = -7 + p * 44
+        kit.box(x, 6, 12.01, 4.78, 10.92, 0.15, 'glassRoof')
+        kit.box(x - 2.398, 6, 12, 0.31, 11, 0.5, 'metal')
+        kit.box(x, 9.81, 12.13, 4.84, 0.31, 0.25, 'lamp')
+        if (i === 4) {
+          for (const v of sides) kit.box(x + v * 0.32, 3.1, 12.26, 0.17, 2.72, 0.18, 'steel')
+        } else {
+          kit.box(x, 4.29, 12.29, 4.87, 0.34, 0.26, 'ivory')
+          kit.box(x, 1.01, 12.19, 4.91, 1.25, 0.31, 'steel')
+        }
+      })
+      occupant(kit, -11.57, 0.448, 14.9, 1.82, 1.84, 'visitor', 2)
+      occupant(kit, -7.21, 0.448, 15.4, -2.78, 1.83, 'technician', 3)
       kit.box(-7, 13, -1, 46, 3, 35, red)
+      kit.box(-7, 14.57, -1, 44.62, 0.36, 33.58, 'yard')
+      each(12, (_, f) => kit.box(-7 + 44.2 * f, 14.82, -1, 0.12, 0.29, 33.22, 'trim'))
+      for (const s of sides) {
+        kit.box(-7, 14.82, -1 + s * 17.1, 46, 0.72, 0.87, 'metal')
+        kit.box(-7 + s * 22.53, 14.82, -1, 0.87, 0.72, 34.42, 'metal')
+      }
+      each(3, (i) => {
+        const x = -22.3 + i * 6.85
+        kit.box(x, 15.94, -8.89, 5.39, 2.41, 6.2, 'ivory')
+        kit.box(x, 17.17, -8.89, 4.92, 0.32, 5.82, 'rackGrille')
+        kit.cyl(x, 17.46, -8.89, 2.01, 2.01, 0.25, 'steel')
+        kit.cyl(x, 17.63, -8.89, 1.74, 1.74, 0.17, 'dark')
+        kit.cyl(x, 17.74, -8.89, 0.36, 0.36, 0.18, 'trim')
+      })
+      kit.box(-11, 15.27, -4.94, 23.3, 0.65, 1.8, 'metal')
+      kit.box(0.21, 15.29, -0.69, 1.84, 0.66, 8.5, 'metal')
       kit.box(-7, 12, 16.6, 45, 0.48, 0.24, 'lamp')
-      each(6, (_, p) => kit.box(-7 + p * 23, 13.4, 16.6, 2, 1.6, 0.3, 'chalk'))
+      each(4, (_, p) => kit.box(-23 + p * 7.1, 13.4, 16.6, 0.83, 1.52, 0.3, 'chalk').rotation.z = -0.49)
+      kit.mesh(new THREE.PlaneGeometry(50, 15).rotateX(-Math.PI / 2), 'streetPool', -7, 0.516, 15.6)
       for (const z of [-10, 6]) {
         cabinet(kit, 23, z)
         kit.box(23, 8, z, 5, 0.8, 3, teal)

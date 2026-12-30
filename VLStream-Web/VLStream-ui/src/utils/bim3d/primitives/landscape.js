@@ -1,9 +1,13 @@
 import * as THREE from 'three'
 import { Kit, group, definePrimitive, each, TAU, animate, batch } from './core.js'
 import { vehicle } from './props.js'
-import { canyonHeight, meadowHeight, landscapeTint } from '../environment.js'
+import { occupant } from './occupants.js'
+import { waterCourt } from './plazas.js'
+import { lineBank } from './riverfront.js'
+import { headwaters } from './spillway.js'
+import { canyonHeight, meadowHeight, landscapeTint, siteGround } from '../environment.js'
 
-function field(kit, width, depth, y) {
+function field(kit, width, depth, y, players = false) {
   kit.box(0, y, 0, width, 0.2, depth, 'pitch')
   const line = 0.23
   for (const side of [-1, 1]) {
@@ -12,15 +16,24 @@ function field(kit, width, depth, y) {
     kit.box(side * width * 0.32, y + 0.14, 0, line, 0.04, depth * 0.54, 'marking')
     for (const sign of [-1, 1])
       kit.box(side * width * 0.395, y + 0.14, sign * depth * 0.27, width * 0.15, 0.04, line, 'marking')
-    kit.truss(
-      [side * width * 0.47, y + 0.2, -depth * 0.09],
-      [side * width * 0.47, y + 0.2, depth * 0.09],
-      1.4,
-      3,
-      'chalk',
-      0.1,
-    )
+    const goal = kit.part('goal mouth', side * width * 0.47, y + 0.117, 0)
+    if (side < 0) goal.parent.rotation.y = Math.PI
+    const half = depth * 0.081, high = half * 0.712
+    goal.box(0, high, 0, 0.191, 0.182, half * 2.04, 'chalk')
+    for (const s of [-1, 1]) {
+      goal.box(0, high / 2, s * half, 0.18, high, 0.18, 'chalk')
+      goal.rod([0, high, s * half], [1.84, 0, s * half], 0.076, 'metal')
+      goal.box(0.89, 0, s * half, 1.91, 0.097, 0.109, 'metal')
+      kit.cyl(side * width * 0.47, y + 0.93, s * depth * 0.46, 0.063, 0.068, 1.83, 'chalk', 7)
+      kit.box(side * width * 0.47 + 0.261, y + 1.65, s * depth * 0.46, 0.561, 0.426, 0.051, 'quayOrange')
+    }
+    each(15, (_, f) => goal.rod([0, high, f * half * 2], [1.82, 0, f * half * 2], 0.026, 'trim', true))
+    each(5, (i) => goal.box(1.82 * (i / 5), high * (1 - i / 5), 0, 0.052, 0.049, half * 2, 'trim'))
+    if (players) for (const [i, x, z] of [[0, 0.406, 0.004], [1, 0.25, -0.172], [2, 0.19, 0.136], [3, 0.032, -0.078]]) {
+      occupant(kit, side * width * x, y + 0.116, side * depth * z, -side * 1.39, 1.41, 'visitor', side < 0 ? 1 : i ? 2 : 4)
+    }
   }
+  if (players) kit.oval(0.035 * width, y + 0.38, -0.057 * depth, 0.261, 0.261, 0.261, 'ivory')
   kit.box(0, y + 0.13, 0, line, 0.04, depth * 0.92, 'marking')
   kit.ring(0, y + 0.14, 0, depth * 0.14, depth * 0.14, 0.14, 'marking')
 }
@@ -50,12 +63,14 @@ function ovalTrack(kit, w, d, y, meters = 400) {
       },
       'marking',
     )
-  field(kit, Math.min(w * 0.65, straight * 2 + r * 0.42), r * 1.27, y + 0.03)
+  field(kit, Math.min(w * 0.65, straight * 2 + r * 0.42), r * 1.27, y + 0.03, kit.ctx.workSite?.entry.action !== 'liner')
 }
 export const landscape = {
-  fountain_plaza: definePrimitive('fountain_plaza', ({ w, d, h, sunken, jetHeight }, kit) => {
+  fountain_plaza: definePrimitive('fountain_plaza', (p, kit) => {
+    const { w, d, h, sunken, jetHeight } = p
     const r = Math.min(w, d) * 0.35
-    kit.box(0, 0.15, 0, w, 0.3, d, 'paving')
+    kit.box(0, 0.15, 0, w, 0.3, d, 'granite')
+    waterCourt(kit, p)
     kit.cyl(0, h * 0.24, 0, r * 1.18, r * 1.24, h * 0.43, 'concrete', 48)
     kit.water(0, h * 0.49, 0, r * 2.1, r * 2.1, true)
     const rise=jetHeight ?? Math.max(1.6,h*0.8)
@@ -83,6 +98,24 @@ export const landscape = {
   athletic_track: definePrimitive('athletic_track', ({ w, d, h, trackMeters }, kit) => {
     kit.box(0, h * 0.15, 0, w, h * 0.3, d, 'grass')
     ovalTrack(kit, w, d, h * 0.36, trackMeters)
+    if (trackMeters) {
+      for (const x of [-1, 1]) for (const z of [-1, 1]) {
+        const post = kit.part('field floodlights', x * w * 0.443, 0, z * d * 0.434)
+        post.parent.rotation.y = Math.atan2(x, z)
+        post.cyl(0, 8.004, 0, 0.193, 0.459, 16.241, 'steel')
+        post.box(0, 16.173, 0, 4.149, 2.235, 0.387, 'steel')
+        each(4, (_, f) => {
+          for (const y of [15.718, 16.65]) post.box(f * 3.999, y, -0.28, 0.861, 0.763, 0.221, 'lamp')
+        })
+      }
+      const bench = kit.part('team shelter', 0, h * 0.3, d * 0.467)
+      bench.box(0, 0.553, 0, 17.48, 1.119, 1.01, 'metal')
+      bench.box(0, 2.061, 0.918, 18.7, 4.14, 0.25, 'glassRoof')
+      bench.box(0, 4.051, -0.491, 18.9, 0.315, 3.314, 'cobalt')
+      each(10, (_, f) => bench.box(f * 17.434, 1.187, 0, 1.553, 0.181, 1.086, 'cobalt'))
+      for (const side of [-1,1]) bench.box(side * 9.1, 2.061, 0.731, 0.267, 4.12, 0.286, 'steel')
+      each(4, (i, f) => occupant(kit, 23 + f * 26, h * 0.36, d * (0.356 + i * 0.024), 1.57, 1.453, 'visitor', i))
+    }
   }),
   stadium_bowl: definePrimitive('stadium_bowl', ({ w, d, h }, kit) => {
     const ellipse = (angle, rad, y) => [Math.cos(angle) * w * 0.49 * rad, y, Math.sin(angle) * d * 0.49 * rad]
@@ -118,8 +151,15 @@ export const landscape = {
         each(5, (_, pos) => kit.oval(px + pos * 5, h * 1.16, pz - z * 0.35, 0.4, 0.57, 0.22, 'lamp'))
       }
   }),
-  park_pavilion_bridge: definePrimitive('park_pavilion_bridge', ({ w, d, h }, kit) => {
-    const deck = (t) => h * (0.14 + 0.3 * Math.sin(Math.PI * t))
+  park_pavilion_bridge: definePrimitive('park_pavilion_bridge', ({ w, d, h, workBay }, kit) => {
+    const landing = ['walker', 'boardwalk', 'rehab'].includes(workBay?.entry.action) ? workBay : null
+    const deck = t => {
+      const y = h * (0.14 + 0.3 * Math.sin(Math.PI * t))
+      if (!landing) return y
+      const dx = (t - 0.5) * w - landing.x
+      const blend = THREE.MathUtils.smoothstep(Math.abs(dx), landing.scale * 2.6, landing.scale * 3.8)
+      return THREE.MathUtils.lerp(landing.y - 0.145 * landing.scale, y, blend)
+    }
     kit.surface(24, 1, (u, v) => [(u - 0.5) * w, deck(u), (v - 0.5) * d * 0.62], 'wood')
     for (const side of [-1, 1]) {
       kit.surface(
@@ -129,6 +169,10 @@ export const landscape = {
         'concrete',
       )
       each(16, (index) => {
+        if (side > 0 && landing?.entry.action === 'boardwalk') {
+          const offset = ((index + 0.5) / 16 - 0.5) * w - landing.x - 0.83 * landing.scale
+          if (Math.abs(offset) < 2.14 * landing.scale) return
+        }
         const point = (t, dy) => [(t - 0.5) * w, deck(t) + dy, side * d * 0.31]
         kit.rod(point(index / 16, 1.36), point((index + 1) / 16, 1.36), 0.18, 'wood')
         kit.rod(point(index / 16, 0.1), point(index / 16, 1.45), 0.15, 'rust')
@@ -164,6 +208,9 @@ function ground(recipe, kit) {
     d: params.d / 2 + (params.benchShoulder || 0),
     base: (params.baseY || 0) + (params.ridgeLift || 0),
   }))
+  const plot = kit.ctx.solarPlot
+  for (const { x, z, w, d } of kit.ctx.parking?.lots || []) feet.push({ x, z, cos: 1, sin: 0, w: w / 2, d: d / 2, base: 0 })
+  if (plot) feet.push({ x: plot.x, z: plot.z, cos: 1, sin: 0, w: plot.params.w / 2, d: plot.params.d / 2, base: 0 })
   const waters = terrain.water || []
   const gradedRoutes = roads.map(road => road.quayside ? {...road,x1:-200,x2:200} : road)
   const geo = new THREE.PlaneGeometry(400, 248, 100, 62)
@@ -222,22 +269,22 @@ function ground(recipe, kit) {
     } else if (kind === 'pastoral' || kind === 'hills') {
       elevation += meadowHeight(x,z,kind)*(1-interior) + 0.2*(1-interior) + pad*(1-lift)*interior
     }
-    vertices.setY(i, elevation)
-    const uvScale = kind === 'canyon' ? 88 : 360
+    vertices.setY(i, kind === 'studio' ? kit.ctx.studioBase ?? -0.2 : elevation)
+    const uvScale = kind === 'canyon' ? 88 : kind === 'urban' ? 96 : 360
     geo.attributes.uv.setXY(i, x / uvScale, -z / uvScale)
     color
       .copy(base)
       .lerp(sand, type === 'coast' ? clamp(1 - Math.abs(shore) / 18) : 0)
       .multiplyScalar(0.9 + 0.12 * wave)
-    if (kit.ctx.surroundingKind === 'studio') color.setScalar(1 - 0.83 * THREE.MathUtils.smoothstep(Math.hypot(x,z), 198, 360))
-    if (impounded || kind === 'pastoral' || kind === 'hills') landscapeTint(color,base,x,z,kind)
+    if (kind === 'studio') color.setScalar(1 - 0.78 * THREE.MathUtils.smoothstep(Math.hypot(x,z), 38, 305))
+    if (kind === 'urban') color.setScalar(0.65 + wave * 0.24)
+    if (impounded || kind === 'pastoral' || kind === 'hills') landscapeTint(color, base, x, z, terrain.hydrology ?? kind)
     colors.push(color.r, color.g, color.b)
   }
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
   geo.computeVertexNormals()
-  const mat = terrain.hydrology === 'impounded' ? kit.mats.cliff : kit.ctx.surroundingKind === 'studio' ? kit.mats.studioFloor
-    : recipe.id === 'smart-agri-02' ? kit.mats.riceFields : kit.mats.terrain
-  mat.vertexColors = recipe.id !== 'smart-agri-02'
+  const mat = siteGround(recipe, kit.ctx.surroundingKind, kit.mats)
+  mat.vertexColors = mat.name !== 'riceFields'
   const terrainMesh = kit.mesh(geo, mat)
   terrainMesh.userData.keep = true
   terrainMesh.userData.siteGround = true
@@ -260,12 +307,19 @@ export function buildTerrainAndWater(recipe, ctx) {
       const shore = body.z - Math.sign(body.z || 1) * body.d/2, end = Math.sign(body.z || 1)*124
       return { ...body, x: 0, w: 400, z: (end+shore)/2, d: Math.abs(end-shore) }
     }
-    if (ctx.surroundingKind === 'canyon' && body.kind === 'river' && !body.reach) return body.w >= body.d ? { ...body, x: 0, w: 400 } : { ...body, z: 0, d: 248 }
+    if ((ctx.surroundingKind === 'canyon' || recipe.industryId === 'smart-water') && body.kind === 'river' && !body.reach)
+      return body.w >= body.d ? { ...body, x: 0, w: 400 } : { ...body, z: 0, d: 248 }
     return body
   })
   ctx.siteElevation=ground({ ...recipe, terrain: { ...recipe.terrain, water: bodies } }, kit)
+  if (recipe.industryId === 'smart-water' && recipe.terrain.type === 'mountain' && bodies.length) {
+    const dam = recipe.entities.find(entity => entity.type === 'spillway_dam')
+    if (dam) headwaters(kit, dam)
+  }
   for (const body of bodies) {
     if (body.carveOnly) continue
+    if (recipe.industryId === 'smart-water' || (body.kind === 'lake' && !body.reach) ||
+      (body.kind === 'river' && recipe.industryId === 'residential-community')) lineBank(kit, recipe, body)
     if (body.reach) {
       const end = body.reach === 'reservoir' ? 1300 : -1300, lip = body.reach === 'reservoir' ? body.x-body.w/2 : body.x+body.w/2
       kit.water((lip+end)/2,body.level,0,Math.abs(end-lip),300)
@@ -276,7 +330,15 @@ export function buildTerrainAndWater(recipe, ctx) {
   }
   const matrices = [],
     pose = new THREE.Object3D()
-  const siteRoads = (recipe.roads || []).filter(road => !road.exteriorOnly || ctx.surroundingKind !== 'studio')
+  // Stop the shared approach where the two carriageways separate. Driving
+  // a single strip to the model centre would send traffic into the pier.
+  const tunnels = (recipe.entities || []).filter(e => e.type === 'mountain_tunnel' && !e.rot)
+  const siteRoads = (recipe.roads || []).filter(road => !road.exteriorOnly || ctx.surroundingKind !== 'studio').map(road => {
+    const tunnel = tunnels.find(e => Math.abs(road.x2 - e.x) < e.params.w * 0.1 &&
+      Math.abs(road.z2 - e.z) < e.params.d * 0.4 && road.z1 > e.z + e.params.d * 0.93)
+    if (!tunnel) return road
+    return { ...road, x2: tunnel.x, z2: tunnel.z + tunnel.params.d * 0.924, traffic: false }
+  })
   for (const road of siteRoads) {
     const dx = road.x2 - road.x1,
       dz = road.z2 - road.z1,
@@ -303,6 +365,15 @@ export function buildTerrainAndWater(recipe, ctx) {
     const angle = -Math.atan2(dz, dx),
       street = kit.part('road', (road.x1 + road.x2) / 2, 0.19, (road.z1 + road.z2) / 2)
     street.parent.rotation.y = angle
+    if (road.farmTrack) {
+      // Farm service tracks are jointed slabs with a grass shoulder.
+      // Overlap the shoulders rather than leaving notches at the turns.
+      street.box(0, -0.096, 0, length + road.w + 0.8, 0.27, road.w + 1.52, 'bankTurf')
+      street.box(0, 0, 0, length + road.w, 0.24, road.w, 'yard')
+      each(Math.max(1, Math.round(length / 5)), (_, u) =>
+        street.box(u * length, 0.125, 0, 0.033, 0.014, road.w, 'plinth'))
+      continue
+    }
     street.box(0, 0, 0, length, 0.24, road.w, road.gravel ? 'rock' : 'asphalt')
     if(ctx.surroundingKind==='urban') for(const end of [-1,1]) {
       const x=end<0?road.x1:road.x2, z=end<0?road.z1:road.z2
@@ -317,7 +388,8 @@ export function buildTerrainAndWater(recipe, ctx) {
       pose.updateMatrix()
       matrices.push(pose.matrix.clone())
     })
-    if (road.traffic)
+    const access = ctx.workSite?.access
+    if (road.traffic && (!access || distanceToRoad(access.x, access.z, road) > access.radius + 3))
       for (const side of [-1, 1])
         each(Math.max(1, Math.floor(length / 53)), (index, pos) => {
           const car = street.moving('traffic', pos * length, 0.15, side * road.w * 0.23)

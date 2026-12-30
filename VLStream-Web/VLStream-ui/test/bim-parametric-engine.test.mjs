@@ -52,7 +52,7 @@ test('catalog preserves 110 identities in order and appends seven industries of 
   assert.deepEqual(Object.keys(BIM_THEMES), ['day', 'night', 'blueprint'])
   for (const theme of Object.values(BIM_THEMES)) {
     for (const key of ['skyTop', 'skyHorizon', 'fogColor', 'sunColor']) assert.match(theme[key], /^#[0-9a-f]{6}$/i)
-    assert.equal(theme.envIntensity, { day: 0.95, night: 0.72, blueprint: 0.2 }[theme.id])
+    assert.equal(theme.envIntensity, { day: 0.95, night: 0.87, blueprint: 0.2 }[theme.id])
     for (const key of ['hemiIntensity', 'sunIntensity', 'exposure', 'bloomStrength', 'bloomThreshold']) assert.ok(Number.isFinite(theme[key]))
     assert.equal(typeof theme.wireframe, 'boolean')
   }

@@ -1,12 +1,12 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { createWorldAtmosphere } from './environment.js'
-import { applyLighting, configureSun, measureOverview, placeCaptions, pondPose } from './siteView.js'
+import { applyLighting, configureSun, measureOverview, placeCaptions } from './siteView.js'
+import { inspectionZoom, locateInspection } from './inspections/stage.js'
+import { createWorkDolly, projectActivities } from './inspections/workView.js'
 import { syncWaterTheme } from './waterSystem.js'
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
+import { createContactLighting } from './contactLighting.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
 import { BIM_THEMES } from '../bimTemplateCatalog.mjs'
 import { planToWorld, worldToPlan } from './bimCoordinates.mjs'
@@ -75,6 +75,7 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
   const cleanup = [], events = new AbortController(), handlers = { ...callbacks }
   let site, disposed = false, tags = [], proxies = [], querySurface = () => ({ height: 0, floorIndex: 0 })
   let custom, modelSeq = 0, templateSurface, hiddenModels = []
+  let station, inspectionMode = null, stationTag, section
   function releaseCustom() {
     custom?.dispose(); custom = null
     for (const [model, visible] of hiddenModels) model.visible = visible
@@ -82,6 +83,8 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
   }
   function releaseSite() {
     modelSeq++; releaseCustom(); templateSurface = null
+    station?.dispose?.()
+    stationTag = station = section = null
     for (const tag of tags) tag.element.remove()
     tags = []; proxies = []
     site?.dispose(); site = null
@@ -112,19 +115,19 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
     cleanup.push(() => labels.domElement.remove())
     const controls = new OrbitControls(camera, canvas)
     cleanup.push(() => controls.dispose())
-    Object.assign(controls, { enableDamping: true, dampingFactor: 0.07, maxPolarAngle: Math.PI * 0.48, minDistance: 18, maxDistance: 720 })
+    Object.assign(controls, { enableDamping: true, dampingFactor: 0.07, maxPolarAngle: Math.PI * 0.48,
+      minDistance: 1.05, maxDistance: 720, zoomToCursor: true, zoomSpeed: 1.75 })
+    const dolly = createWorkDolly(camera, controls)
     const sky = createWorldAtmosphere({ scene, renderer, themes: BIM_THEMES, quality, onEnvReady: id => handlers.onEnvReady?.(id) })
     const hemi = new THREE.HemisphereLight('#e0f1ff', '#838493'), sun = new THREE.DirectionalLight()
     cleanup.push(() => sky.dispose(), () => sun.shadow.dispose())
     scene.add(sun, sun.target, hemi)
     configureSun(sun, 2048)
-    const composer = new EffectComposer(renderer)
-    cleanup.push(() => composer.dispose())
-    const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0, 0.48, 1), output = new OutputPass()
-    composer.addPass(new RenderPass(scene, camera)); composer.addPass(bloom); composer.addPass(output)
-    cleanup.push(() => bloom.dispose(), () => output.dispose())
+    const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0, 0.48, 1)
+    const lighting = createContactLighting(renderer, scene, bloom)
+    cleanup.push(() => lighting.dispose(), () => bloom.dispose())
     let themeId = 'night', fade, flight, focused, hovered, pointerStart, tier = quality === 'low' ? 3 : 0
-    let autoFrame = false, shadowTime = 0, station, pondMode = null, stationTag
+    let autoFrame = false, shadowTime = 0, closeWork
     const colorKeys = ['skyTop', 'skyHorizon', 'fogColor', 'sunColor']
     const numberKeys = ['envIntensity', 'exposure', 'hemiIntensity', 'sunIntensity', 'bloomStrength', 'bloomThreshold', 'stars', 'fogDensity', 'daylight', 'sunElevation']
     function palette(id) {
@@ -136,7 +139,9 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
     function paint() {
       sky.paint(current); sun.position.copy(sky.sunDir).multiplyScalar(420).add(sun.target.position)
       for (const water of site?.waters || []) syncWaterTheme(water, themeId, sky.sunDir)
-      applyLighting(scene, renderer, hemi, sun, current, site?.recipe.mode === 'cutaway' && themeId !== 'blueprint')
+      section?.paint(themeId, sky.sunDir)
+      const inside = section ? section.indoor : site?.recipe.mode === 'cutaway'
+      applyLighting(scene, renderer, hemi, sun, current, inside && themeId !== 'blueprint')
       renderer.shadowMap.needsUpdate = true
       bloom.strength = tier < 2 && BIM_THEMES[themeId].bloomStrength > 0 ? current.bloomStrength : 0
       bloom.enabled = bloom.strength > 0.001; bloom.threshold = current.bloomThreshold
@@ -176,25 +181,37 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
       }
     }
     function fly(position, target) {
+      dolly.reset()
       flight = { start: performance.now(), from: camera.position.clone(), origin: controls.target.clone(), position, target }
     }
-    function inspectPond(mode) {
-      if (mode === pondMode) return
-      pondMode = mode
-      // A farm-wide shadow texel is larger than a crab's leg. Concentrate
-      // the existing map on the platform for close shots only.
+    function inspect(mode) {
+      dolly.reset()
+      if (mode === inspectionMode) return
+      closeWork = null
+      inspectionMode = mode
+      // Keep the shadow texel size below the dimensions of a hand or tool.
       if (mode) {
-        const span = mode === 'pond-crabs' ? 4 : 14
-        sun.target.position.copy(pondPose(station, mode, camera.aspect).target)
+        section = station.open?.(scene)
+        const span = mode === 'detail' ? 4 : section ? 7 : 14
+        sun.target.position.copy(station.pose(mode, camera.aspect).target)
         Object.assign(sun.shadow.camera, { left: -span, right: span, bottom: -span, top: span })
         sun.shadow.normalBias = 0.003
         sun.shadow.bias = -0.000003
         sun.shadow.camera.updateProjectionMatrix()
       } else {
+        station?.close?.()
+        section = null
         sun.target.position.set(0, 0, 0)
         configureSun(sun, 2048)
       }
-      controls.minDistance = mode ? 1.05 : 18
+      controls.minDistance = section ? 0.36 : 1.05
+      controls.zoomToCursor = !mode
+      controls.zoomSpeed = mode ? 1 : 1.75
+      controls.maxDistance = section ? Math.max(9.5, 6.5 / Math.max(0.36, camera.aspect)) : 720
+      controls.enablePan = !section
+      camera.near = section ? 0.032 : 0.25
+      camera.zoom = section ? inspectionZoom(camera.aspect) : 1
+      camera.updateProjectionMatrix()
       pins.setVisible(!mode)
       labels.domElement.hidden = !!mode
       paint()
@@ -203,7 +220,8 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
       if (custom) return
       const building = site?.buildings.find(item => item.buildingId === id && item.proxy.parent.userData.pickable)
       if (!building) return
-      inspectPond(null)
+      const leaving = !!section
+      inspect(null)
       autoFrame = false; controls.autoRotate = false; focused = building; highlight()
       const bounds = new THREE.Box3().setFromObject(building.proxy), center = bounds.getCenter(new THREE.Vector3())
       const distance = bounds.getSize(new THREE.Vector3()).length() * 0.63 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.min(camera.aspect, 1)
@@ -211,7 +229,9 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
       const aerator = site.recipe.entities.some(e => e.id === id && e.type === 'paddle_aerator')
       if (aerator && site.recipe.id === 'smart-agri-02') center.x += 2.7
       const direction = new THREE.Vector3(0.55, indoors ? 1.26 : 0.54, 1).normalize()
-      fly(center.clone().addScaledVector(direction, Math.max(22, distance)), center)
+      const position = center.clone().addScaledVector(direction, Math.max(22, distance))
+      if (leaving) cut(position, center)
+      else fly(position, center)
     }
     function overviewPose() {
       const { position, target } = site.frame(camera.aspect, camera.fov)
@@ -219,17 +239,20 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
       return { position, target }
     }
     function setCameraPreset(preset) {
-      if (!custom && station && (preset === 'pond-work' || preset === 'pond-crabs')) {
+      if (!custom && station && (preset === 'work' || preset === 'detail')) {
         focused = hovered = null; highlight()
         autoFrame = true; controls.autoRotate = false
-        inspectPond(preset)
-        const { position, target } = pondPose(station, preset, camera.aspect)
-        fly(position, target)
+        const opening = !inspectionMode
+        inspect(preset)
+        const { position, target } = station.pose(preset, camera.aspect)
+        if (opening && section) cut(position, target)
+        else fly(position, target)
         return
       }
       const pose = site?.recipe.camera[preset]
       if (!pose) return focusBuilding(preset)
-      inspectPond(null)
+      const leaving = !!section
+      inspect(null)
       focused = hovered = null; highlight()
       autoFrame = !custom && preset === 'overview' && !!pose.fit
       controls.autoRotate = preset === 'orbit'; controls.autoRotateSpeed = site.recipe.camera.orbit?.autoRotateSpeed || 0.65
@@ -243,14 +266,60 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
         fly(sphere.center.clone().addScaledVector(direction, distance), sphere.center)
         return
       }
+      const move = leaving ? cut : fly
       if (autoFrame) {
         const { position, target } = overviewPose()
-        fly(position, target)
-      } else fly(new THREE.Vector3(...pose.pos), new THREE.Vector3(...pose.target))
+        move(position, target)
+      } else move(new THREE.Vector3(...pose.pos), new THREE.Vector3(...pose.target))
     }
-    controls.addEventListener('start', () => { flight = null; autoFrame = false })
+    function cut(position, target) {
+      flight = null
+      controls.target.copy(target)
+      camera.position.copy(position)
+      controls.update()
+    }
+    controls.addEventListener('start', () => { flight = null; autoFrame = false; dolly.reset() })
+    function workAreas() {
+      if (custom || inspectionMode || !stationTag?.visible) return []
+      return projectActivities(site?.work, camera, canvas.clientWidth, canvas.clientHeight)
+    }
+    function adaptDetail(areas) {
+      const area = areas.find(a => a.depth < a.work.scale * 16)
+      const next = area?.work ?? null
+      if (next !== closeWork) {
+        closeWork = next
+        if (next) {
+          // Fit the same shadow map to the work bench when the rest of the
+          // site is out of view. The full-site frustum returns on zoom out.
+          const span = Math.max(24, next.scale * 12)
+          sun.target.position.copy(area.focus)
+          Object.assign(sun.shadow.camera, { left: -span, right: span, bottom: -span, top: span })
+          sun.shadow.normalBias = 0.019
+          sun.shadow.bias = -0.000025
+          sun.shadow.camera.updateProjectionMatrix()
+        } else {
+          sun.target.position.set(0, 0, 0)
+          configureSun(sun, 2048)
+        }
+        paint()
+      }
+      const near = controls.getDistance() < 21 ? 0.04 : 0.25
+      if (near !== camera.near) { camera.near = near; camera.updateProjectionMatrix() }
+    }
+    container.addEventListener('wheel', event => {
+      if (!controls.enabled || !controls.enableZoom || custom || inspectionMode || !stationTag?.visible) return
+      const rect = canvas.getBoundingClientRect()
+      const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1
+      if (!dolly.move(workAreas(), event.clientX - rect.left, event.clientY - rect.top,
+        event.deltaY * units, event.target === stationTag.element)) return
+      event.preventDefault()
+      event.stopPropagation()
+      flight = null; autoFrame = false; controls.autoRotate = false
+      hovered = null; highlight()
+      controls.update()
+    }, { capture: true, passive: false, signal: events.signal })
     const listen = (element, name, handler) => element.addEventListener(name, handler, { signal: events.signal })
-    function pick(event) { return !custom && !pondMode && rayFor(event).intersectObjects(proxies, false).find(hit => hit.object.visible)?.object.parent.userData.buildingData }
+    function pick(event) { return !custom && !inspectionMode && rayFor(event).intersectObjects(proxies, false).find(hit => hit.object.visible)?.object.parent.userData.buildingData }
     function choose(building) { if (building) { focusBuilding(building.buildingId); handlers.onBuildingClick?.(building.buildingId) } }
     listen(canvas, 'pointermove', event => { if (!event.buttons) { hovered = pick(event); canvas.style.cursor = hovered ? 'pointer' : 'grab'; highlight() } })
     listen(canvas, 'pointerleave', () => { hovered = null; highlight() })
@@ -260,6 +329,7 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
       pointerStart = null
     })
     function setActiveLevel(index) {
+      dolly.reset()
       for (const building of site?.buildings || []) {
         const height = applyBuildingLevel(building, index)
         if (building.tag) { building.tag.position.y = height + 2; building.tag.visible = building.proxy.visible }
@@ -290,8 +360,7 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
       pins.refresh(); setCameraPreset('overview')
     }
     function loadTemplate(template) {
-      inspectPond(null)
-      stationTag = station = null
+      inspect(null)
       pins.reset(); releaseSite()
       controls.maxDistance = 720
       focused = hovered = flight = null
@@ -304,23 +373,23 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
       site.lib.whenReady()?.then(() => { if (site === loaded) renderer.shadowMap.needsUpdate = true })
       paint()
       templateSurface = querySurface = siteIndex(site)
-      if (site.recipe.id === 'smart-agri-02') {
-        station = site.models.find(model => model.userData.pondStation)?.userData.pondStation
-        if (station) {
-          const element = document.createElement('button')
-          element.type = 'button'; element.className = 'b3-station'
-          element.textContent = handlers.pondLabel || '巡塘作业'
-          element.onclick = () => {
-            setCameraPreset('pond-work')
-            handlers.onPondVisit?.()
-          }
-          stationTag = new CSS2DObject(element)
-          stationTag.position.set(-1.77, 6, 2)
-          stationTag.renderOrder = 3
-          stationTag.userData.halfWidth = 54
-          station.add(stationTag)
-          tags.push(stationTag)
+      station = locateInspection(site)
+      if (station) {
+        const element = document.createElement('button')
+        element.type = 'button'; element.className = 'b3-station'
+        element.textContent = handlers.inspectionLabel?.(station.entry.work) || station.entry.work
+        element.onclick = () => {
+          if (custom || !stationTag?.visible) return
+          setCameraPreset('work')
+          handlers.onVisit?.()
         }
+        stationTag = new CSS2DObject(element)
+        stationTag.position.fromArray(station.marker)
+        stationTag.renderOrder = 3
+        stationTag.userData.station = true
+        stationTag.userData.halfWidth = Math.max(54, 20 + 4 * element.textContent.length)
+        station.anchor.add(stationTag)
+        tags.push(stationTag)
       }
       for (const building of site.buildings.filter(item => item.proxy.parent.userData.pickable)) {
         proxies.push(building.proxy)
@@ -331,7 +400,12 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
         element.onpointerleave = () => { hovered = null; highlight() }
         const tag = new CSS2DObject(element)
         tag.userData.halfWidth = 15 + 6 * building.label.length
-        tag.position.y = building.proxy.geometry.parameters.height + (site.recipe.mode === 'cutaway' ? 3 : 1.5)
+        const { height, depth } = building.proxy.geometry.parameters
+        tag.userData.cutaway = site.recipe.mode === 'cutaway'
+        tag.position.y = height + (tag.userData.cutaway ? 3 : 1.5)
+        // In an open room the central table or instrument is the subject.
+        // Start the room label near the rear wall, away from the operator.
+        if (tag.userData.cutaway) tag.position.z = -depth * 0.318
         building.proxy.parent.add(tag); building.tag = tag; tags.push(tag)
       }
       const pose = site.recipe.camera.overview
@@ -344,18 +418,20 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
       if (!container.clientWidth || !container.clientHeight) return
       const width = Math.max(1, container.clientWidth), height = Math.max(1, container.clientHeight)
       const aspectChanged = camera.aspect !== width / height
-      camera.aspect = width / height; camera.updateProjectionMatrix()
+      camera.aspect = width / height
+      camera.zoom = section ? inspectionZoom(camera.aspect) : 1
+      camera.updateProjectionMatrix()
       if (autoFrame && site && (aspectChanged || reframe === true)) {
-        const { position, target } = pondMode ? pondPose(station, pondMode, camera.aspect) : overviewPose()
+        const { position, target } = inspectionMode ? station.pose(inspectionMode, camera.aspect) : overviewPose()
         flight = null
         controls.target.copy(target); camera.position.copy(position); controls.update()
       }
-      renderer.setSize(width, height); labels.setSize(width, height); composer.setSize(width, height)
+      renderer.setSize(width, height); labels.setSize(width, height); lighting.resize(width, height)
     }
     const observer = new ResizeObserver(resize); observer.observe(container); cleanup.push(() => observer.disconnect()); resize()
     const waterPoint = new THREE.Vector3()
     function updateNearWater() {
-      if ((!station && tier < 2) || !site?.waters.length) return
+      if ((station?.entry.action !== 'pond' && tier < 2) || !site?.waters.length) return
       // On slower devices a pond grid should cost at most one reflected view.
       // Check in local space so this also works for a transformed water tank.
       let nearest = null, best = 25
@@ -382,25 +458,40 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
         camera.position.lerpVectors(flight.from, flight.position, fraction); controls.target.lerpVectors(flight.origin, flight.target, fraction)
         if (fraction === 1) flight = null
       }
-      controls.update(delta); site?.animators.forEach(fn => fn(delta, elapsed, camera)); pins.update(elapsed, camera)
-      updateNearWater()
+      controls.update(delta)
+      if (section) section.update(delta, elapsed, camera)
+      else {
+        site?.animators.forEach(fn => fn(delta, elapsed, camera))
+        updateNearWater()
+      }
+      let areas
+      if (!inspectionMode) {
+        camera.updateMatrixWorld()
+        areas = workAreas()
+        adaptDetail(areas)
+        pins.update(elapsed, camera, areas, canvas.clientWidth, canvas.clientHeight)
+      }
       // Static architecture keeps its shadow map even when a slower GPU drops reflections.
-      if (site?.animators.length && now - shadowTime >= (tier ? 400 : 90)) {
+      if ((section || site?.animators.length) && now - shadowTime >= (tier ? 400 : 90)) {
         renderer.shadowMap.needsUpdate = true
         shadowTime = now
       }
-      if (bloom.enabled) composer.render(delta); else renderer.render(scene, camera)
-      labels.render(scene, camera)
-      if (!custom) placeCaptions(tags, pins.markers, camera, canvas.clientWidth, canvas.clientHeight)
+      const radius = tier >= 2 || custom || themeId === 'blueprint' ? 0 :
+        inspectionMode === 'detail' ? 0.092 : inspectionMode ? 0.245 : THREE.MathUtils.clamp(controls.getDistance() * 0.029, 0.09, 3.75)
+      lighting.draw(camera, radius, delta)
+      if (!inspectionMode) {
+        labels.render(scene, camera)
+        if (!custom) placeCaptions(tags, pins.markers, camera, canvas.clientWidth, canvas.clientHeight, areas)
+      }
       if (quality === 'auto' && tier < 3 && site) {
         windowStart ||= now; frames++
         if (now - windowStart >= 1500) {
           const fps = frames * 1000 / (now - windowStart)
           if (fps < 40) {
             tier++
-            if (tier === 1) { renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25)); composer.setPixelRatio(renderer.getPixelRatio()) }
+            if (tier === 1) { renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25)); resize() }
             if (tier === 2) paint()
-            if (tier === 3) { renderer.setPixelRatio(1); composer.setPixelRatio(1) }
+            if (tier === 3) { renderer.setPixelRatio(1); resize() }
             handlers.onQualityChange?.({ tier, fps })
           }
           frames = 0; windowStart = now
@@ -409,10 +500,12 @@ export function createBimSceneEngine({ container, quality = 'auto', callbacks = 
     }
     renderer.setAnimationLoop(now => { try { tick(now) } catch (error) { unavailable(error) } })
     function setEditMode(editing) {
+      dolly.reset()
       pins.setEditMode(editing)
       if (stationTag) stationTag.visible = !editing
     }
     return { loadTemplate, setTheme, setCameraPreset, focusBuilding, setActiveLevel, setPins: pins.setPins, setEditMode,
+      canInspect: () => !!station && !custom,
       loadCustomGlb, clearCustomGlb, hasCustomGlb: () => !!custom, getCustomGlbName: () => custom?.fileName || '', resize,
       setCallbacks: next => Object.assign(handlers, next), planToWorld, worldToPlan, dispose,
       getBuildings: () => custom ? [] : proxies.map(proxy => { const { buildingId, label } = proxy.parent.userData.buildingData; return { buildingId, label } }) }

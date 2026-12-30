@@ -1,6 +1,51 @@
 import * as THREE from 'three'
 
-export const waterColors = { day: '#175461', night: '#0a2234', blueprint: '#194b83' }
+export const waterColors = { day: '#175461', night: '#13435a', blueprint: '#194b83' }
+
+// Foam stretches down the chute, then breaks into eddies in the stilling
+// basin. Use the scene's standard lighting, shadows and tone mapping here.
+function chuteMaterial(mat) {
+  const clock = mat.userData.flowTime ??= { value: 0 }
+  mat.roughness = 0.42
+  mat.onBeforeCompile = shader => {
+    shader.uniforms.uCurrent = clock
+    shader.vertexShader = 'varying vec2 vChute;\n' + shader.vertexShader.replace(
+      '#include <uv_vertex>', '#include <uv_vertex>\n vChute = uv;',
+    )
+    shader.fragmentShader = `
+      uniform float uCurrent;
+      varying vec2 vChute;
+      float waterHash(vec2 p) {
+        vec3 n = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+        n += dot(n, n.yzx + 33.33);
+        return fract((n.x + n.y) * n.z);
+      }
+      float eddy(vec2 p) {
+        vec2 g = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(waterHash(g), waterHash(g + vec2(1,0)), f.x),
+          mix(waterHash(g + vec2(0,1)), waterHash(g + vec2(1,1)), f.x), f.y);
+      }
+    ` + shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      float y = vChute.y;
+      float t = uCurrent * 0.47;
+      float basin = smoothstep(0.26, 0.59, y);
+      vec2 p = vec2(vChute.x * 19.0, y * 6.0 + basin * 8.0 - t * 7.0);
+      float surge = eddy(p * 0.47 + vec2(t * 0.35, 0.0));
+      p.x += (surge - 0.5) * (1.32 + basin * 4.0);
+      float whirl = eddy(p) * 0.55 + eddy(p * 2.58 - vec2(t, t * 2.5)) * 0.29 + eddy(p * 6.84) * 0.16;
+      float rim = smoothstep(0.39, 0.50, abs(fract(vChute.x) - 0.5));
+      float foam = smoothstep(0.48, 0.84, whirl + (surge - 0.5) * 0.25 + rim * 0.14 + basin * 0.27);
+      float tail = eddy(vec2(vChute.x * 41.0, y * 108.0 - t * 15.0));
+      float trail = smoothstep(0.626, 0.954, y + 0.084 * (surge - 0.5) + 0.036 * rim);
+      if (trail > 0.42 * whirl + 0.58 * tail) discard;
+      vec3 aerated = mix(vec3(0.017, 0.11, 0.14), vec3(0.11, 0.31, 0.36), whirl);
+      vec3 churn = mix(aerated, vec3(0.89, 0.99, 1.0), foam * (1.0 - basin * tail * 0.54));
+      diffuseColor.rgb *= mix(churn, vec3(0.018, 0.096, 0.128), trail);
+    `)
+  }
+}
 
 // The same patch of shallows must stay clear as reflections switch on and off.
 export function applyShallows(shader) {
@@ -9,7 +54,7 @@ export function applyShallows(shader) {
     p += 1.6 * sin(p.yx * 0.77 + time * 0.65 + cos(p * 0.54));
     float beams = abs(sin(p.x + p.y) + 0.8 * cos(p.y - p.x) + 0.57 * sin(1.6 * p.y + time));
     float light = (1. - smoothstep(0., 0.39, beams)) * (1. - shoalDepth);
-    gl_FragColor.rgb += (light * 0.46 + 0.028) * sunColor * vec3(0.95, 0.91, 0.64);
+    gl_FragColor.rgb += (light * 0.46 / size + 0.028) * sunColor * vec3(0.95, 0.91, 0.64);
     gl_FragColor.a += 0.11 * light;
   ` : ''
   shader.vertexShader = 'attribute vec2 shoal; varying vec2 vShoal;\n' +
@@ -39,7 +84,8 @@ export function loadOfflineTexture(path, onReady, onFailure) {
     offline.set(url, entry)
     entry.pending = new THREE.TextureLoader().loadAsync(url).then(texture => {
       texture.wrapS = texture.wrapT = path === 'broadleaf.webp' ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping
-      if (['meadow.webp', 'pond-gravel.webp', 'rice-paddies.webp'].includes(path)) texture.wrapS = texture.wrapT = THREE.MirroredRepeatWrapping
+      if (['meadow.webp', 'pond-gravel.webp', 'rice-paddies.webp', 'manicured-lawn.webp',
+        'campus-green.webp', 'terrace-view.webp', 'hill-country.webp'].includes(path)) texture.wrapS = texture.wrapT = THREE.MirroredRepeatWrapping
       texture.colorSpace = /diff\.jpg$|\.webp$/.test(path) ? THREE.SRGBColorSpace : THREE.NoColorSpace
       texture.anisotropy = 8
       entry.texture = texture
@@ -100,13 +146,13 @@ function windows(lights = 0) {
       const y = row * 64
       let lit, warm
       for (let col = 0; col < 16; col++) {
-        if (!col || random() < 0.43) { lit = random() < 0.54; warm = random() < 0.7 }
+        if (!col || random() < 0.46) { lit = random() < 0.63; warm = random() < 0.72 }
         const x = col * 64
         if (lights && !lit) continue
         const pane = brush.createLinearGradient(0, y, 12, y + 54)
-        pane.addColorStop(0, lights ? warm ? '#eece98' : '#b1d9ef' : '#a5c8de')
-        pane.addColorStop(0.35, lights ? warm ? '#ba885c' : '#7798af' : '#638ca6')
-        pane.addColorStop(1, lights ? '#21222c' : '#385366')
+        pane.addColorStop(0, lights ? warm ? '#ffce82' : '#b8e5fa' : '#b1d5e7')
+        pane.addColorStop(0.35, lights ? warm ? '#df9651' : '#86b0ca' : '#6996aa')
+        pane.addColorStop(1, lights ? '#312a2b' : '#375666')
         rect(pane, x + 2, y + 2, 60, 51)
         rect(lights ? warm ? '#fff0c9' : '#e4f7ff' : '#bed2dc', x + 6, y + 6, 48, lights ? 3 : 1)
         rect(lights ? '#1b2127' : '#35576c', x + 31, y, 2, 54)
@@ -118,8 +164,24 @@ function windows(lights = 0) {
         if (random() < 0.36) rect(lights ? '#624f42' : '#849ba8', x + 3, y + 2, 58, 6 + random() * 24)
         rect('rgba(10,22,34,0.52)', x + random() * 36, y + 34, 18, 18)
         rect('rgba(12,30,42,0.45)', x + 2, y + 45, 60, 4)
-        rect('rgba(8,27,48,' + random() * 0.42 + ')', x + 2, y + 2, 60, 50)
+        rect('rgba(8,27,48,' + random() * (lights ? 0.24 : 0.42) + ')', x + 2, y + 2, 60, 50)
       }
+    }
+  })
+}
+
+function flagstones() {
+  return atlas(512, 512, (brush, rect, random) => {
+    rect('#696e6f', 0, 0, 512, 512)
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 2; col++) {
+        const x = col * 256, y = row * 128, value = 154 + Math.floor(random() * 18)
+        rect('#cacbc6', x + 1, y + 1, 255, 127)
+        rect('rgb(' + (value + 3) + ',' + value + ',' + (value - 6) + ')', x + 2, y + 2, 254, 126)
+      }
+    }
+    for (let i = 0; i < 55000; i++) {
+      rect(i % 3 ? '#faf6e944' : '#2533355a', random() * 512, random() * 512, 1 + random(), 1.3)
     }
   })
 }
@@ -146,12 +208,22 @@ const finishes = {
   streetPool(brush, rect) {
     const glow = brush.createRadialGradient?.(64, 64, 0, 64, 64, 64)
     if (!glow) return
-    glow.addColorStop(0, '#ffb85c'); glow.addColorStop(0.45, 'rgba(255,168,65,.40)'); glow.addColorStop(1, 'rgba(255,150,50,0)')
+    glow.addColorStop(0, '#ffeacd')
+    glow.addColorStop(0.36, 'rgba(255,227,188,.46)')
+    glow.addColorStop(0.74, 'rgba(255,211,152,.11)')
+    glow.addColorStop(1, 'rgba(250,192,112,0)')
     rect(glow, 0, 0, 128, 128)
   },
   antiStaticFloor(brush, rect) {
     rect('#4e6270', 0, 0, 128, 128); rect('#acb7bc', 2, 2, 124, 124)
     for (const x of [5, 121]) for (const y of [5, 121]) rect('#69747a', x, y, 2, 2)
+  },
+  stainless(brush, rect) {
+    rect('#ced5d7', 0, 0, 128, 128)
+    for (let y = 0; y < 128; y++) {
+      const tone = Math.round(190 + Math.sin(y * 9.74) * 9 + 8 * Math.cos(y * 1.13))
+      rect(`rgb(${tone},${tone + 8},${tone + 11})`, 0, y, 128, 1)
+    }
   },
   solarPanel(brush, rect) {
     rect('#bdcbd0', 0, 0, 128, 128)
@@ -235,19 +307,24 @@ const finishes = {
   },
 }
 const colors = {
-  studioFloor: '#34475a',
+  studioFloor: '#384755',
   reeds: '#ffffff',
   pondGravel: '#ffffff',
   netRipple: '#d9efef',
   riceFields: '#bcc6b4',
+  lawn: '#eaf1de', gardenView: '#ffffff', fieldView: '#ffffff',
   dockBoards: '#ffffff',
+  granite: '#ffffff',
+  yard: '#c9d2d6',
   workwear: '#ffffff',
+  autoPearl: '#d6dde0', autoBlue: '#225976', autoSlate: '#52687b', windscreen: '#1c3447',
+  rim: '#abb7c2', sidewall: '#191c20',
   wetShell: '#ffffff',
   carpet: '#ffffff',
   contact: '#080f19', foliage: '#e4f2d4', timber: '#ffffff', trim: '#d9dfdf',
   cliff: '#898577', rock: '#bcb2a4', soil: '#836346', paving: '#e0ded6', roof_tile: '#e3cec4',
   rackGrille: '#b4c5d0', bankTurf: '#526c39', boardwalk: '#624936', penstock: '#416951',
-  damConcrete: '#8e9288', whitewater: '#d3e8e9', quayOrange: '#e6752c',
+  damConcrete: '#8e9288', whitewater: '#d3e8e9', spillway: '#effbff', quayOrange: '#e6752c',
   crownLed: '#b5c6ce', streetPool: '#ffffff', antiStaticFloor: '#d2d9de',
   concrete: '#ced1c7',
   plinth: '#829799',
@@ -255,6 +332,7 @@ const colors = {
   dark: '#283a47',
   steel: '#778c9a',
   metal: '#c3d1d2',
+  stainless: '#edf0f3',
   factoryRoof: '#91b4bb',
   corrugated: '#d3ded8',
   brick: '#ffffff',
@@ -281,6 +359,8 @@ const colors = {
   pondWater: waterColors.day,
   glassRoof: '#9bd7df',
   greenhouseGlass: '#c0ece1',
+  guardGlass: '#8cb8bc',
+  shieldGlass: '#c18935',
   tile: '#e3e9e3',
   lamp: '#fff0c7',
   beaconCyan: '#86f4fd',
@@ -336,10 +416,10 @@ export function createMaterialLibrary(themeId = 'night') {
       color,
       {
         map: textures[water ? 'ripple' : { steel: 'corrugated', factoryRoof: 'corrugated' }[name] || name] || null,
-        metalness: name === 'antiStaticFloor' ? 0.25 : metallic ? 0.48 : glass ? 0.24 : 0.04,
-        roughness: name === 'tile' || name === 'antiStaticFloor' ? 0.36 : water ? 0.19 : glass ? 0.14 : metallic ? 0.36 : 0.76,
+        metalness: name === 'stainless' ? 0.75 : name === 'antiStaticFloor' ? 0.25 : metallic ? 0.48 : glass ? 0.24 : 0.04,
+        roughness: name === 'stainless' ? 0.276 : name === 'tile' || name === 'antiStaticFloor' ? 0.36 : water ? 0.19 : glass ? 0.14 : metallic ? 0.36 : 0.76,
         transparent: glass || water,
-        opacity: glass ? 0.43 : water ? 0.65 : 1,
+        opacity: name === 'guardGlass' ? 0.083 : name === 'shieldGlass' ? 0.122 : glass ? 0.43 : water ? 0.65 : 1,
         bumpMap: water ? textures.ripple : null,
         normalMap: water ? own(waveNormal()) : null,
         bumpScale: water ? 0.13 : 0,
@@ -363,9 +443,10 @@ export function createMaterialLibrary(themeId = 'night') {
     }
   }
   const sets = { concrete: 'concrete', plinth: 'concrete', asphalt: 'asphalt', grass: 'grass', terrain: null,
+    lawn: null, yard: null, gardenView: null, fieldView: null,
     rock: 'rock', cliff: 'rock', soil: 'soil', earth: 'soil', corrugated: 'corrugated', factoryRoof: 'corrugated',
     steel: 'corrugated', paving: 'paving', brick: 'brick', roof_tile: 'roof_tile',
-    bankTurf: 'grass', damConcrete: 'concrete', water: null, pondWater: null, foliage: null, pondGravel: null, dockBoards: null, riceFields: null }
+    bankTurf: 'grass', damConcrete: 'concrete', water: null, pondWater: null, foliage: null, pondGravel: null, dockBoards: null, riceFields: null, granite: null }
   for (const [name, set] of Object.entries(sets)) {
     const mat = mats[name]
     Object.defineProperty(mats, name, { enumerable: true, configurable: true, get() {
@@ -373,6 +454,59 @@ export function createMaterialLibrary(themeId = 'night') {
       mat.normalScale.setScalar(name === 'cliff' ? 1.05 : name === 'water' || name === 'pondWater' ? 0.44 : 0.65)
       if (set) {
         bind(mat, 'map', `${set}/diff.jpg`); bind(mat, 'normalMap', `${set}/nor.jpg`); bind(mat, 'roughnessMap', `${set}/rough.jpg`)
+      } else if (name === 'lawn') {
+        bind(mat, 'map', 'manicured-lawn.webp')
+        bind(mat, 'normalMap', 'grass/nor.jpg')
+        // Keep the central plot clear. Pathways and low shrub beds belong to
+        // the park outside the perimeter drive, on the same world UV grid.
+        const park = { value: null }, meadow = { value: null }
+        for (const [image, uniform] of [['campus-green.webp', park], ['meadow.webp', meadow]]) {
+          const task = loadOfflineTexture(image, map => { uniform.value = map })
+          if (task) {
+            loading.add(task)
+            task.finally(() => loading.delete(task))
+          }
+        }
+        mat.onBeforeCompile = shader => {
+          shader.uniforms.uPark = park
+          shader.uniforms.uMeadow = meadow
+          shader.fragmentShader = 'uniform sampler2D uPark, uMeadow;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
+            #ifdef USE_MAP
+              vec2 p = vMapUv;
+              float boundary = max(abs(p.x) / 1.99, abs(p.y) / 1.35);
+              vec2 parkUV = mat2(0.274, 0.115, -0.115, 0.274) * p + vec2(0.53, 0.11);
+              parkUV += sin(p.yx * 1.11) * 0.039;
+              vec3 shrubs = texture2D(uPark, parkUV).rgb;
+              vec3 cut = texture2D(map, p).rgb;
+              float edge = smoothstep(0.72, 1.2, boundary + 0.08 * sin(2.0 * p.y) * sin(3.8 * p.x));
+              float belt = 1.0 - smoothstep(1.64, 3.2, boundary);
+              vec3 verge = texture2D(uMeadow, mat2(0.21, -0.12, 0.12, 0.21) * p + sin(p.yx * 0.73) * 0.083).rgb;
+              float rough = 0.18 + 0.82 * smoothstep(0.87, 1.8, boundary);
+              vec3 turf = mix(cut, verge * vec3(1.11, 0.87, 1.28), rough * step(0.001, verge.g));
+              vec3 field = mix(turf, shrubs, edge * (0.05 + belt * 0.42) * step(0.001, shrubs.g));
+              float lawnLuma = dot(field, vec3(0.2126, 0.7152, 0.0722));
+              diffuseColor.rgb *= mix(field, vec3(lawnLuma), 0.32) * vec3(1.01, 0.97, 1.27);
+            #endif
+          `)
+          shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
+            #include <uv_vertex>
+            #ifdef USE_NORMALMAP
+              vNormalMapUv *= 12.0;
+            #endif
+          `)
+        }
+      } else if (name === 'yard') {
+        bind(mat, 'map', 'yard-slab.webp')
+        bind(mat, 'normalMap', 'concrete/nor.jpg')
+        mat.normalScale.setScalar(0.213)
+        mat.roughness = 0.73
+      } else if (name === 'gardenView' || name === 'fieldView') {
+        bind(mat, 'map', name === 'gardenView' ? 'terrace-view.webp' : 'hill-country.webp')
+      } else if (name === 'granite') {
+        styles.get(mat).map = mat.map = own(flagstones())
+        mat.roughness = 0.49
+        mat.bumpMap = mat.map
+        mat.bumpScale = 0.002
       } else if (name === 'pondGravel') bind(mat, 'map', 'pond-gravel.webp')
       else if (name === 'dockBoards') bind(mat, 'map', 'dock-boards.webp')
       else if (name === 'riceFields') bind(mat, 'map', 'rice-paddies.webp')
@@ -419,6 +553,11 @@ export function createMaterialLibrary(themeId = 'night') {
     mat.depthWrite = !mat.transparent
     mat.emissiveIntensity = blue ? 0 : active === 'day' ? Math.min(0.1, style.glow * 0.06) : style.glow
     mat.emissive.copy(style.emissive)
+    if (mat.name.startsWith('auto') || mat.name === 'rim' || mat.name === 'windscreen') {
+      mat.metalness = mat.name === 'rim' ? 0.74 : mat.name === 'windscreen' ? 0.29 : 0.26
+      mat.roughness = mat.name === 'windscreen' ? 0.095 : 0.24
+      mat.envMapIntensity = mat.name === 'windscreen' ? 1.68 : 1.15
+    }
     if (mat.name === 'riceFields') {
       mat.onBeforeCompile = shader => {
         shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
@@ -468,6 +607,21 @@ export function createMaterialLibrary(themeId = 'night') {
       mat.opacity = active === 'night' ? 0.64 : 0.49
       mat.visible = !blue
     }
+    if (mat.name === 'gardenView' || mat.name === 'fieldView') {
+      mat.visible = !!mat.map
+      mat.transparent = true
+      mat.depthWrite = false
+      mat.onBeforeCompile = shader => {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+          #ifdef USE_MAP
+            outgoingLight = diffuseColor.rgb;
+            diffuseColor.a *= 1.0 - smoothstep(0.72, 0.995, vMapUv.y);
+          #endif
+          #include <opaque_fragment>
+        `)
+      }
+    }
+    if (mat.name === 'spillway') chuteMaterial(mat)
     if (mat.name === 'whitewater' || mat.name === 'netRipple') {
       mat.transparent = true
       mat.opacity = mat.name === 'netRipple' ? 0.42 : 0.76
@@ -491,20 +645,24 @@ export function createMaterialLibrary(themeId = 'night') {
     }
     if (mat.name === 'streetPool') {
       mat.transparent = true; mat.depthWrite = false; mat.blending = THREE.AdditiveBlending
-      mat.emissiveMap = style.map; mat.emissiveIntensity = 0.8
-      mat.opacity = active === 'night' ? 0.55 : 0
+      // Soft pools are light falling on the paving, not glowing discs. Keep
+      // the linear contribution low before tone mapping the high-quality view.
+      mat.color.set('#2d3034')
+      mat.emissiveMap = style.map; mat.emissiveIntensity = 0.178
+      mat.opacity = active === 'night' ? 0.5 : 0
       mat.visible = active === 'night'
     }
     if (active === 'night') {
       const name = mat.name
       if (style.body) {
-        const terrain = /^(terrain|grass|earth|soil|rock|cliff|sand|leaf|leafLight|pitch|crabPondBottom)$/.test(name)
+        const terrain = /^(terrain|grass|earth|soil|rock|cliff|sand|leaf|leafLight|pitch|crabPondBottom|lawn)$/.test(name)
         if (terrain) mat.color.multiplyScalar(0.46).lerp(new THREE.Color('#233e63'), 0.22)
+        else if (name === 'gardenView' || name === 'fieldView') mat.color.set('#26395c')
         else mat.color.multiplyScalar(0.86).lerp(new THREE.Color('#325783'), 0.23)
       }
       if (name === 'water' || name === 'pondWater') {
-        mat.emissive.set('#163b53')
-        mat.emissiveIntensity = 0.2
+        mat.emissive.set('#164760')
+        mat.emissiveIntensity = 0.33
       } else if (name === 'marking') {
         mat.emissive.set('#93c5fd')
         mat.emissiveIntensity = 0.28
@@ -516,7 +674,7 @@ export function createMaterialLibrary(themeId = 'night') {
         mat.emissive.set('#bce8dc')
         mat.emissiveIntensity = 0.92
       } else if (name === 'curtain wall') {
-        mat.emissiveIntensity = 2.45
+        mat.emissiveIntensity = 3.15
       } else if (name === 'crownLed') {
         mat.emissive.set('#4fd1ff'); mat.emissiveIntensity = 2.6
       } else if (name === 'lamp') mat.emissiveIntensity = 3.6
@@ -535,7 +693,35 @@ export function createMaterialLibrary(themeId = 'night') {
       if (!line.userData.selection) line.visible = next === 'blueprint'
     })
   }
+  let glazing, loadingGlass = false
+  function glazingMap(previous) {
+    // A renderer tracks allocations by Source. Never mutate the source of
+    // an uploaded texture when the offline glass arrives. Replace the clone
+    // and release its original allocation under the same source it used.
+    const next = own(glazing.clone())
+    // Eight bays by four floors. The procedural atlas has twice as many.
+    next.repeat.copy(previous.repeat).multiplyScalar(2)
+    next.offset.copy(previous.offset).multiplyScalar(2)
+    next.needsUpdate = true
+    if (resources.delete(previous)) previous.dispose()
+    return next
+  }
   function facadeMaterial(length, tint = '#e3eff4', height = 12) {
+    if (!loadingGlass) {
+      loadingGlass = true
+      const task = loadOfflineTexture('curtain-glass.webp', texture => {
+        glazing = texture
+        styles.forEach((style, mat) => {
+          if (mat.name !== 'curtain wall') return
+          style.map = glazingMap(style.map)
+          apply(mat, style)
+        })
+      })
+      if (task) {
+        loading.add(task)
+        task.finally(() => loading.delete(task))
+      }
+    }
     const number = ++serial,
       maps = [glassMap, litMaps[number % litMaps.length]].map((source) => {
         const map = own(source.clone())
@@ -544,6 +730,7 @@ export function createMaterialLibrary(themeId = 'night') {
         map.needsUpdate = true
         return map
       })
+    if (glazing) maps[0] = glazingMap(maps[0])
     const mat = styled(
       'curtain wall',
       tint,

@@ -162,7 +162,7 @@ export function createPinLayer({ scene, controls, rayFor, surfaceAt, callbacks, 
     label.position.y = height
     label.renderOrder = selected ? 4 : 2
     group.add(label)
-    markers.push({ group, inner, outer, offline, label })
+    markers.push({ group, core, halo, inner, outer, offline, label })
     button.onclick = event => {
       if (cluster) callbacks.onClusterClick?.(cluster.clusterId)
       else if (!editing || event.detail === 0) callbacks.onPinClick?.(pin)
@@ -224,7 +224,7 @@ export function createPinLayer({ scene, controls, rayFor, surfaceAt, callbacks, 
     setLevel(level) { activeLevel = level; draw() },
     setEditMode(value) { editing = value; if (!value && drag) finish() },
     setTheme(id) { theme = id; materials.forEach(paint) },
-    update(elapsed, camera) {
+    update(elapsed, camera, areas = [], width, height) {
       const breath = Math.sin(elapsed * 2.4)
       // World-space tubes become large opaque bars at inspection distance.
       // Fade links in close-up without moving a single device anchor.
@@ -234,9 +234,23 @@ export function createPinLayer({ scene, controls, rayFor, surfaceAt, callbacks, 
         if (mat.userData.role === 'link') mat.opacity = linkAlpha * (theme === 'day' ? 0.6 : 0.88)
         if (mat.userData.role === 'spark') mat.opacity = linkAlpha
       }
-      for (const { group, inner, outer, offline } of markers) {
+      for (const { group, core, halo, label, inner, outer, offline } of markers) {
         const scale = THREE.MathUtils.clamp(camera.position.distanceTo(group.position) / 370, 0.055, 1.6)
         group.scale.set(scale, Math.min(scale * 2.1, Math.sqrt(scale)), scale)
+        // Keep the clickable badge and the ground ring. Suppress only the
+        // vertical beam if it would slice through a face or instrument.
+        let blocked = false
+        if (areas.length && !editing) {
+          hit.copy(group.position).project(camera)
+          const x = (1 + hit.x) * width / 2, base = (1 - hit.y) * height / 2
+          for (const area of areas) {
+            if (x < area.left - 4 || x > area.right + 4 || base < area.top) continue
+            hit.copy(group.position).addScaledVector(up, label.position.y * group.scale.y).project(camera)
+            blocked = (1 - hit.y) * height / 2 <= area.bottom
+            if (blocked) break
+          }
+        }
+        core.visible = halo.visible = !blocked
         if (offline) continue
         inner.scale.setScalar(2.9 + 0.23 * breath); inner.material.opacity = 0.8 + 0.18 * breath
         outer.scale.setScalar(4.5 - 0.45 * breath); outer.material.opacity = 0.63 - 0.24 * breath

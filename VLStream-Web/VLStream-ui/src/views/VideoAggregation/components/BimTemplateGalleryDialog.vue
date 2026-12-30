@@ -28,7 +28,7 @@
         </span>
         <div class="preview-switch" role="group" :aria-label="$tp('预览主题')">
           <button v-for="(label, theme) in previewThemes" :key="theme" type="button"
-            :aria-pressed="previewTheme === theme" @click="previewTheme = theme">{{ $tp(label) }}</button>
+            :aria-pressed="previewTheme === theme" @click="showPreview(theme)">{{ $tp(label) }}</button>
         </div>
       </div>
     </div>
@@ -82,12 +82,19 @@
         @click="selectTemplate(tpl)"
       >
         <div class="tpl-preview" :class="previewTheme">
-          <img v-if="thumbMap[thumbKey(tpl.id)]" :key="thumbKey(tpl.id)" class="tpl-thumb-img"
-            :src="thumbMap[thumbKey(tpl.id)]" :alt="$tp(tpl.name)" />
+          <img v-if="visibleIds.has(tpl.id) && !missing.has(tpl.id)" class="tpl-thumb-img tpl-strip"
+            :src="galleryBase + tpl.id + '.webp?v=onsite-2'" decoding="async" :alt="$tp(tpl.name)"
+            @error="recover(tpl.id)" />
+          <img v-else-if="thumbMap[thumbKey(tpl.id)]" :key="thumbKey(tpl.id)" class="tpl-thumb-img"
+            :src="thumbMap[thumbKey(tpl.id)]" :alt="$tp(tpl.name)" @error="failImage(tpl.id)" />
           <div v-else class="tpl-landmark" :class="{ shimmer: !failed.has(thumbKey(tpl.id)) }">
             <OfficeBuilding aria-hidden="true" />
           </div>
-          <div class="tpl-caption"><strong>{{ $tp(tpl.heroLabel) }}</strong><small>{{ tpl.floors.length }} {{ $tp('剖切层') }}</small></div>
+          <div class="tpl-caption">
+            <strong>{{ $tp(previewTheme === 'detail' ? getInspection(tpl.id)?.work || tpl.heroLabel : tpl.heroLabel) }}</strong>
+            <small v-if="previewTheme === 'detail'">{{ $tp('AI 场景图') }}</small>
+            <small v-else>{{ tpl.floors.length }} {{ $tp('剖切层') }}</small>
+          </div>
           <span class="tpl-ind-badge" :style="{ background: tpl.accent }">{{ $tp(tpl.industryName) }}</span>
           <button
             type="button"
@@ -125,6 +132,7 @@ import {
   searchBimTemplates
 } from '@/utils/bimTemplateCatalog.mjs'
 import { createThumbnailRenderer } from '@/utils/bim3d/thumbnailRenderer.js'
+import { getInspection } from '@/utils/bim3d/inspections/catalog.mjs'
 
 defineOptions({ name: 'BimTemplateGalleryDialog' })
 
@@ -135,7 +143,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['update:modelValue', 'select'])
-const { cancelPendingThumbnails, cancelThumbnail, getCachedThumbnail, renderTemplateThumbnail, dispose } = createThumbnailRenderer()
+const { cancelPendingThumbnails, cancelThumbnail, renderTemplateThumbnail, dispose } = createThumbnailRenderer()
 
 const FAV_KEY = 'vls_pro_bim_fav_templates_v1'
 const industries = BIM_INDUSTRIES
@@ -143,12 +151,18 @@ const allCount = BIM_TEMPLATES.length
 const selectedIndustry = ref('ALL')
 const keyword = ref('')
 const favoriteIds = ref(loadFavorites())
-const previewThemes = { night: '暗夜', day: '白昼' }
-const previewTheme = ref('day'), gridRef = ref(null)
+const previewThemes = { night: '暗夜', day: '白昼', detail: '写实特写' }
+const galleryBase = import.meta.env.BASE_URL + 'bim-assets/gallery/'
+const previewTheme = ref('day'), modelTheme = ref('day'), gridRef = ref(null)
+function showPreview(theme) {
+  previewTheme.value = theme
+  if (theme !== 'detail') modelTheme.value = theme
+}
 watch(() => props.modelValue, open => {
-  if (open) previewTheme.value = props.theme === 'night' ? 'night' : 'day'
+  if (open) showPreview(props.theme === 'night' ? 'night' : 'day')
 }, { immediate: true })
 const cards = new Map(), requests = new Map(), failed = reactive(new Set()), thumbMap = reactive({})
+const missing = reactive(new Set()), visibleIds = reactive(new Set())
 const thumbKey = (id, theme = previewTheme.value) => `${id}:${theme}`
 let observer, generation = 0
 
@@ -160,7 +174,40 @@ function setCard(id, element) {
 function disconnect() {
   generation++
   observer?.disconnect(); observer = null
+  visibleIds.clear()
   requests.clear(); failed.clear(); cancelPendingThumbnails()
+}
+
+function failImage(id) {
+  const key = thumbKey(id)
+  delete thumbMap[key]
+  failed.add(key)
+}
+
+// A deployment may still be rolling out the static frames. Only in that case
+// fall back to the live thumbnail renderer (or to the individual illustration).
+async function recover(id) {
+  missing.add(id)
+  const theme = previewTheme.value, key = thumbKey(id, theme), version = generation
+  if (!props.modelValue || !visibleIds.has(id) || requests.has(key) || failed.has(key) || thumbMap[key]) return
+  if (theme === 'detail') {
+    const entry = getInspection(id)
+    if (entry) thumbMap[key] = import.meta.env.BASE_URL + 'bim-assets/' + entry.image
+    else failed.add(key)
+    return
+  }
+  const task = renderTemplateThumbnail(id, { theme })
+  requests.set(key, task)
+  const source = await task
+  if (version !== generation || requests.get(key) !== task) return
+  requests.delete(key)
+  if (source) thumbMap[key] = source
+  else failed.add(key)
+}
+
+function reveal(id) {
+  visibleIds.add(id)
+  if (missing.has(id)) void recover(id)
 }
 
 function loadFavorites() {
@@ -201,9 +248,13 @@ const filteredTemplates = computed(() => {
 })
 
 
-watch([() => props.modelValue, gridRef, filteredTemplates, previewTheme], async () => {
+watch(previewTheme, () => {
+  for (const id of visibleIds) if (missing.has(id)) void recover(id)
+})
+
+watch([() => props.modelValue, gridRef, filteredTemplates], async () => {
   disconnect()
-  const version = generation, theme = previewTheme.value
+  const version = generation
   if (!props.modelValue) {
     dispose({ clearCache: false })
     return
@@ -212,31 +263,20 @@ watch([() => props.modelValue, gridRef, filteredTemplates, previewTheme], async 
   const grid = gridRef.value
   if (version !== generation || !grid) return
   if (typeof IntersectionObserver === 'undefined') {
-    for (const id of cards.keys()) failed.add(thumbKey(id, theme))
+    for (const id of cards.keys()) reveal(id)
     return
   }
   observer = new IntersectionObserver(entries => {
-    if (version !== generation || !props.modelValue || theme !== previewTheme.value) return
-    const viewport = grid.getBoundingClientRect()
+    if (version !== generation || !props.modelValue) return
     for (const entry of entries) {
-      const id = entry.target.dataset.id, key = thumbKey(id, theme)
-      if (!entry.isIntersecting) {
-        if (requests.delete(key)) cancelThumbnail(id, theme)
-        continue
+      const id = entry.target.dataset.id
+      if (entry.isIntersecting) reveal(id)
+      else {
+        visibleIds.delete(id)
+        for (const theme of ['day', 'night']) {
+          if (requests.delete(thumbKey(id, theme))) cancelThumbnail(id, theme)
+        }
       }
-      const cached = getCachedThumbnail(id, theme)
-      if (cached) { thumbMap[key] = cached; continue }
-      if (requests.has(key) || failed.has(key)) continue
-      const rect = entry.boundingClientRect
-      const priority = Number(rect.bottom > viewport.top && rect.top < viewport.bottom)
-      const task = renderTemplateThumbnail(id, { theme, priority })
-      requests.set(key, task)
-      task.then(src => {
-        if (version !== generation || requests.get(key) !== task) return
-        requests.delete(key)
-        if (src) thumbMap[key] = src
-        else failed.add(key)
-      })
     }
   }, { root: grid, rootMargin: '180px 0px', threshold: 0.01 })
   for (const element of cards.values()) observer.observe(element)
@@ -245,7 +285,7 @@ watch([() => props.modelValue, gridRef, filteredTemplates, previewTheme], async 
 onBeforeUnmount(() => { disconnect(); dispose() })
 
 function selectTemplate(tpl) {
-  emit('select', tpl, previewTheme.value)
+  emit('select', tpl, modelTheme.value)
   emit('update:modelValue', false)
 }
 </script>
@@ -265,7 +305,7 @@ function selectTemplate(tpl) {
   color: #64748b;
 }
 
-.gallery-theme-pills, .preview-switch { display: inline-flex; align-items: center; gap: 10px; }
+.gallery-theme-pills, .preview-switch { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .preview-switch { padding: 3px; gap: 2px; background: #eef2f7; border-radius: 999px; }
 .preview-switch button { border: 0; border-radius: inherit; background: transparent; color: #475569; font: inherit; font-size: 12px; padding: 5px 12px; cursor: pointer; }
 .preview-switch button[aria-pressed='true'] { color: #fff; background: #203954; }
@@ -373,6 +413,10 @@ function selectTemplate(tpl) {
 }
 .tpl-preview.day { background: linear-gradient(155deg, #68a7dc, #dbeafe); }
 .tpl-thumb-img { display: block; width: 100%; height: 100%; object-fit: cover; animation: thumb-in .22s ease-out; }
+/* The gallery exporter packs three equal 5:3 images into a single WebP. */
+.day .tpl-strip { object-position: center top; }
+.night .tpl-strip { object-position: center center; }
+.detail .tpl-strip { object-position: center bottom; }
 .tpl-landmark { height: 100%; display: grid; place-items: center; color: #a5defa; }
 .day .tpl-landmark { color: #284e70; }
 .tpl-landmark svg { width: 28px; height: 28px; }

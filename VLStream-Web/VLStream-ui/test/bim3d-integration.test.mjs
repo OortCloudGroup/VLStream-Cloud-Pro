@@ -10,6 +10,8 @@ import { createRealisticWater, disposeWater, syncWaterTheme } from '../src/utils
 import { normalizeImportedModel, parseGlbBuffer, saveCustomGlb, loadStoredGlb, deleteStoredGlb, MAX_GLB_BYTES } from '../src/utils/bim3d/glbImporter.js'
 import { siteIndex } from '../src/utils/bim3d/BimSceneEngine.js'
 import { measureOverview, placeCaptions, pondPose } from '../src/utils/bim3d/siteView.js'
+import { createWorkDolly, projectActivities } from '../src/utils/bim3d/inspections/workView.js'
+import { resolveWorkSite } from '../src/utils/bim3d/inspections/workSites.js'
 
 function triangleGlb() {
   const positions = new Float32Array([0,0,0, 0,0,1, 1,0,0])
@@ -180,11 +182,73 @@ test('pond inspection follows the pier, moves the nets and keeps crabs below the
       assert.ok(macro.target.distanceTo(grid.localToWorld(p.setFromMatrixPosition(sample))) < 0.3)
     }
     const moveCrabs = site.animators.find(fn => fn.kind === 'mitten-crab')
+    const far = grid.getObjectByName('distant crabs')
     moveCrabs(0, 3, { position: new THREE.Vector3(0, 500, 0) })
     assert.equal(shells.count, 0)
+    assert.equal(far.count, 22)
     moveCrabs(0, 3, pondPose(station, 'pond-crabs', 1.6))
     assert.ok(shells.count >= 5 && shells.count < 22)
+    assert.equal(shells.count + far.count, 22)
+    assert.equal(site.work.root, station)
+    assert.equal(site.work.others.length, 1)
+    assert.notEqual(site.work.others[0].operator, site.work.operator)
   } finally { site.dispose() }
+})
+
+test('wheel over either crew member approaches that crew and restores the orbit without a preset', () => {
+  const camera = new THREE.PerspectiveCamera(38, 1.6, 0.25, 3200)
+  const controls = { target: new THREE.Vector3(), minDistance: 1.05 }
+  const initial = new THREE.Vector3(0, 16, 104)
+  const worker = x => {
+    const root = new THREE.Group(), operator = new THREE.Object3D()
+    root.position.set(x, 7, -17)
+    root.add(operator)
+    root.updateMatrixWorld()
+    return { root, operator, scale: 2, focus: new THREE.Vector3(0, 1, 0), shot: { target: [1, 0, 0] } }
+  }
+  const work = { ...worker(-32), others: [worker(30)] }
+  const dolly = createWorkDolly(camera, controls)
+  const project = () => {
+    camera.lookAt(controls.target)
+    camera.updateMatrixWorld()
+    return projectActivities(work, camera, 1136, 710)
+  }
+  camera.position.copy(initial)
+  assert.equal(dolly.move(project(), 50, 44, -100), false)
+  for (const area of project()) {
+    const x = (area.left + area.right) / 2, y = (area.top + area.bottom) / 2
+    assert.equal(dolly.move(project(), x, y, 80), false)
+    for (let i = 0; i < 2; i++) assert.equal(dolly.move(project(), x, y, -800), true)
+    assert.ok(controls.target.distanceTo(area.focus) < 0.2)
+    assert.ok(camera.position.distanceTo(area.focus) < 8)
+    for (let i = 0; i < 2; i++) assert.equal(dolly.move(project(), x, y, 800), true)
+    assert.ok(camera.position.equals(initial))
+    assert.equal(controls.target.length(), 0)
+  }
+  work.root.visible = false
+  assert.equal(project().length, 1)
+  work.others[0].root.visible = false
+  assert.equal(project().length, 0)
+})
+
+test('a modified or removed host cannot leave a floating work site', () => {
+  const recipe = structuredClone(BIM_TEMPLATES.find(t => t.id === 'hazardous-production-01').recipe)
+  const before = resolveWorkSite(recipe)
+  const { host } = before
+  host.params.w *= 0.5
+  host.params.d *= 0.7
+  host.rot = Math.PI / 2
+  const after = resolveWorkSite(recipe)
+  assert.equal(after.scale, before.scale * 0.5)
+  assert.ok(Math.abs(after.access.x - host.x - before.z * 0.7) < 1e-6)
+  assert.ok(Math.abs(after.access.z - host.z + before.x * 0.5) < 1e-6)
+  host.pickable = false
+  assert.equal(resolveWorkSite(recipe), undefined)
+  host.pickable = true
+  host.type = 'pipe_rack'
+  assert.equal(resolveWorkSite(recipe), undefined)
+  recipe.entities = []
+  assert.equal(resolveWorkSite(recipe), undefined)
 })
 
 test('stacked rooftop captions make room for the device and each other', () => {
@@ -201,11 +265,59 @@ test('stacked rooftop captions make room for the device and each other', () => {
   placeCaptions([roof, building], [], camera, 640, 640)
   assert.equal(roof.element.style.translate, '')
   assert.equal(building.element.style.translate, '')
+  const area = { left: 280, top: 264, right: 360, bottom: 340, pixels: 11 }
+  roof.userData.station = true
+  placeCaptions([roof], [{ label }], camera, 640, 640, [area])
+  assert.ok(label.element.style.translate)
+  assert.ok(roof.element.style.translate)
+  placeCaptions([roof], [{ label }], camera, 640, 640, [{ ...area, pixels: 120 }])
+  assert.equal(roof.element.style.visibility, 'hidden')
+  placeCaptions([roof], [{ label }], camera, 640, 640, [])
+  assert.equal(roof.element.style.visibility, '')
+  assert.equal(label.element.style.translate, '')
 })
+
+// Test the real overview before a close-up is ever created. A marker in the
+// correct place would not detect an operator hidden behind a roof or a tank.
+function assertVisibleWork(site, id, frame) {
+  const camera = new THREE.PerspectiveCamera(38, 1104 / 708, 0.25, 3200)
+  const pose = site.recipe.camera.overview
+  const { position, target } = pose.fit ? frame(camera.aspect, camera.fov)
+    : { position: new THREE.Vector3(...pose.pos), target: new THREE.Vector3(...pose.target) }
+  camera.position.copy(position)
+  camera.lookAt(target)
+  camera.updateMatrixWorld()
+  const areas = projectActivities(site.work, camera, 1104, 708)
+  assert.equal(areas.length, id === 'smart-agri-02' ? 2 : 1, id)
+  const surfaces = new Set()
+  site.root.traverseVisible(node => {
+    if (node.isMesh && node.material.visible && node.material.opacity > 0.3 && !node.userData.selection) surfaces.add(node)
+  })
+  for (const { work, focus, depth } of areas) {
+    const { operator } = work
+    const head = operator.getObjectByName('head and headwear')
+    const eyes = head ? new THREE.Box3().setFromObject(head, true).getCenter(new THREE.Vector3())
+      : operator.localToWorld(new THREE.Vector3(0, 2.7, 0))
+    const feet = operator.getWorldPosition(new THREE.Vector3())
+    const height = Math.abs(eyes.clone().project(camera).y - feet.clone().project(camera).y) * 354
+    assert.ok(height >= 8, id + ' projected height ' + height)
+    const obstacles = new Set(surfaces)
+    operator.traverse(node => obstacles.delete(node))
+    assert.ok(obstacles.size < surfaces.size, id + ' visible worker mesh')
+    const near = focus.clone().addScaledVector(camera.getWorldDirection(new THREE.Vector3()), -Math.min(depth, 6.5 * work.scale))
+    for (const from of [position, near]) for (const point of [eyes, feet.clone().lerp(eyes, 0.7)]) {
+      const ray = point.clone().sub(from)
+      const hits = new THREE.Raycaster(from, ray.clone().normalize(), 0.25, ray.length() - 0.08)
+        .intersectObjects([...obstacles], false)
+      assert.ok(!hits.length, id + ' obstructed by ' + hits[0]?.object.material.name)
+    }
+  }
+}
 
 function assertFraming(site, id) {
   site.root.updateMatrixWorld(true)
   const frame = measureOverview(site)
+  assertVisibleWork(site, id, frame)
   const point = new THREE.Vector3()
   for (const [aspect, thumbnail] of [[5 / 3, true], [0.8, false], [1104 / 708, false], [1338 / 840, false]]) {
     const camera = new THREE.PerspectiveCamera(34, aspect, 0.25, 3200)

@@ -202,22 +202,40 @@ export function meadowHeight(x, z, kind) {
 
 export function canyonHeight(x, z) {
   const bend = 32 * Math.sin(x / 186) * smooth(Math.abs(x), 50, 260)
-  const channel = 33 + 17 * smooth(x, 8, 175) + 7 * Math.sin(x / 93)
+  // The two reaches have different waterlines. Leave the full width of the
+  // downstream gates open, with a low service berm in front of the pump hall.
+  const upstream = smooth(x, -11, 7)
+  const channel = 50 + 10 * upstream + 6 * Math.sin(x / 93) + 2.7 * Math.sin(x / 19)
   const bank = Math.abs(z - bend) - channel
   const ridge = 0.56 + 0.22 * Math.sin(x / 92 + z / 65) + 0.16 * Math.cos(z / 52 - x / 126) + 0.06 * Math.sin(z / 19 + x / 35)
   const distance = Math.hypot(x,z), foothills = smooth(distance,170,690)
-  const shoulder = -4 + 35 * smooth(bank, -3, 34)
-  return shoulder*(1-0.86*foothills) + (28 + 65*ridge)*smooth(bank,27,195)*(1-foothills) - 38*smooth(distance,690,1300)
+  const shore = 21.9 * upstream - 3 + 6 * smooth(bank, -4, 5)
+  const shoulder = (13 - 4 * upstream) * smooth(bank, 4, 30)
+  return shore + shoulder * (1 - 0.86 * foothills) + (28 + 65 * ridge) * smooth(bank, 27, 195) * (1 - foothills)
 }
 
 const meadowGreen = new THREE.Color('#afc580'), fieldGreen = new THREE.Color('#d4d598')
 export function landscapeTint(color, base, x, z, kind) {
   color.copy(base)
+  if (kind === 'impounded') {
+    const rock = 1 - smooth(Math.abs(z) + 6 * Math.sin(x / 36) - 9 * smooth(x, -11, 7), 51, 77)
+    const shade = 0.74 + 0.11 * Math.sin(x / 21 + z / 54) * Math.cos(z / 17)
+    color.setRGB(0.64 + rock * 0.46, 0.82 - rock * 0.12, 0.66 - rock * 0.11).multiplyScalar(shade)
+  }
   if (kind === 'pastoral' || kind === 'hills') {
     const furrows = Math.sin((x + 20 * Math.sin(z / 56)) / 29) * Math.cos((z + 16 * Math.sin(x / 62)) / 23)
     color.lerp(meadowGreen, 0.64).lerp(fieldGreen, smooth(furrows, -0.7, 0.8) * (kind === 'pastoral' ? 0.57 : 0.32))
   }
   return color.multiplyScalar(0.93 + 0.11 * Math.sin(x / 27) * Math.cos(z / 41))
+}
+
+// Use one continuous ground cover on both sides of the terrain seam. Keep
+// hillside orchards and terraced tea separate from the lowland field parcels.
+export function siteGround(recipe, kind, mats) {
+  if (kind === 'studio') return mats.studioFloor
+  if (kind === 'pastoral' && recipe.industryId === 'smart-agri' &&
+    (recipe.terrain.type === 'flat' || recipe.id === 'smart-agri-02')) return mats.riceFields
+  return kind === 'urban' ? mats.lawn : mats.terrain
 }
 
 export function buildSurroundingContext(recipe, ctx) {
@@ -244,14 +262,19 @@ export function buildSurroundingContext(recipe, ctx) {
       (riverAlongX ? body?.d || 110 : body?.w || 110) / 2
     )
   }
-  const watery = kind === 'coast' || kind === 'canyon'
+  const river = recipe.industryId === 'smart-water' && body?.kind === 'river'
+  const watery = kind === 'coast' || (kind === 'canyon' && body?.kind !== 'lake') || river
   const edge = (x, z) => Math.max(Math.abs(x) - 200, Math.abs(z) - 124, 0)
   function height(x, z) {
     const dist = edge(x, z),
       wave = 0.52 + 0.27 * Math.sin(x / 115 + z / 83) + 0.21 * Math.cos(z / 78 - x / 154)
-    if (kind === 'studio') return -0.2
+    if (kind === 'studio') return ctx.studioBase ?? -0.2
     if (kind === 'urban') return -0.2 + smooth(dist, 32, 460) * (wave * 42 - 9)
     if (recipe.terrain.hydrology === 'impounded') return canyonHeight(x, z)
+    if (river) {
+      const bank = shoreline(x, z)
+      return THREE.MathUtils.lerp(-1.7, meadowHeight(x, z, kind), smooth(bank, -1, 32))
+    }
     if (kind === 'pastoral' || kind === 'hills') return meadowHeight(x, z, kind)
     if (watery) {
       const bank = shoreline(x, z)
@@ -280,17 +303,21 @@ export function buildSurroundingContext(recipe, ctx) {
           z = minZ + (row * (maxZ - minZ)) / nz,
           y = height(x, z)
         positions.push(x, y, z)
-        const scale = kind === 'canyon' ? 88 : 360
+        const scale = kind === 'canyon' ? 88 : kind === 'urban' ? 96 : 360
         uvs.push(x / scale, -z / scale)
-        landscapeTint(tint, groundTint, x, z, kind)
-        if (kind === 'studio') tint.setScalar(1 - 0.83 * THREE.MathUtils.smoothstep(Math.hypot(x, z), 198, 360))
+        landscapeTint(tint, groundTint, x, z, recipe.terrain.hydrology ?? kind)
+        if (kind === 'urban') {
+          const fade = smooth(edge(x,z), 14, 287)
+          tint.setScalar(0.76 - fade * 0.27 + 0.082 * Math.sin(x * 0.024 + z * 0.033))
+        }
+        if (kind === 'studio') tint.setScalar(1 - 0.78 * THREE.MathUtils.smoothstep(Math.hypot(x, z), 38, 305))
         colors.push(tint.r, tint.g, tint.b)
         if (!row || !col) continue
         const br = start + row * (nx + 1) + col,
           bl = br - 1,
           tr = br - nx - 1,
           tl = tr - 1
-        const rock = kind === 'canyon' && (recipe.terrain.hydrology === 'impounded' || y > 19 && shoreline(x, z) < 230)
+        const rock = kind === 'canyon' && recipe.terrain.hydrology !== 'impounded' && y > 19 && shoreline(x, z) < 230
         indices[rock ? 1 : 0].push(tl, bl, tr, tr, bl, br)
       }
   }
@@ -318,8 +345,8 @@ export function buildSurroundingContext(recipe, ctx) {
     if (group.length) geo.addGroup(offset, group.length, index)
     offset += group.length
   })
-  const baseMaterial = kind === 'studio' ? mats.studioFloor : recipe.id === 'smart-agri-02' ? mats.riceFields : mats.terrain
-  baseMaterial.vertexColors = recipe.id !== 'smart-agri-02'
+  const baseMaterial = siteGround(recipe, kind, mats)
+  baseMaterial.vertexColors = baseMaterial.name !== 'riceFields'
   if (kind === 'canyon') mats.cliff.vertexColors = true
   const ground = new THREE.Mesh(geo, [
     baseMaterial,
@@ -328,13 +355,7 @@ export function buildSurroundingContext(recipe, ctx) {
   ])
   ground.receiveShadow = true
   root.add(ground)
-  if (kind === 'studio') {
-    const stage = new THREE.Mesh(new THREE.RingGeometry(218, 226, 128), mats.dark)
-    stage.rotation.x = -Math.PI / 2
-    stage.position.y = -0.12
-    root.add(stage)
-    return root
-  }
+  if (kind === 'studio') return root
   if (watery && recipe.terrain.hydrology !== 'impounded' && !(kind === 'coast' && body?.kind === 'sea')) {
     const sheet = new THREE.BufferGeometry(),
       verts = [],

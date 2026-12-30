@@ -111,7 +111,8 @@ test('BimStudio3D and VideoSquareTopology collapse toolbars into SceneFloatingTo
   }
 
   // Verify GLB file input stays outside SceneFloatingTools and BIM wraps teleported slots with theme & accent.
-  const bimNodes = collectNodes(readSfc('../src/views/VideoAggregation/components/BimStudio3D.vue').ast)
+  const bim = readSfc('../src/views/VideoAggregation/components/BimStudio3D.vue')
+  const bimNodes = collectNodes(bim.ast)
   const glbInput = bimNodes.find(
     ({ node }) => node.tag === 'input' && node.props?.some(p => p.name === 'ref' && p.value?.content === 'glbInputRef')
   )
@@ -129,7 +130,11 @@ test('BimStudio3D and VideoSquareTopology collapse toolbars into SceneFloatingTo
   )?.node
   assert.ok(bimContentWrap, 'BimStudio3D must wrap default slot content in .bim-tools-content')
   assert.match(getBoundProp(bimContentWrap, 'class')?.exp?.content || '', /theme-/)
-  assert.match(getBoundProp(bimContentWrap, 'style')?.exp?.content || '', /--bim-accent/)
+  assert.doesNotMatch(bim.descriptor.template.content, /--bim-accent.*effectiveTemplate\.accent/)
+  const styles = bim.descriptor.styles.map(s => s.content).join('\n')
+  assert.match(styles, /\.bim-head-wrap,\s*\.bim-tools-content\s*\{\s*--bim-accent:\s*var\(--sw-accent/)
+  assert.match(styles, /\.seg-btn\.is-active\s*\{\s*background:\s*var\(--bim-accent\)/)
+  assert.match(styles, /\.action-pill\.is-editing,\s*\.action-pill\.is-primary\s*\{\s*background:\s*var\(--bim-accent\)/)
 
   // Verify Topology wraps teleported slots with .is-dark.
   const topoNodes = collectNodes(readSfc('../src/views/VideoAggregation/components/VideoSquareTopology.vue').ast)

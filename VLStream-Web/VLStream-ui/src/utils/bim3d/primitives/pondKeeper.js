@@ -1,12 +1,12 @@
 import * as THREE from 'three'
 import { animate, each, TAU } from './core.js'
-import { PondMesh } from './pondMesh.js'
+import { DetailMesh } from './detailMesh.js'
 
 const boots = '#242d2c', canvas = '#3a4748', sleeve = '#436977', skin = '#bd835d', belt = '#272c29'
 const uniform = '#e97626', straw = '#d3a85f'
 
 function waders() {
-  const lower = new PondMesh()
+  const lower = new DetailMesh()
   for (const s of [-1, 1]) {
     const x = s * 0.39, z = s * 0.18
     lower.profile('#161e1d', [[0, 0, 0, z + 0.1, x], [0.01, 0.163, 0.293, z + 0.1, x],
@@ -125,7 +125,7 @@ function landingNet(body, reach) {
 }
 
 function basket(kit) {
-  const trap = new PondMesh()
+  const trap = new DetailMesh()
   const point = (i, t) => {
     const r = 0.38 + 0.034 * Math.sin(t * Math.PI) - 0.17 * t * t
     return [Math.sin(i) * r, t * 0.82, Math.cos(i) * r]
@@ -147,12 +147,13 @@ export function pondKeeper(pier, drop, phase) {
   lamp.rod([0, 4.32, 0], [-0.48, 4.32, 0.99], 0.046, 'steel')
   lamp.box(-0.48, 4.32, 1, 0.57, 0.135, 0.44, 'dark').rotation.x = -0.46
   lamp.box(-0.48, 4.25, 1.04, 0.49, 0.052, 0.37, 'lamp').rotation.x = -0.46
-  const light = new THREE.PointLight('#ffe0af', 68, 14, 2)
+  const scale = pier.parent.scale.x
+  const light = new THREE.PointLight('#ffe0af', 68 * scale * scale, 14 * scale, 2)
   light.position.set(-0.48, 4.14, 1.2)
   lamp.parent.add(light)
   const person = pier.moving('pond keeper', -1.77, 0.08, 1.8)
   waders().mount(person, 'rubber boots and waders')
-  const torso = new PondMesh()
+  const torso = new DetailMesh()
   jacket(torso)
   strawHat(torso)
   const reach = drop + 1.95

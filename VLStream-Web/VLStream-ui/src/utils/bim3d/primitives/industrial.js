@@ -1,4 +1,6 @@
 import { definePrimitive, each, grid, TAU, animate } from './core.js'
+import { occupant } from './occupants.js'
+import { pressureVessel, tankFittings } from './tankAccess.js'
 
 export function frameHall(kit, width, depth, height, bays = 8, wall = 'corrugated', windows = true) {
   kit.box(0, 0.18, 0, width, 0.36, depth, 'tile')
@@ -30,6 +32,17 @@ export function frameHall(kit, width, depth, height, bays = 8, wall = 'corrugate
         kit.box(f * width, height * 0.91, sign * depth * 0.46, width * 0.56 / bays, 0.2, 0.4, 'lamp')
       })
     } else {
+      // Protect the metal siding at ground level and frame individual doors.
+      kit.box(0, 0.578, sign * (depth * 0.49 + 0.251), width, 1.148, 0.192, 'concrete')
+      kit.box(0, height * 0.557, sign * (depth * 0.49 + 0.34), width, 0.252, 0.62, 'metal')
+      each(bays, (i, f) => {
+        const x = f * width, z = sign * (depth * 0.49 + 0.46)
+        kit.box(x, height * 0.526, z, Math.min(4.7, width / bays * 0.37), 0.167, 0.472, 'lamp')
+        if (i % 3 === 1) {
+          kit.cyl(x - width / bays * 0.479, height / 2, z, 0.179, 0.208, height, 'metal', 10)
+          kit.box(x - width / bays * 0.479, 0.813, z, 0.544, 1.737, 0.514, 'hazard')
+        }
+      })
       kit.box(sign * width / 2, height * 0.45, 0, 0.48, height * 0.9, depth * 0.98, wall)
       kit.box(sign * (width / 2 + 0.28), height * 0.32, 0, 0.36, height * 0.64, depth * 0.37, 'ink')
       kit.box(sign * (width / 2 + 0.47), height * 0.34, 0, 0.22, height * 0.58, depth * 0.34, 'metal')
@@ -45,11 +58,12 @@ export function arcCover(roof, width, depth, eave, rise, bays, finish = 'factory
     -depth * 0.5 * Math.cos(angle * Math.PI),
   ]
   roof.surface(bays, 20, (frac, angle) => point(open ? frac * 0.38 : frac, angle), finish)
-  each(bays + 1, (index) =>
+  each(bays + 1, (index) => {
+    if (open && index > bays * 0.38 && index < bays) return
     each(10, (step) =>
       roof.rod(point(index / bays, step / 10), point(index / bays, (step + 1) / 10), 0.32, 'metal', true),
-    ),
-  )
+    )
+  })
   for (const end of [0, 1])
     roof.surface(
       1,
@@ -72,20 +86,41 @@ function hall(name, draw) {
   return definePrimitive(name, draw, { building: true })
 }
 export const industrial = {
-  sawtooth_factory: hall('sawtooth_factory', ({ w, d, h, bays = 7 }, kit, roof, inside) => {
+  sawtooth_factory: hall('sawtooth_factory', ({ w, d, h, bays = 7, workBay }, kit, roof, inside) => {
     frameHall(kit, w, d, h * 0.7, bays)
     const span = w / bays
     each(bays, (index) => {
       const x = index * span - w / 2
-      roof.surface(1, 1, (u, v) => [x + span * u, h * (0.7 + 0.3 * u), (v - 0.5) * d], 'factoryRoof')
-      roof.box(x + span, h * 0.85, 0, 0.26, h * 0.3, d, roof.facade(d, h * 0.3))
-      roof.truss([x, h * 0.69, -d * 0.49], [x, h * 0.69, d * 0.49], 1.3, 8, 'steel')
+      const run = workBay && x + span > 0 ? d / 2 : d
+      const mid = (run - d) / 2
+      roof.surface(1, 1, (u, v) => [x + span * u, h * (0.7 + 0.3 * u), mid + (v - 0.5) * run], 'factoryRoof')
+      roof.box(x + span, h * 0.85, mid, 0.26, h * 0.3, run, roof.facade(run, h * 0.3))
+      roof.truss([x, h * 0.69, -d * 0.49], [x, h * 0.69, mid + run * 0.49], 1.3, 8, 'steel')
+      for (const end of [-1, 1]) {
+        const edge = mid + end * run * 0.497
+        roof.surface(1, 1, (u, v) => [x + span * u, h * (0.7 + 0.3 * v * u), edge], 'metal')
+        roof.rod([x, h * 0.7, edge], [x + span, h, edge], 0.176, 'ivory')
+      }
+      each(run < d ? 3 : 6, (_, f) => {
+        const z = mid + f * run
+        roof.rod([x, h * 0.7 + 0.067, z], [x + span, h + 0.067, z], 0.106, 'metal')
+      })
+      if (kit.ctx.surroundingKind !== 'studio' && index % 2 === 0) {
+        const door = kit.part('roller door', x + span * 0.5, 0, d * 0.49 + 0.584)
+        const entry = Math.min(11, span * 0.62), head = Math.min(8.6, h * 0.351)
+        door.box(0, head / 2, 0, entry, head, 0.46, 'plinth')
+        each(10, (i) => door.box(0, (i + 0.5) * head / 10, 0.276, entry * 0.907, head * 0.083, 0.21, 'metal'))
+        for (const s of [-1, 1]) door.cyl(s * entry * 0.533, 1.153, 0.69, 0.21, 0.21, 2.336, 'gas', 12)
+        door.box(0, head + 0.279, 0.418, entry + 1.55, 0.338, 2.456, 'cobalt')
+        door.box(0, head - 0.623, 0.39, entry * 0.82, 0.403, 0.231, 'ink')
+        if (!index) occupant(door, entry * 0.33, 0.04, 1.311, 2.168, 1.923, 'technician')
+      }
     })
     grid(2, 5, w * 0.85, d * 0.68, (x, z) => inside.box(x, 1, z, 4, 2, 6, 'cobalt'))
   }),
-  arch_factory: hall('arch_factory', ({ w, d, h, bays = 8, openRoof }, kit, roof, inside) => {
+  arch_factory: hall('arch_factory', ({ w, d, h, bays = 8, openRoof, workBay }, kit, roof, inside) => {
     frameHall(kit, w, d, h * 0.54, bays)
-    arcCover(roof, w, d, h * 0.54, h * 0.46, bays, 'factoryRoof', openRoof)
+    arcCover(roof, w, d, h * 0.54, h * 0.46, bays, 'factoryRoof', openRoof || !!workBay)
     inside.parent.visible = !!openRoof
     if (kit.ctx.surroundingKind === 'studio') {
       for (const side of [-1, 1]) {
@@ -106,13 +141,55 @@ export const industrial = {
     })
   }),
   clean_plant: hall('clean_plant', ({ w, d, h, roofFans = 4, openRoof, windows, variant }, kit, roof, inside) => {
-    if (variant==='turbine-hall') {
-      for (let tier=0;tier<3;tier++) {
-        const width=w*(1-tier*0.10),depth=d*(1-tier*0.25),bottom=tier*h*0.30
-        kit.box(0,bottom+h*0.15,-tier*d*0.10,width,h*0.30,depth,'damConcrete')
-        kit.box(0,bottom+h*0.23,depth/2-tier*d*0.10,width*0.91,h*0.08,0.25,kit.facade(width * 0.91, h * 0.08))
-        each(9,(_,pos)=>kit.box(pos*width*0.85,bottom+h*0.23,depth/2-tier*d*0.10+0.17,width*0.055,h*0.062,0.19,'lamp'))
-        roof.box(0,bottom+h*0.31,-tier*d*0.10,width,0.5,depth,'metal')
+    if (variant === 'turbine-hall') {
+      for (let tier = 0; tier < 3; tier++) {
+        const width = w * (1 - tier * 0.1), depth = d * (1 - tier * 0.25)
+        const floor = tier * h * 0.3, mid = -tier * d * 0.1, front = mid + depth / 2
+        const deck = floor + h * 0.31 + 0.25
+        kit.box(0, floor + h * 0.15, mid, width, h * 0.3, depth, 'damConcrete')
+        kit.box(0, floor + h * 0.227, front, width * 0.93, h * 0.101, 0.27, kit.facade(width * 0.93, h * 0.101))
+        each(14, (i, pos) => {
+          const x = pos * width * 0.966
+          kit.box(x, floor + h * 0.154, front + 0.196, 0.36, h * 0.302, 0.451, 'concrete')
+          if (i % 2 === 0) kit.box(x, floor + h * 0.274, front + 0.45, 1.482, 0.228, 0.31, 'lamp')
+        })
+        roof.box(0, deck - 0.25, mid, width, 0.5, depth, 'yard')
+        roof.box(0, deck - 0.22, front, width, 0.45, 0.29, 'steel')
+        // The upper surface of every step doubles as a maintenance walk.
+        const opening = w * (1.1 - tier * 0.1) * 0.37
+        const sections = tier ? [[-width / 2, opening - 1.29], [opening + 1.29, width / 2]] : [[-width / 2, width / 2]]
+        for (const [start, end] of sections) {
+          const count = Math.max(1, Math.ceil((end - start) / 3.5))
+          each(count + 1, i => roof.box(start + (end - start) * i / count, deck + 0.68, front - 0.166,
+            0.125, 1.36, 0.125, 'steel'))
+          for (const y of [0.68, 1.36]) roof.box((start + end) / 2, deck + y, front - 0.166,
+            end - start, 0.117, 0.132, y > 1 ? 'gas' : 'metal')
+        }
+        for (const sign of [-1, 1]) {
+          const x = sign * (width / 2 + 0.046)
+          kit.box(x, floor + h * 0.206, mid, 0.19, h * 0.118, depth * 0.83, 'ink')
+          each(9, (_, pos) => kit.box(x, floor + h * 0.205, mid + pos * depth * 0.86, 0.276, h * 0.127, 0.205, 'metal'))
+        }
+        if (tier === 2) {
+          each(6, (_, pos) => {
+            const x = pos * width * 0.819
+            roof.box(x, deck + 0.46, mid, 5.5, 0.92, 4.24, 'steel')
+            roof.fan(x, deck + 1.04, mid, 1.628, 'y')
+          })
+          for (const s of [-1, 1]) roof.box(0, deck + 0.169, mid + s * 3.06, width * 0.86, 0.33, 0.402, 'metal')
+        } else {
+          // Access flight on the far end, clear of the inspection bay.
+          const rise = h * 0.3, run = d * 0.225, x = width * 0.37
+          const steps = Math.ceil(rise / 0.36)
+          each(steps, i => roof.box(x, deck + rise * (i + 0.5) / steps, front - run * (i + 0.5) / steps,
+            2.635, 0.224, run / steps + 0.073, 'rackGrille'))
+          for (const s of [-1, 1]) {
+            const edge = x + s * 1.26
+            roof.rod([edge, deck, front], [edge, deck + rise, front - run], 0.16, 'steel')
+            roof.rod([edge, deck + 1.24, front], [edge, deck + rise + 1.24, front - run], 0.088, 'gas')
+            each(5, i => roof.box(edge, deck + rise * i / 4 + 0.61, front - run * i / 4, 0.144, 1.22, 0.144, 'metal'))
+          }
+        }
       }
       each(5,(_,pos)=>{
         const x=pos*w*0.88
@@ -147,6 +224,16 @@ export const industrial = {
     ({ w, d, h, docks = 6, racks = 6, stackers = 2, variant }, kit, roof, inside) => {
       frameHall(kit, w, d * 0.85, h, Math.max(docks, 5))
       roof.box(0, h, 0, w, 0.6, d * 0.87, 'factoryRoof')
+      each(Math.max(3, Math.round(w / 10)), (_, f) => {
+        roof.box(f * w, h + 0.371, 0, 0.172, 0.242, d * 0.861, 'metal')
+      })
+      for (const s of [-1, 1]) {
+        roof.box(0, h + 0.586, s * d * 0.428, w, 0.462, 0.532, 'metal')
+        each(Math.max(2, Math.floor(w / 38)), (_, f) => {
+          roof.box(f * w, h + 0.731, s * d * 0.229, 8.611, 0.84, 3.657, 'stainless')
+          roof.box(f * w, h + 1.173, s * d * 0.229, 7.832, 0.104, 2.633, 'rackGrille')
+        })
+      }
       each(docks, (_, frac) => {
         const x = frac * w
         kit.box(
@@ -159,6 +246,13 @@ export const industrial = {
           variant === 'retail' ? 'glassRoof' : 'steel',
         )
         kit.box(x, 0.6, d * 0.47, (w / docks) * 0.69, 1.2, d * 0.08, 'hazard')
+        kit.box(x, h * 0.469, d * 0.438, (w / docks) * 0.667, 0.427, d * 0.077, 'metal')
+        if (variant !== 'retail') {
+          each(7, (j) => kit.box(x, h * (0.064 + 0.054 * j), d * 0.43 + 0.376,
+            w / docks * 0.499, h * 0.049, 0.166, '#607787'))
+          kit.box(x, h * 0.331, d * 0.43 + 0.495, w / docks * 0.452, h * 0.051, 0.125, 'windscreen')
+          kit.box(x, h * 0.434, d * 0.439 + 0.237, w / docks * 0.376, 0.186, 0.197, 'lamp')
+        }
       })
       each(racks, (_, frac) => {
         const x = frac * w * 0.9
@@ -175,7 +269,7 @@ export const industrial = {
     },
   ),
   tank_farm: definePrimitive('tank_farm', ({ w, d, h, vessels = 4, variant }, kit) => {
-    kit.box(0, 0.27, 0, w, 0.54, d, 'tile')
+    kit.box(0, 0.27, 0, w, 0.54, d, 'yard')
     for (const side of [-1, 1]) {
       kit.box(0, 0.95, side * d * 0.49, w, 1.9, 0.65, 'plinth')
       kit.box(side * w * 0.49, 0.95, 0, 0.65, 1.9, d, 'plinth')
@@ -187,29 +281,16 @@ export const industrial = {
           kit.box(x + sign * radius * 0.6, h * 0.17, z, radius * 0.38, h * 0.34, radius, 'concrete')
         return
       }
-      kit.cyl(x, h * 0.46, z, radius, radius, h * 0.86, 'ivory', 32)
-      kit.cyl(x, h * 0.91, z, radius * 0.24, radius, h * 0.08, 'metal', 32)
+      const bottom = Math.min(h * 0.18, 0.52)
+      kit.cyl(x, (h * 0.89 + bottom) / 2, z, radius, radius, h * 0.89 - bottom, 'ivory', 40)
+      kit.cyl(x, h * 0.92, z, radius * 0.24, radius, h * 0.06, 'metal', 40)
       kit.ring(x, h * 0.88, z, radius * 0.99, radius * 0.99, 0.25, 'gas')
       each(10, (index) => {
         const a = (index * TAU) / 10
         kit.cyl(x + radius * Math.cos(a), h * 0.87 + 1, z + radius * Math.sin(a), 0.1, 0.1, 1.8, 'steel')
       })
       kit.ring(x, h * 0.87 + 1.9, z, radius, radius, 0.12, 'steel')
-      each(18, (index) => {
-        const a = index * 0.14
-        const step = kit.box(
-          x + (radius + 0.45) * Math.cos(a),
-          h * (0.08 + (0.8 * index) / 18),
-          z + (radius + 0.45) * Math.sin(a),
-          1.4,
-          0.18,
-          Math.max(1, radius * 0.16),
-          'steel',
-        )
-        step.rotation.y = -a
-      })
-      kit.rod([x, h * 0.17, z + radius], [x, h * 0.17, z + radius + 1.9], 0.58, 'steam')
-      for(const extension of [0.35,1.65]) kit.rod([x,h*0.17,z+radius+extension],[x,h*0.17,z+radius+extension+0.18],0.84,'metal')
+      if (radius > 3.5 && h >= 8) tankFittings(kit, x, z, radius, h)
     })
   }),
   sphere_tank: definePrimitive('sphere_tank', ({ w, d, h, vessels = 1 }, kit) => {
@@ -219,7 +300,7 @@ export const industrial = {
     }
     population(vessels, w*0.94, d*0.94, (x, z, r) => {
       const radius = Math.min(r, h * 0.36)
-      kit.oval(x, h * 0.6, z, radius, radius, radius, 'metal')
+      pressureVessel(kit, x, z, radius, h)
       kit.ring(x, h * 0.6, z, radius * 1.03, radius * 1.03, 0.42, 'gas')
       const top=h*0.6+radius
       kit.cyl(x,top,z,radius*0.33,radius*0.33,0.34,'steel')
@@ -229,6 +310,7 @@ export const industrial = {
         const point = (a, y) => [x + radius * 0.64 * Math.cos(a), y, z + radius * 0.64 * Math.sin(a)],
           angle = (index * TAU) / 6
         kit.rod(point(angle, 0), point(angle, h * 0.52), 0.57, 'steel')
+        kit.cyl(...point(angle, 0.5), 0.98, 1.27, 1.05, 'concrete', 8)
         kit.rod(point(angle, 0.5), point(angle + TAU / 6, h * 0.4), 0.22, 'rust')
         kit.rod(point(angle + TAU / 6, 0.5), point(angle, h * 0.4), 0.22, 'rust')
       })
@@ -248,15 +330,24 @@ export const industrial = {
       return
     }
     const triple=variant==='three-tier'
-    each(7, (_, frac) => {
+    const frames = Math.max(3, Math.ceil(w / 19))
+    each(frames, (_, frac) => {
       const x = frac * w
-      for (const sign of [-1, 1]) kit.box(x, h * 0.47, sign * d * 0.42, 0.65, h * 0.94, 0.65, 'steel')
+      for (const sign of [-1, 1]) {
+        const edge = sign * d * 0.42
+        kit.box(x, h * 0.47, edge, 0.65, h * 0.94, 0.65, 'steel')
+        kit.box(x, 0.54, edge, 1.56, 1.08, 1.5, 'concrete')
+        for (const s of [-1, 1]) kit.rod([x, h * 0.65, edge], [x + s * Math.min(3.6, w / frames / 2), h * 0.84, edge], 0.15, 'steel', true)
+      }
       for (const y of triple?[0.26,0.55,0.84]:[0.46, 0.88]) kit.box(x, h * y, 0, 0.85, 0.7, d * 0.95, 'metal')
     })
+    for (const sign of [-1, 1]) kit.box(0, h * 0.85, sign * d * 0.42, w, 0.54, 0.31, 'steel')
     for (const [index, mat] of ['steam', 'industrialWater', 'gas', 'fire', 'metal', 'steel'].entries()) {
       const z = ((index % 3) - 1) * d * 0.27,
         y = (triple ? 0.32+Math.floor(index/2)*0.29 : index < 3 ? 0.51 : 0.93) * h
-      kit.rod([-w / 2, y, z], [w / 2, y, z], Math.min(d * 0.07, 0.75), mat)
+      const radius = Math.min(d * 0.07, 0.75)
+      kit.rod([-w / 2, y, z], [w / 2, y, z], radius, mat)
+      each(frames, (_, p) => kit.rod([w * p - 0.14, y, z], [w * p + 0.14, y, z], radius * 1.14, 'metal'))
     }
   }),
   flare_tower: definePrimitive('flare_tower', ({ w, d, h, variant }, kit) => {
@@ -286,10 +377,17 @@ export const industrial = {
     } else {
       const flame = kit.moving('flame', 0, h * 0.96, 0)
       kit.emitter('flare_steam', { y: h, w: w * 0.42, d: d * 0.42, h: h * 0.56 })
-      flame.oval(0, 0, 0, w * 0.12, h * 0.07, d * 0.12, 'beaconAmber')
-      flame.oval(0.4, h * 0.035, 0, w * 0.06, h * 0.06, d * 0.06, 'lamp')
+      kit.cyl(0, h * 0.94, 0, 1.18, 1.02, h * 0.035, 'steel')
+      for (const [i, mat] of ['beaconAmber', 'lamp', 'beaconAmber'].entries()) {
+        flame.surface(14, 9, (u, v) => {
+          const r = (0.71 + 0.18 * Math.sin(7 * v + i)) * (1 - v ** 1.65)
+          return [(i - 1) * 0.52 + v * v * (1 + i * 1.63) + r * Math.cos(TAU * u),
+            h * 0.029 * (i + 2.3) * v, 0.21 * Math.sin(9 * v + i) + r * Math.sin(TAU * u)]
+        }, mat)
+      }
       animate(kit.ctx, 'beacon', (_, time) => {
         flame.parent.scale.y = 1 + Math.sin(time * 11) * 0.18
+        flame.parent.rotation.z = -0.12 + 0.07 * Math.sin(time * 7) + 0.05 * Math.sin(time * 13)
       })
     }
   }),

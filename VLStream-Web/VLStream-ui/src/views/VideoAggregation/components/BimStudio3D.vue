@@ -1,18 +1,19 @@
 <template>
-  <div class="bim-studio" :class="'theme-' + stylePreset" :style="{ '--bim-accent': effectiveTemplate.accent }">
+  <div class="bim-studio" :class="'theme-' + stylePreset">
     <input ref="glbInputRef" type="file" accept=".glb,.gltf" style="display:none" @change="handleGlbFileChange" />
 
     <div class="studio-viewport" v-loading="iotLoading || layoutLoading || starting">
-      <div v-show="!showPondArt" ref="container" class="studio-canvas" :aria-label="$tp(effectiveTemplate.name)" />
-      <img v-if="showPondArt" class="pond-art" :src="pondArtUrl" :alt="$tp('养殖员在浅水区检查河蟹的 AI 场景图')"
-        @error="changeCamera('pond-work')" />
-      <div v-if="inPondView" class="pond-views" role="group" :aria-label="$tp('蟹塘视角')">
-        <span>{{ $tp(showPondArt ? 'AI 场景图' : '三维演示') }}</span>
-        <button v-for="shot in pondCameras" :key="shot.id" type="button"
+      <div v-show="!showArt" ref="container" class="studio-canvas" :aria-label="$tp(effectiveTemplate.name)" />
+      <img v-if="showArt" :key="activeTemplateId" class="inspection-art" :src="artUrl"
+        :alt="[$tp(effectiveTemplate.name), $tp(inspection.work), $tp('AI 场景图')].join(' · ')" decoding="async"
+        @error="changeCamera('work')" />
+      <div v-if="inInspection" class="inspection-views" role="group" :aria-label="$tp('现场视角')">
+        <span>{{ $tp(showArt ? 'AI 场景图' : '三维演示') }}</span>
+        <button v-for="shot in inspectionCameras" :key="shot.id" type="button"
           :aria-pressed="cameraMode === shot.id" @click="changeCamera(shot.id)">
           {{ $tp(shot.label) }}
         </button>
-        <button type="button" @click="changeCamera('overview')">{{ $tp('返回全塘') }}</button>
+        <button type="button" @click="changeCamera('overview')">{{ $tp(inspection.back) }}</button>
       </div>
 
       <div v-if="editMode" class="edit-banner" role="status">
@@ -39,7 +40,7 @@
         :indicator-tone="indicatorTone"
       >
         <template #header-actions>
-          <span class="bim-head-wrap" :class="'theme-' + stylePreset" :style="{ '--bim-accent': effectiveTemplate.accent }">
+          <span class="bim-head-wrap" :class="'theme-' + stylePreset">
             <button
               type="button"
               class="bim-head-icon-btn"
@@ -52,7 +53,7 @@
           </span>
         </template>
 
-        <div class="bim-tools-content" :class="'theme-' + stylePreset" :style="{ '--bim-accent': effectiveTemplate.accent }">
+        <div class="bim-tools-content" :class="'theme-' + stylePreset">
         <section class="bim-tool-section">
           <div class="bim-tool-label">{{ $tp('场景模板') }}</div>
           <button type="button" class="tpl-picker-btn is-block" @click="openTemplateGallery">
@@ -108,7 +109,7 @@
           <div class="bim-tool-label">{{ $tp('视角与建筑') }}</div>
           <div class="bim-pill-wrap" role="group" :aria-label="$tp('视角与建筑')">
             <button
-              v-for="item in cameras"
+              v-for="item in availableCameras"
               :key="item.id"
               type="button"
               class="action-pill"
@@ -296,6 +297,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { BIM_TEMPLATES, BIM_THEMES, getBimTemplateById } from '@/utils/bimTemplateCatalog.mjs'
+import { getInspection } from '@/utils/bim3d/inspections/catalog.mjs'
 import { applyBimTemplatePatch, buildTemplateSnapshot } from '@/utils/bim3d/bimTemplatePatch.mjs'
 import { placeDevicesOnBimTemplate } from '@/utils/bimAutoPlacement.mjs'
 import { resolveDeviceVisualMeta, resolvePlayableVideoDevice } from '@/utils/unifiedDeviceGraph.mjs'
@@ -446,18 +448,22 @@ async function loadSavedLayout(templateId) {
 
 const container = ref(null), starting = ref(true), buildings = ref([]), cameraMode = ref('overview'), focusedBuilding = ref(null)
 const cameras = [{ id: 'overview', label: '全景' }, { id: 'top', label: '俯视' }, { id: 'orbit', label: '环绕' }]
-const pondCameras = [
-  { id: 'pond-work', label: '巡塘作业' }, { id: 'pond-crabs', label: '浅水观蟹' }, { id: 'pond-art', label: '写实特写' },
-]
-const inPondView = computed(() => pondCameras.some(shot => shot.id === cameraMode.value))
-const showPondArt = computed(() => cameraMode.value === 'pond-art')
-const pondArtUrl = import.meta.env.BASE_URL + 'bim-assets/pond-inspection.webp'
+const inspection = computed(() => getInspection(activeTemplateId.value))
+const inspectionCameras = computed(() => inspection.value ? [
+  { id: 'work', label: inspection.value.work }, { id: 'detail', label: inspection.value.detail }, { id: 'art', label: '写实特写' },
+] : [])
+const canInspect = ref(false)
+const availableCameras = computed(() => canInspect.value && !editMode.value ? [...cameras, inspectionCameras.value[0]] : cameras)
+const inInspection = computed(() => inspectionCameras.value.some(shot => shot.id === cameraMode.value))
+const showArt = computed(() => inInspection.value && cameraMode.value === 'art')
+const artUrl = computed(() => import.meta.env.BASE_URL + 'bim-assets/' + inspection.value.image)
 let engine, unmounted = false, hoverTimer
 const glbInputRef = ref(null), customGlbName = ref(''), modelBusy = ref(false)
 let modelSequence = 0
 function currentModel(seq, id) { return !unmounted && seq === modelSequence && id === activeTemplateId.value }
 function syncModelControls() {
   customGlbName.value = engine.getCustomGlbName(); buildings.value = engine.getBuildings()
+  canInspect.value = engine.canInspect()
   cameraMode.value = 'overview'; focusedBuilding.value = null
 }
 async function restoreModel(id, seq) {
@@ -519,10 +525,15 @@ function mountScene() {
   } catch (error) { unavailable(error) }
 }
 function changeCamera(id) {
-  const wasShowingArt = showPondArt.value
-  const preset = cameras.some(item => item.id === id) || pondCameras.some(shot => shot.id === id)
+  const wasShowingArt = showArt.value
+  const inspectionShot = inspectionCameras.value.some(shot => shot.id === id)
+  if (inspectionShot) {
+    if (!canInspect.value || editMode.value) return
+    clearInspector()
+  }
+  const preset = cameras.some(item => item.id === id) || inspectionShot
   focusedBuilding.value = preset ? null : id; cameraMode.value = preset ? id : null
-  if (showPondArt.value) return
+  if (showArt.value) return
   if (wasShowingArt) {
     nextTick(() => { engine?.resize(); engine?.setCameraPreset(id) })
     return
@@ -559,7 +570,7 @@ watch(stylePreset, id => engine?.setTheme(id))
 watch(activeFloorIndex, index => engine?.setActiveLevel(index))
 watch([placement, selectedPinId], syncPins)
 watch([editMode, savingLayout, layoutLoading], ([edit, saving, loading]) => {
-  if (edit && inPondView.value) changeCamera('overview')
+  if (edit && inInspection.value) changeCamera('overview')
   engine?.setEditMode(edit && !saving && !loading)
 })
 watch(filterCategory, () => { expandedClusterId.value = null; clearInspector() })
@@ -580,8 +591,8 @@ onMounted(async () => {
       onUnavailable: unavailable, onPinClick: activatePin, onClusterClick: toggleCluster,
       onPinHover(pin) { holdInspector(); if (pin) hoveredPin.value = pin; else releaseInspector() },
       onBuildingClick(id) { focusedBuilding.value = id; cameraMode.value = null },
-      pondLabel: translatePhrase('巡塘作业'),
-      onPondVisit() { clearInspector(); focusedBuilding.value = null; cameraMode.value = 'pond-work' },
+      inspectionLabel: label => translatePhrase(label),
+      onVisit() { clearInspector(); focusedBuilding.value = null; cameraMode.value = 'work' },
       onPinDrag(id, coords) {
         const pin = placement.value.pins.find(item => item.deviceId === id)
         pinOverrides.value = { ...pinOverrides.value, [id]: { ...coords, zoneLabel: String(pin?.zoneLabel || '自定义点位').slice(0, 64) } }
@@ -726,6 +737,13 @@ function telemetryEntries(pin) {
 </script>
 
 <style scoped>
+/* The header and the tool body are teleported outside the studio. */
+.bim-studio,
+.bim-head-wrap,
+.bim-tools-content {
+  --bim-accent: var(--sw-accent, var(--vls-primary, #2278ff));
+}
+
 .bim-studio {
   display: flex;
   flex-direction: column;
@@ -907,17 +925,21 @@ function telemetryEntries(pin) {
   color: #94a3b8;
 }
 
-.seg-btn.is-active {
-  background: #ffffff;
-  color: #0f172a;
+.studio-seg .seg-btn.is-active {
+  background: var(--bim-accent);
+  color: #fff;
   font-weight: 650;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
 }
 
-.theme-night .seg-btn.is-active,
-.theme-blueprint .seg-btn.is-active {
-  background: var(--bim-accent, #2563eb);
-  color: #ffffff;
+.studio-seg .seg-btn:not(.is-active):hover {
+  color: var(--bim-accent);
+}
+
+.bim-tools-content button:focus-visible,
+.bim-head-icon-btn:focus-visible {
+  outline: 2px solid var(--bim-accent);
+  outline-offset: 2px;
 }
 
 .coverage-pill {
@@ -949,21 +971,20 @@ function telemetryEntries(pin) {
   color: #e2e8f0;
 }
 
-.action-pill:hover:not(:disabled) {
-  border-color: var(--bim-accent, #2563eb);
-  color: var(--bim-accent, #2563eb);
+.action-pill:enabled:not(.is-primary):not(.is-editing):hover {
+  border-color: var(--bim-accent);
+  color: var(--bim-accent);
 }
 
-.action-pill.is-editing {
-  background: #fffbeb;
-  border-color: #f59e0b;
-  color: #b45309;
-}
-
+.action-pill.is-editing,
 .action-pill.is-primary {
-  background: var(--bim-accent, #2563eb);
-  border-color: var(--bim-accent, #2563eb);
+  background: var(--bim-accent);
+  border-color: var(--bim-accent);
   color: #ffffff;
+}
+
+.action-pill:enabled:is(.is-primary, .is-editing):hover {
+  background: color-mix(in srgb, var(--bim-accent) 88%, #10377c);
 }
 
 .action-pill:disabled {
@@ -1082,15 +1103,10 @@ function telemetryEntries(pin) {
   cursor: pointer;
 }
 
-.insp-btn.is-video {
-  background: #2563eb;
-  border-color: #2563eb;
-  color: #fff;
-}
-
+.insp-btn.is-video,
 .insp-btn.is-iot {
-  background: #0d9488;
-  border-color: #0d9488;
+  background: var(--bim-accent);
+  border-color: var(--bim-accent);
   color: #fff;
 }
 
@@ -1150,30 +1166,30 @@ function telemetryEntries(pin) {
   border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg);
 }
 .studio-canvas :deep(.b3-station:hover) { background: #00816a; }
-.pond-art {
+.inspection-art {
   position: absolute; inset: 0; box-sizing: border-box; width: 100%; height: 100%;
   object-fit: contain; background: #0b1c20; padding: 54px 0 70px;
 }
-.pond-views {
+.inspection-views {
   position: absolute; left: 50%; transform: translateX(-50%); bottom: 22px; z-index: 2;
   display: flex; align-items: center; gap: 4px; padding: 5px; border-radius: 10px;
   background: #082333ed; border: 1px solid #c9f0ff47; box-shadow: 0 4px 16px #061a2945;
   white-space: nowrap; color: #f4fbff; max-width: calc(100% - 20px); overflow-x: auto;
 }
-.pond-views span { font-size: 12px; color: #b7d0dc; padding: 0 10px 0 8px; border-right: 1px solid #bfdcec52; }
-.pond-views button {
+.inspection-views span { font-size: 12px; color: #b7d0dc; padding: 0 10px 0 8px; border-right: 1px solid #bfdcec52; }
+.inspection-views button {
   border: 0; border-radius: 6px; padding: 8px 12px; font: 600 13px/1.3 system-ui;
   cursor: pointer; color: inherit; background: transparent;
 }
-.pond-views button:hover { background: #265364; }
-.pond-views button[aria-pressed=true] { background: #90ecce; color: #073832; }
+.inspection-views button:hover { background: #265364; }
+.inspection-views button[aria-pressed=true] { background: #90ecce; color: #073832; }
 @container (min-width: 900px) {
-  .pond-views { left: 22px; transform: none; }
+  .inspection-views { left: 22px; transform: none; }
 }
 @container (max-width: 520px) {
-  .pond-views { bottom: 78px; flex-wrap: wrap; justify-content: center; width: max-content; }
-  .pond-views span { font-size: 11px; }
-  .pond-views button { padding-inline: 8px; }
+  .inspection-views { bottom: 78px; flex-wrap: wrap; justify-content: center; width: max-content; }
+  .inspection-views span { font-size: 11px; }
+  .inspection-views button { padding-inline: 8px; }
 }
 .edit-banner {
   position: absolute;

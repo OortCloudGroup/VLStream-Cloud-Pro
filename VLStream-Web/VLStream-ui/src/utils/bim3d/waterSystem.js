@@ -32,6 +32,8 @@ export function createRealisticWater({ x, y, z, w, d, round = false, themeId = '
     geometry.setAttribute('shoal', shoal)
   }
   const fallback = shallow ? ctx.mats.pondWater : ctx.mats.water
+  // Near the water line the overview's long waves would span the whole frame.
+  const scale = ctx.waterScale ?? 1
   let water, animate
   if (
     ctx.enableReflectiveWater === true &&
@@ -42,7 +44,7 @@ export function createRealisticWater({ x, y, z, w, d, round = false, themeId = '
     water = new Water(geometry, {
       textureWidth: ctx.quality === 'low' ? 320 : 512,
       textureHeight: ctx.quality === 'low' ? 320 : 512,
-      distortionScale: 3.4,
+      distortionScale: 3.4 / scale,
       alpha: 0.96,
       fog: true,
       waterNormals: fallback.normalMap,
@@ -51,6 +53,7 @@ export function createRealisticWater({ x, y, z, w, d, round = false, themeId = '
     const shader = water.material,
       target = shader.uniforms.mirrorSampler?.value?.renderTarget
     shader.transparent = true
+    shader.uniforms.size.value = scale
     if (shallow) {
       shader.onBeforeCompile = applyShallows
       shader.depthWrite = false
@@ -107,7 +110,7 @@ export function createRealisticWater({ x, y, z, w, d, round = false, themeId = '
     animate = (_, time) => fallback.map?.offset.set((time * 0.017) % 1, (time * 0.009) % 1)
   }
   const uv = geometry.attributes.uv
-  for (let index = 0; index < uv.count; index++) uv.setXY(index, (uv.getX(index) * w) / 14, (uv.getY(index) * d) / 14)
+  for (let index = 0; index < uv.count; index++) uv.setXY(index, (uv.getX(index) * w * scale) / 14, (uv.getY(index) * d * scale) / 14)
   water.position.set(x, y, z)
   water.rotation.x = -Math.PI / 2
   water.receiveShadow = true

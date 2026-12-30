@@ -7,6 +7,12 @@ export function measureOverview(site) {
   const direction = overview
     ? new THREE.Vector3(...overview.pos).sub(new THREE.Vector3(...overview.target)).normalize()
     : new THREE.Vector3(1, 1, 1).normalize()
+  // Low ceilings and slim volumes need a shallower view to show the working
+  // faces of benches, racks and wall units. Respect authored camera overrides.
+  if (overview?.fit && site.recipe.mode === 'cutaway') {
+    direction.y *= site.recipe.entities.some(e => e.params.baseY < 0) ? 1 : 0.81
+    direction.normalize()
+  }
   const rotation = new THREE.Matrix4().lookAt(direction, new THREE.Vector3(), THREE.Object3D.DEFAULT_UP)
   const view = rotation.clone().transpose(), transform = new THREE.Matrix4()
   const point = new THREE.Vector3(), box = new THREE.Box3(), bounds = []
@@ -37,7 +43,7 @@ export function measureOverview(site) {
   return (aspect, fov, thumbnail = false) => {
     const tangent = Math.tan(THREE.MathUtils.degToRad(fov / 2))
     const sx = tangent * aspect * (thumbnail ? 0.95 : 0.91)
-    const sy = tangent * 0.8
+    const sy = tangent * (thumbnail ? 0.85 : 0.8)
     let right = -Infinity, left = -Infinity, top = -Infinity, bottom = -Infinity
     for (const { min, max } of bounds) {
       right = Math.max(right, max.x + sx * max.z)
@@ -48,17 +54,19 @@ export function measureOverview(site) {
     if (!bounds.length) return { position: direction.clone().multiplyScalar(180), target: new THREE.Vector3() }
     const distance = Math.max((right + left) / (2 * sx), (top + bottom) / (2 * sy), center.z + 20)
     // Leave the toolbar clear on the live canvas and the caption clear on the card.
-    const offset = (thumbnail ? -0.065 : 0.075) * (distance - box.max.z) * tangent
+    const offset = (thumbnail ? -0.046 : 0.075) * (distance - box.max.z) * tangent
     point.set((right - left) / 2, (top - bottom) / 2 + offset, center.z)
     const target = point.clone().applyMatrix4(rotation)
     return { target, position: target.clone().addScaledVector(direction, distance - center.z) }
   }
 }
 
-// Leave device markers fixed at their anchors. Move only the building captions
-// when two storeys, a rooftop installation or a cluster share screen space.
-export function placeCaptions(tags, markers, camera, width, height) {
+// Device anchors remain in world space. If a badge lands over a worker,
+// displace just its text to the closest edge of the working area.
+export function placeCaptions(tags, markers, camera, width, height, areas = []) {
   const slots = [], point = new THREE.Vector3()
+  const clear = (x, y, half) => areas.every(a => x - half > a.right || x + half < a.left ||
+    y - 17 > a.bottom || y + 17 < a.top)
   function project(object) {
     if (object.element.style.display === 'none') return false
     point.setFromMatrixPosition(object.matrixWorld).project(camera)
@@ -68,7 +76,21 @@ export function placeCaptions(tags, markers, camera, width, height) {
     return true
   }
   for (const { label } of markers) {
-    if (project(label)) slots.push({ x: point.x, y: point.y - 12, half: 18 })
+    if (!project(label)) continue
+    const { x } = point, y = point.y - 12
+    let dx = 0, dy = 0
+    if (!clear(x, y, 18)) {
+      const options = areas.flatMap(area => [[0, area.top - 20 - y], [0, area.bottom + 20 - y],
+        [area.left - 22 - x, 0], [area.right + 22 - x, 0]])
+      options.sort(([a, b], [c, d]) => Math.abs(a + b) - Math.abs(c + d))
+      const offset = options.find(([u, v]) => x + u > 20 && x + u < width - 20 && y + v > 20 && y + v < height - 15 &&
+        clear(x + u, y + v, 18) && slots.every(slot => Math.abs(slot.y - y - v) >= 26 || Math.abs(slot.x - x - u) >= 38))
+      if (offset) [dx, dy] = offset
+    }
+    if (dx || dy || label.element.style.translate) {
+      label.element.style.translate = dx || dy ? Math.round(dx) + 'px ' + Math.round(dy) + 'px' : ''
+    }
+    slots.push({ x: x + dx, y: y + dy, half: 18 })
   }
   const visible = []
   for (const tag of tags) {
@@ -76,19 +98,28 @@ export function placeCaptions(tags, markers, camera, width, height) {
   }
   // A lower storey must not take the roof's place when both captions
   // compete with a nearby device marker.
-  visible.sort((a, b) => a.y - b.y)
+  visible.sort((a, b) => (b.tag.renderOrder - a.tag.renderOrder) || a.y - b.y)
   for (const { tag, x, y } of visible) {
     const half = tag.userData.halfWidth
-    let shift = 0
-    for (const dy of [0, 30, -30, 60, -60, 90, -90, 120, -120]) {
-      if (y + dy < 14 || y + dy > height - 14) continue
-      if (slots.every(slot => Math.abs(slot.y - y - dy) >= 28 || Math.abs(slot.x - x) > half + slot.half + 5)) {
+    const px = width > half * 2 + 12 ? THREE.MathUtils.clamp(x, half + 6, width - half - 6) : x
+    const top = height > 365 ? 84 : 16
+    let shift = THREE.MathUtils.clamp(y, top, Math.max(top, height - 17)) - y
+    const offsets = tag.userData.cutaway ? [-18, -48, 12, -78, 42, 72, 102, 132]
+      : [0, -30, 30, -60, 60, -90, 90, -120, 120]
+    const area = areas[0]
+    if (area && tag.userData.station) offsets.unshift(area.top - 22 - y, area.bottom + 22 - y)
+    for (const dy of offsets) {
+      if (y + dy < top || y + dy > height - 17 || !clear(px, y + dy, half)) continue
+      if (slots.every(slot => Math.abs(slot.y - y - dy) >= 29 || Math.abs(slot.x - px) > half + slot.half + 5)) {
         shift = dy
         break
       }
     }
-    slots.push({ x, y: y + shift, half })
-    tag.element.style.translate = shift ? '0 ' + shift + 'px' : ''
+    const hide = !clear(px, y + shift, half) || (tag.userData.station && area?.pixels > height * 0.12)
+    tag.element.style.visibility = hide ? 'hidden' : ''
+    if (hide) continue
+    slots.push({ x: px, y: y + shift, half })
+    tag.element.style.translate = shift || px !== x ? Math.round(px - x) + 'px ' + Math.round(shift) + 'px' : ''
   }
 }
 
@@ -96,9 +127,11 @@ export function placeCaptions(tags, markers, camera, width, height) {
 // the width of the action on a narrow canvas next to the video panel.
 export function pondPose(station, preset, aspect) {
   const macro = preset === 'pond-crabs'
-  const position = macro ? new THREE.Vector3(-3.68, 1.99, 8.94) : new THREE.Vector3(-12.36, 6.01, 8.32)
-  const target = macro ? new THREE.Vector3(-3.25, -0.13, 6.53) : new THREE.Vector3(-2.06, 1.68, 4.3)
-  position.sub(target).multiplyScalar(Math.max(1, (macro ? 1.35 : 1.08) / aspect)).add(target)
+  // The crew and pier scale as one. The crabs and their water depth do not.
+  const scale = station.getWorldScale(new THREE.Vector3()).x
+  const position = macro ? new THREE.Vector3(-0.43, 2.12, 2.41).divideScalar(scale) : new THREE.Vector3(-10.3, 4.33, 4.02)
+  const target = macro ? new THREE.Vector3(-3.25, -0.13 / scale, 6.2 + 0.32 / scale) : new THREE.Vector3(-2.06, 1.76, 3.71)
+  position.multiplyScalar(Math.max(1, (macro ? 1.35 : 1.08) / aspect)).add(target)
   return { position: station.localToWorld(position), target: station.localToWorld(target) }
 }
 

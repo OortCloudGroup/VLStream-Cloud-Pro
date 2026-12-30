@@ -1,4 +1,7 @@
 import { definePrimitive, each, grid, TAU } from './core.js'
+import { museum, reception, streetShops } from './publicSpaces.js'
+import { courtGarden, openSquare } from './plazas.js'
+import { occupant } from './occupants.js'
 
 function officeWing(floor, roof, inside, x, z, width, depth, height, tint, finish) {
   floor.box(x, 0.16, z, width, 0.32, depth, 'tile')
@@ -57,7 +60,8 @@ function building(name, draw) {
 function openAtrium(p, floor) {
   const { w, d, floorHeight: h } = p
   if (p.first) {
-    floor.box(0, 0.16, 0, w, 0.32, d, 'tile')
+    floor.box(0, 0.16, 0, w, 0.32, d, 'granite')
+    reception(p, floor)
     floor.box(-w * 0.23, 0.37, 0, w * 0.27, 0.1, d * 0.4, 'carpet')
     floor.box(-w * 0.23, 1.58, -d * 0.08, w * 0.19, 2.45, 3.6, 'timber')
     floor.box(-w * 0.23, 2.89, -d * 0.08, w * 0.2, 0.32, 4, 'trim')
@@ -80,6 +84,93 @@ function openAtrium(p, floor) {
   for (const side of [-1, 1]) each(5, (_, f) => {
     floor.cyl(side * w * 0.45, h / 2, f * d * 0.77, 0.84, 0.92, h, 'trim')
   })
+}
+
+function equipmentDeck(roof, x, y, z, w, d) {
+  const k = roof.part('mechanical yard', x, y, z)
+  const width = Math.min(w * 0.62, 19), depth = Math.min(d * 0.58, 22)
+  k.box(0, 0.15, 0, width, 0.31, depth, 'plinth')
+  for (const side of [-1, 1]) {
+    k.box(side * width * 0.49, 0.96, 0, 0.26, 1.65, depth, 'rackGrille')
+    k.box(0, 0.96, side * depth * 0.49, width, 1.65, 0.26, 'steel')
+  }
+  k.box(0, 0.96, -depth * 0.25, width * 0.87, 1.32, depth * 0.39, 'metal')
+  grid(2, 3, width * 0.85, depth * 0.44, (sx, sz) => {
+    const fz = sz + depth * 0.23
+    k.box(sx, 0.93, fz, width * 0.24, 1.27, depth * 0.19, 'trim')
+    k.cyl(sx, 1.6, fz, width * 0.088, width * 0.088, 0.18, 'ink')
+    k.cyl(sx, 1.7, fz, width * 0.021, width * 0.024, 0.17, 'metal')
+  })
+}
+
+function roofAccess(roof, p, width, depth) {
+  const y = p.floorHeight
+  curb(roof, 0, y + 0.25, 0, width - 0.16, depth - 0.16, 'trim')
+  if (p.roofOccupied || p.clock || p.drillWindows || p.lifts || Math.min(width, depth) < 12) return
+  const k = roof.part('stair exit and service runs', 0, y, 0)
+  const w = Math.min(13, width * 0.245), d = Math.min(8, depth * 0.34)
+  k.box(0, 1.25, 0, w, 2.51, d, 'concrete')
+  k.box(0, 2.53, 0, w + 0.69, 0.23, d + 0.7, 'plinth')
+  k.box(w * 0.219, 1.12, 0.5 * d, Math.min(2, w * 0.31), 2.21, 0.23, 'steel')
+  k.box(w * 0.219, 2.32, 0.5 * d, Math.min(2.9, w * 0.37), 0.12, 0.57, 'lamp')
+  k.box(-w * 0.246, 1.31, 0.5 * d, w * 0.327, 1.55, 0.23, 'rackGrille')
+  if (roof.ctx.industryId === 'healthcare') return
+  // Leave a route from the access hatch to each bank of condensers.
+  if (width > 41) for (const s of [-1, 1]) {
+    const offset = s * width * 0.317
+    k.box(offset / 2, 0.053, 0, Math.abs(offset), 0.12, 2.17, 'granite')
+    for (const side of [-1, 1])
+      k.rod([0, 0.35, 1.39 + side * 0.22], [offset, 0.35, 1.39 + side * 0.22], 0.17, 'metal')
+    equipmentDeck(k, offset, 0, 0, width * 0.34, Math.min(23, depth))
+  }
+  if (width <= 41) {
+    k.box(0, 0.68, -depth * 0.289, width * 0.49, 1.37, Math.min(3.41, depth * 0.16), 'rackGrille')
+    for (const side of [-1, 1]) k.box(side * width * 0.23, 0.36, 0, 0.51, 0.72, depth * 0.527, 'metal')
+  }
+}
+
+function clinicEntrance(p, floor, roof, depth) {
+  const urgent = p.sign === 'cross', trim = urgent ? 'fire' : '#218687'
+  const width = p.w * 0.9, front = -p.d * 0.1 + depth * 0.5
+  const marker = Math.min(width * 0.145, 15.2)
+  const portal = roof.part('hospital entrance', 0, 0, front + 0.64)
+  for (const s of [-1, 1]) {
+    const x = width * 0.309 * s
+    portal.box(x, p.floorHeight * 0.5, 0, width * 0.062, p.floorHeight, 1.29, 'ivory')
+    portal.box(x, p.floorHeight * 0.5, 0.72, width * 0.026, p.floorHeight, 0.31, trim)
+    portal.box(x, p.floorHeight * 0.52, 0.91, 0.26, p.floorHeight * 0.87, 0.08, 'lamp')
+    if (p.last) equipmentDeck(roof, s * width * 0.293, p.floorHeight + 0.22, -p.d * 0.135, width * 0.32, depth * 0.65)
+  }
+  if (p.last) {
+    const y = p.floorHeight
+    curb(roof, 0, y + 0.39, -p.d * 0.1, width, depth)
+    const x = width * -0.07
+    roof.box(x, y + 0.69, -p.d * 0.077, width * 0.216, 1.39, depth * 0.42, 'plinth')
+    each(7, (_, f) => roof.box(x + f * width * 0.21, y + 1.67, -p.d * 0.077, width * 0.025, 0.57, depth * 0.4, 'glassRoof'))
+    portal.box(0, y - 1.3, 0.51, marker, 9, 1.51, 'ivory')
+    for (const [w, h] of [[6.88, 2.26], [2.26, 6.88]]) portal.box(0, y - 1.28, 1.33, w, h, 0.27, 'beaconRed')
+  }
+  if (!p.first) return
+  const entry = floor.part('patient drop-off', 0, 0, front)
+  const h = Math.min(5.38, p.floorHeight - 0.16)
+  const shelter = p.d * 0.198
+  entry.box(0, h, shelter * 0.5, width * 0.61, 0.56, shelter, 'ivory')
+  entry.box(0, h + 0.08, shelter, width * 0.61, 0.96, 0.38, trim)
+  entry.box(0, h - 0.37, shelter + 0.08, width * 0.61, 0.13, 0.19, 'lamp')
+  each(9, (_, f) => {
+    const x = f * width * 0.57
+    entry.box(x, h + 0.33, shelter * 0.44, width * 0.051, 0.18, shelter * 0.79, 'glassRoof')
+    if (Math.abs(f) > 0.42) entry.cyl(x, h / 2, shelter * 0.87, 0.26, 0.37, h, 'metal')
+  })
+  for (const side of [-1, 1]) {
+    const x = side * width * 0.39
+    entry.box(x, 2.42, 0.01, 8.21, 4.82, 1.19, 'dark')
+    entry.box(x, 2.34, 0.7, 7.54, 4.31, 0.22, 'glassRoof')
+    entry.box(x, 4.79, 1.72, 9.58, 0.44, 4.59, trim)
+    for (const dx of [-3, 0, 3]) entry.box(x + dx, 2.24, 0.92, 0.21, 4.41, 0.29, 'trim')
+    occupant(entry, x, 0.03, 3.84, 1.72, 1.29, 'medical')
+    occupant(entry, x + 1.56, 0.03, 4.18, -1.9, 1.31, 'visitor', 1)
+  }
 }
 
 function towerFront(kit, x, width, depth, height, entry) {
@@ -141,11 +232,15 @@ export const buildings = {
     }
   }),
   twin_towers_bridge: building('twin_towers_bridge', (p, floor, roof, inside) => {
+    if (p.first) courtGarden(floor, p.w * 0.287, p.d * 0.97, 0, false)
     for (const sign of [-1, 1]) {
       const x = p.w * sign * 0.3
       officeWing(floor, roof, inside, x, 0, p.w * 0.31, p.d, p.floorHeight, p.tint)
       towerFront(roof,x,p.w*0.31,p.d,p.floorHeight,p.first)
-      if (p.last) curb(roof, x, p.floorHeight, 0, p.w * 0.31, p.d, 'crownLed')
+      if (p.last) {
+        curb(roof, x, p.floorHeight, 0, p.w * 0.31, p.d, 'crownLed')
+        equipmentDeck(roof, x, p.floorHeight, 0, p.w * 0.31, p.d)
+      }
     }
     const bridge = p.bridgeY ?? p.h * 0.55
     if (bridge >= p.floorBase && bridge < p.floorBase + p.floorHeight) {
@@ -169,13 +264,23 @@ export const buildings = {
     for (const sign of [-1, 1])
       officeWing(floor, roof, inside, (sign * (p.w - wing)) / 2, back / 2, wing, p.d - back, p.floorHeight, p.tint)
     if (p.first) {
-      floor.box(0, 0.1, 0, p.w * 0.63, 0.2, p.d * 0.68, 'tile')
+      const ring = p.variant === 'ring'
+      // A separate pavilion may already occupy the centre of a ring.
+      if (!ring || p.entityId === 'smart-park-10-e1')
+        courtGarden(floor, p.w * 0.63, p.d * (ring ? 0.52 : 0.72), p.d * (ring ? 0.01 : 0.12), ring)
       roof.box(0, 3, p.d * 0.38, p.w * 0.25, 0.6, 5, 'glassRoof')
       for (const sign of [-1, 1]) roof.cyl(sign * p.w * 0.11, 1.5, p.d * 0.4, 0.3, 0.3, 3, 'metal')
     }
     if (p.variant === 'ring')
       officeWing(floor, roof, inside, 0, p.d * 0.39, p.w * 0.64, p.d * 0.22, p.floorHeight, p.tint)
-    if (p.last)
+    if (p.last) {
+      for (const s of [-1, 1]) {
+        const cx = s * (p.w - wing) / 2, cz = back / 2
+        curb(roof, cx, p.floorHeight, cz, wing, p.d - back)
+        equipmentDeck(roof, cx, p.floorHeight, cz, wing, p.d - back)
+      }
+      // The incubator's array is already modelled as its own selectable entity.
+      if (p.entityId === 'smart-park-03-e1') return
       each(
         6,
         (_, frac) =>
@@ -189,9 +294,12 @@ export const buildings = {
             'solarPanel',
           ).rotation.x = 0.13),
       )
+    }
   }),
   podium_hall: building('podium_hall', (p, floor, roof, inside) => {
     if (floor.ctx.surroundingKind === 'studio' && p.voidRatio) return openAtrium(p, floor)
+    if (floor.ctx.surroundingKind === 'studio' && p.openRoof) return museum(p, floor)
+    if (p.h <= 3 || p.parasols || p.variant === 'stairs') return openSquare(p, floor)
     if (p.variant === 'pantry') {
       const { w, d, h } = p
       floor.box(0, 0.16, 0, w, 0.32, d, 'timber')
@@ -240,24 +348,18 @@ export const buildings = {
         p.material === 'glass' ? 'glassRoof' : null,
       )
     if (p.openRoof) roof.parent.visible = false
+    const clinic = floor.ctx.industryId === 'healthcare' && p.h >= 12 && p.w > 80 && !p.variant
+    if (clinic) clinicEntrance(p, floor, roof, depth)
     if (p.first) {
       steps(floor, 0, p.d * 0.49, p.w * (p.variant === 'stairs' ? 0.88 : 0.48), p.d * 0.22, Math.min(2, p.h * 0.2))
+      if (clinic) return
       floor.box(0, height * 0.55, p.d * 0.34, p.w * 0.64, 0.5, p.d * 0.22, 'glassRoof')
       each(p.bays || 4, (_, frac) =>
         floor.cyl(frac * p.w * 0.67, height * 0.27, p.d * 0.39, 0.32, 0.32, height * 0.54, 'metal'),
       )
-      each(p.parasols || 0, (_, frac) => {
-        floor.cyl(frac * p.w, 1.3, p.d * 0.45, 0.12, 0.12, 2.6, 'wood')
-        floor.cyl(frac * p.w, 2.9, p.d * 0.45, 0, 2.5, 0.8, 'steam', 8)
-      })
       each(p.docks || 0, (_, frac) =>
         floor.box(frac * p.w, height * 0.24, p.d * 0.33, p.w / (p.docks * 1.5), height * 0.46, 0.6, 'steel'),
       )
-      each(p.flagpoles || 0, (_, frac) => {
-        const x = frac * p.w * 0.65
-        floor.cyl(x, 4, p.d * 0.48, 0.09, 0.16, 8, 'metal')
-        floor.box(x + 1.2, 7.25, p.d * 0.48, 2.4, 1.4, 0.12, 'fire')
-      })
       if (p.sign === 'cross') {
         floor.box(0, height * 0.75, p.d * 0.36, 4, 1, 0.3, 'fire')
         floor.box(0, height * 0.75, p.d * 0.36, 1, 4, 0.3, 'fire')
@@ -274,11 +376,50 @@ export const buildings = {
         roof.box(frac * p.w, y + 0.55, p.d * 0.5, p.w * 0.12, 0.8, 0.2, 'glassRoof')
       }),
     )
-    if (p.last) roof.box(0, p.floorHeight + 1, 0, p.w * 0.15, 2, p.d * 0.32, 'steel')
+    if (p.first && floor.ctx.industryId !== 'healthcare') {
+      const h = Math.min(p.floorHeight * 0.86, 4.21)
+      const f = p.d * 0.497, w = Math.min(12.7, p.w * 0.27)
+      roof.box(0, h / 2, f, w, h, p.d * 0.117, 'glassRoof')
+      roof.box(0, h, f + 2.16, w + 2.01, 0.41, 6.15, 'plinth')
+      roof.box(0, h - 0.24, f + 4.83, w + 1.91, 0.14, 0.41, 'lamp')
+      for (const s of [-1, 1]) roof.box(s * (w / 2 + 0.11), h / 2, f + 4, 0.48, h, 0.48, 'metal')
+      each(5, (_, u) => roof.box(u * w, h / 2, f + p.d * 0.058, 0.19, h, 0.23, 'trim'))
+    }
+    if (p.last) roofAccess(roof, p, p.w * 0.96, p.d * 0.88)
+    if (floor.ctx.industryId === 'healthcare') {
+      const wide = p.w > p.d
+      const edge = roof.part('inpatient wing')
+      if (!wide) edge.parent.rotation.y = Math.PI / 2
+      const offset = wide ? p.d * 0.47 : p.w * 0.48
+      edge.box(0, p.floorHeight * 0.5, offset, 5.67, p.floorHeight, 0.91, '#328f93')
+      if (p.last) {
+        for (const s of [-1, 1]) equipmentDeck(edge, s * 22, p.floorHeight + 0.32, 0, 24, 14)
+        edge.box(0, p.floorHeight - 4, offset + 0.6, 4, 1.31, 0.47, 'lamp')
+        edge.box(0, p.floorHeight - 4, offset + 0.6, 1.31, 4, 0.47, 'lamp')
+      }
+    }
   }),
   point_tower: building('point_tower', (p, floor, roof, inside) => {
     const height = p.floorHeight
     officeWing(floor, roof, inside, 0, 0, p.w * 0.79, p.d * 0.83, height, p.color)
+    const airControl = !p.clock && p.w <= 24 && ['smart-campus', 'transport-hub'].includes(floor.ctx.industryId)
+    if (airControl && p.last && !p.roofOccupied) {
+      const band = Math.min(height * 0.69, 4.39)
+      const consoleRoom = roof.part('observation cab', 0, height, 0)
+      consoleRoom.box(0, -band, 0, p.w * 1.05, 0.7, p.d * 1.06, 'concrete')
+      consoleRoom.box(0, -band * 0.5, 0, p.w * 0.952, band, p.d * 0.945, '#22526b')
+      consoleRoom.box(0, 0.24, 0, p.w * 1.03, 0.56, p.d * 1.02, 'trim')
+      for (const s of [-1, 1]) {
+        consoleRoom.box(0, -band + 0.42, s * p.d * 0.502, p.w, 0.23, 0.18, 'lamp')
+        each(9, (_, f) => {
+          consoleRoom.box(f * p.w, -band / 2, s * p.d * 0.474, 0.21, band, 0.24, 'metal')
+          consoleRoom.box(s * p.w * 0.478, -band / 2, f * p.d, 0.26, band, 0.22, 'metal')
+        })
+        consoleRoom.cyl(s * p.w * 0.35, 1.61, 0, 0.065, 0.23, 3, 'metal')
+        consoleRoom.beacon(s * p.w * 0.35, 3.14, 0)
+      }
+    } else if (p.last) roofAccess(roof, p, p.w * 0.79, p.d * 0.83)
+    if (!p.lifts && !p.drillWindows && p.first) towerFront(roof, 0, p.w * 0.39, p.d * 0.87, height, true)
     for (const sign of [-1, 1])
       each(5, (_, frac) => roof.box(frac * p.w * 0.86, height / 2, sign * p.d * 0.43, 0.55, height, 1, 'ivory'))
     each(p.lifts || 0, (_, frac) =>
@@ -342,6 +483,19 @@ export const buildings = {
     }
   }),
   colonnade_hall: building('colonnade_hall', (p, floor, roof, inside) => {
+    if (p.streetSide) {
+      const wide = p.w > p.d, w = wide ? p.w : p.d, d = wide ? p.d : p.w
+      const parts = [floor, roof, inside].map(k => {
+        const space = k.part('street frontage')
+        space.parent.rotation.y = wide ? p.streetSide < 0 ? Math.PI : 0 : p.streetSide * Math.PI / 2
+        return space
+      })
+      const [base, shell] = parts
+      officeWing(...parts, 0, -d * 0.089, w * 0.959, d * 0.716, p.floorHeight)
+      streetShops(base, shell, w, d, p)
+      if (p.last) roofAccess(shell.part('shop roof', 0, 0, -d * 0.089), p, w * 0.96, d * 0.716)
+      return
+    }
     const height = p.floorHeight
     officeWing(floor, roof, inside, 0, -p.d * 0.09, p.w * 0.86, p.d * 0.7, height * 0.88)
     each(p.columns || p.bays || 8, (_, frac) => {
@@ -360,25 +514,58 @@ export const buildings = {
   dome_hall: building('dome_hall', (p, floor, roof, inside) => {
     const height = p.floorHeight,
       wall = p.last ? height * 0.42 : height,
-      drum = roof.cyl(0, wall / 2, 0, p.w * 0.46, p.w * 0.47, wall, 'ivory', 48)
-    drum.scale.z = p.d / p.w
-    floor.box(0, 0.18, 0, p.w * 0.68, 0.36, p.d * 0.69, 'tile')
+      rx = p.w * 0.46, rz = p.d * 0.46
+    floor.cyl(0, 0.18, 0, rx + 0.4, rx + 0.53, 0.36, 'tile', 64).scale.z = rz / rx
+    // Glazed drum. Unwrap the facade by arc length and keep the upper floor
+    // plates and the fins in the same level channel as the glass.
+    const ring = roof.facade(Math.PI * (rx + rz), wall, p.tint)
+    roof.surface(80, 1, (u, v) => [-Math.sin(u * TAU) * rx, wall * v, Math.cos(u * TAU) * rz], ring)
+    roof.ring(0, wall - 0.34, 0, rx + 0.18, rz + 0.18, 0.52, 'ivory')
+    roof.ring(0, wall - 0.78, 0, rx + 0.24, rz + 0.24, 0.14, 'lamp')
+    each(64, i => {
+      const a = TAU * i / 64
+      const fin = roof.part('brise soleil', (rx + 0.18) * Math.sin(a), wall / 2, (rz + 0.18) * Math.cos(a))
+      fin.parent.rotation.y = a
+      fin.box(0, 0, 0, i % 4 ? 0.26 : 0.59, wall, i % 4 ? 0.75 : 1.41, i % 4 ? 'metal' : 'ivory')
+    })
+    if (p.first && p.material !== 'glass') {
+      const width = p.w * 0.39, y = Math.min(5.5, wall * 0.9)
+      roof.box(0, y, rz + 0.6, width, 0.54, 8.2, 'trim')
+      roof.box(0, y - 0.32, rz + 4.42, width, 0.18, 0.25, 'lamp')
+      each(6, (_, f) => roof.cyl(f * width, y / 2, rz + 3.65, 0.22, 0.4, y, 'metal'))
+      steps(floor, 0, rz + 6.5, width + 2, 4.5, 0.54)
+    }
+    if (p.first && p.baseY > 0 && p.material === 'glass') {
+      // A suspended skylight spans the central void. Transfer its load to the
+      // ring building, leaving the public courtyard and its doors unobstructed.
+      for (const s of [-1, 1]) for (const end of [-1, 1]) {
+        const a = [s * rx * 0.72, 0, end * rz * 0.68]
+        roof.truss(a, [s * p.w * 0.78, 0, a[2]], 1.85, 8, 'metal', 0.18)
+        roof.truss(a, [a[0], 0, end * p.d * 0.69], 1.85, 5, 'metal', 0.18)
+      }
+    }
     inside.cyl(0, 0.65, 0, p.w * 0.25, p.w * 0.26, 1.3, 'wood')
     if (!p.last) return
     const dome = (u, v) => {
-      const theta = u * TAU * (p.variant === 'fan' ? 0.74 : 1),
-        rad = Math.cos(v * Math.PI * 0.5)
+      const theta = u * TAU,
+        rad = Math.cos(v * Math.PI * 0.5) * (p.variant === 'fan' ? 1 + 0.028 * Math.sin(12 * theta) : 1)
       return [
         Math.cos(theta) * p.w * 0.48 * rad,
         wall + Math.sin(v * Math.PI * 0.5) * (height - wall),
         Math.sin(theta) * p.d * 0.48 * rad,
       ]
     }
-    roof.surface(40, 12, dome, p.material === 'glass' ? 'glassRoof' : p.color || 'metal')
-    each(16, (index) =>
-      each(7, (step) => roof.rod(dome(index / 16, step / 7), dome(index / 16, (step + 1) / 7), 0.24, 'ivory')),
-    )
-    roof.ring(0, height - 0.12, 0, p.w * 0.075, p.d * 0.075, 0.35, 'metal')
+    const bays = p.variant === 'fan' ? 24 : 20
+    const glass = p.material === 'glass'
+    const outer = glass ? 'glassRoof' : p.color || 'metal'
+    // Closed crown and a ribbon of roof lights set into the shell.
+    for (const [start, end, finish] of [[0, 0.43, outer], [0.43, 0.548, glass ? 'glassRoof' : 'cobalt'],
+      [0.548, 0.86, outer], [0.86, 1, 'glassRoof']]) {
+      roof.surface(bays * 4, 7, (u, v) => dome(u, start + v * (end - start)), finish)
+      roof.surface(bays * 4, 1, (u, v) => dome(u, start + (v - 0.5) * 0.009).map((c, i) => i === 1 ? c + 0.11 : c), 'ivory')
+    }
+    each(bays, i => each(9, j => roof.rod(dome(i / bays, j * 0.1), dome(i / bays, (j + 1) * 0.1), 0.21, 'ivory')))
+    roof.ring(0, height - (height - wall) * 0.024, 0, p.w * 0.105, p.d * 0.105, 0.32, 'crownLed')
   }),
   curved_arena: building('curved_arena', (p, floor, roof, inside) => {
     const height = p.floorHeight,

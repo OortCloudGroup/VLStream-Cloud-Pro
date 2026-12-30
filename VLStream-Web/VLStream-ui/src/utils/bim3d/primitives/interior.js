@@ -1,5 +1,9 @@
 import { animate, definePrimitive, each, grid, TAU } from './core.js'
-import { vehicle, tree } from './props.js'
+import { tree } from './props.js'
+import { parkingGarage } from './garages.js'
+import { imagingSuite, pharmacy } from './clinicalSpaces.js'
+import { occupant } from './occupants.js'
+import { arcade, gallery, platform } from './publicSpaces.js'
 
 function room(name, fit) {
   return definePrimitive(
@@ -54,7 +58,7 @@ function chair(kit, x, z, yaw, scale = 1) {
   seat.cyl(0, 0.11, 0, 0.51, 0.68, 0.18, 'steel', 6)
   for (const s of [-1, 1]) seat.box(s * 0.72, 1.33, 0, 0.14, 0.18, 1.12, 'dark')
 }
-function desk(kit, x, z, width = 4, angle = 0, scale = 1) {
+function desk(kit, x, z, width = 4, angle = 0, scale = 1, operator = -1) {
   const station = kit.part('workstation', x, 0.43, z)
   station.parent.rotation.y = angle
   station.parent.scale.setScalar(scale)
@@ -68,6 +72,7 @@ function desk(kit, x, z, width = 4, angle = 0, scale = 1) {
   station.box(0, 2.13, -0.36, width * 0.46, 0.98, 0.18, 'dark')
   station.box(0, 2.16, -0.25, width * 0.4, 0.75, 0.05, 'display')
   chair(station, 0, 1.79, 0)
+  if (operator >= 0) occupant(station, 0, 0.08, 1.82, Math.PI, 1.86, 'desk', operator)
 }
 function escalator(kit, x, z, run, rise) {
   const width = 3.2
@@ -121,10 +126,11 @@ export const interior = {
     const cols = Math.ceil(Math.sqrt((desks * w) / d)), rows = Math.ceil(desks / cols)
     const scale = Math.min(2.65, w * 0.146 / cols, d * 0.183 / rows, h * 0.22)
     kit.box(-w * 0.12, 0.392, 0, w * 0.68, 0.06, d * 0.84, 'carpet')
-    placeCount(desks, cols, w * 0.65, d * 0.78, (x, z, row) => {
+    placeCount(desks, cols, w * 0.65, d * 0.78, (x, z, row, col) => {
       const px = x - w * 0.12, flip = row % 2 === 0
       if (variant === 'core' && Math.abs(px) < w * 0.12 && Math.abs(z) < d * 0.18) return
-      desk(kit, px, z + (flip ? 1 : -1) * scale * 0.49, 4, flip ? Math.PI : 0, scale)
+      desk(kit, px, z + (flip ? 1 : -1) * scale * 0.49, 4, flip ? Math.PI : 0, scale,
+        (row * 2 + col) % 3 === 0 ? row * cols + col : -1)
     })
     const x = w * 0.33
     for (const side of [-1, 1]) {
@@ -217,33 +223,8 @@ export const interior = {
       each(6, (_, f) => kit.box(f * w * 0.9, h * 0.26, -d * 0.37, w * 0.09, h * 0.5, 0.55, 'industrialWater'))
       return
     }
-    if (['pharmacy', 'dispensing'].includes(variant)) {
-      grid(rows, 5, w * 0.85, d * 0.78, (x, z) => {
-        kit.box(x, h * 0.28, z, w * 0.125, h * 0.5, 2.5, 'ivory')
-        each(5, (_, pos) => {
-          kit.box(x, h * (0.3 + pos * 0.42), z + 1.31, w * 0.117, 0.18, 0.14, 'metal')
-          kit.box(x + w * 0.033, h * (0.32 + pos * 0.42), z + 1.39, w * 0.033, 0.22, 0.14, 'beaconGreen')
-        })
-      })
-      kit.box(w * 0.38, h * 0.24, d * 0.4, w * 0.16, h * 0.47, d * 0.14, 'industrialWater')
-      return
-    }
-    if (['ct', 'mri', 'imaging'].includes(variant)) {
-      const r = Math.min(h * 0.4, d * 0.18)
-      kit.box(0, 0.4, 0, w * 0.46, 0.08, d * 0.7, 'plinth')
-      kit.box(0, r + 0.74, -d * 0.12, 3.45 * r, 2.27 * r, d * 0.17, 'trim')
-      kit.cyl(0, r + 1, -d * 0.04, r * 0.8, r * 0.8, 0.6, 'ink').rotation.x = Math.PI / 2
-      const annulus = kit.ring(0, r + 1, -d * 0.05, r, r, r * 0.32, 'ivory')
-      annulus.rotation.x = Math.PI / 2
-      const trim = kit.ring(0, r + 1, -d * 0.05 + r * 0.29, r * 0.8, r * 0.8, r * 0.073, 'beaconCyan')
-      trim.rotation.x = Math.PI / 2
-      kit.box(0, 1.05, d * 0.14, 3.2, 1.8, d * 0.32, 'steel')
-      kit.box(0, 2.24, d * 0.14, 3.5, 0.48, d * 0.39, 'chalk')
-      kit.box(-w * 0.28, h * 0.25, 0, 0.4, h * 0.5, d * 0.76, 'ivory')
-      kit.box(-w * 0.28, h * 0.6, 0, 0.3, h * 0.23, d * 0.38, 'glassRoof')
-      desk(kit, -w * 0.38, 0, 4, 0, 2.3)
-      return
-    }
+    if (['pharmacy', 'dispensing'].includes(variant)) return pharmacy(kit, { w, d, h, rows, variant })
+    if (['ct', 'mri', 'imaging'].includes(variant)) return imagingSuite(kit, { w, d, h, variant }, desk)
     if (variant === 'operating') {
       kit.box(0, h * 0.28, 0, 0.57, h * 0.56, d * 0.94, 'trim')
       for (const side of [-1, 1]) kit.box(side * w * 0.22, h * 0.28, 0, w * 0.43, h * 0.56, 0.55, 'trim')
@@ -258,6 +239,8 @@ export const interior = {
       const table = kit.part('treatment bay', x, 0.42, z)
       table.parent.scale.set(1.83, 1.21, 1.83)
       operatingTable(table, h)
+      occupant(kit, x + 4.78, 0.46, z+1.73, -1.78, 2.15, 'medical')
+      occupant(kit, x - 4.36, 0.46, z-1.57, 1.26, 2.04, 'medical', 1)
     })
     function operatingTable(kit, h) {
       const x = 0, z = 0
@@ -283,6 +266,7 @@ export const interior = {
     }
   }),
   interior_metro: room('interior_metro', ({ w, d, h }, kit) => {
+    platform(kit, w, d, h)
     for (const side of [-1, 1]) {
       kit.box(0, h * 0.13, side * d * 0.27, w * 0.96, h * 0.23, d * 0.25, 'concrete')
       kit.box(0, h * 0.25, side * d * 0.15, w * 0.94, 0.1, 0.6, 'gas')
@@ -294,41 +278,13 @@ export const interior = {
       })
       kit.box(0, 0.47, side * d * 0.06, w * 0.96, 0.24, 0.3, 'steel')
     }
-    kit.box(-w * 0.24, h * 0.73, 0, w * 0.46, 0.62, d * 0.88, 'ivory')
-    for (const x of [-w * 0.39, -w * 0.1])
+    kit.box(-w * 0.124, h * 0.73, 0, w * 0.143, 0.37, d * 0.88, 'granite')
+    for (const x of [-w * 0.191, -w * 0.057])
       for (const sign of [-1, 1]) kit.cyl(x, h * 0.36, sign * d * 0.32, 0.62, 0.74, h * 0.72, 'steel')
     for (const side of [-1, 1]) escalator(kit, -w * 0.06 + side * 2, 0, d * 0.65, h * 0.73)
-    kit.box(-w * 0.27, h * 0.87, 0, w * 0.16, h * 0.17, 0.38, 'display')
+    kit.box(-w * 0.122, h * 0.87, 0, w * 0.094, h * 0.17, 0.38, 'display')
   }),
-  interior_garage: room('interior_garage', ({ w, d, h, stalls = 20, bays = 4, blastDoors = 0, variant }, kit) => {
-    kit.box(0, 0.41, 0, w * 0.97, 0.18, d * 0.95, 'asphalt')
-    const cols = Math.ceil(Math.sqrt((stalls * w) / d))
-    placeCount(stalls, cols, w * 0.9, d * 0.83, (x, z, row, col) => {
-      const width = (w * 0.9) / cols,
-        depth = (d * 0.8) / Math.ceil(stalls / cols)
-      for (const sign of [-1, 1]) kit.box(x + sign * width * 0.45, 0.53, z, 0.19, 0.05, depth * 0.7, 'marking')
-      kit.box(x, 0.53, z - depth * 0.34, width * 0.88, 0.05, 0.19, 'marking')
-      if ((row + col) % 3 === 0) {
-        const car = kit.part('parked', x, 0.52, z)
-        car.parent.rotation.y = Math.PI / 2
-        car.parent.scale.setScalar(Math.min(1.3, width / 3, depth / 6))
-        vehicle(car)
-        for (const side of [-1, 1]) car.box(2.03, 1.02, side * 0.65, 0.29, 0.17, 0.55, 'lamp')
-      }
-      if (col % 4 === 0) {
-        kit.box(x, 1.7, z - depth * 0.35, 0.8, 2.4, 0.58, 'cobalt')
-        kit.box(x, 2.02, z - depth * 0.35 + 0.31, 0.44, 0.66, 0.1, 'beaconCyan')
-        kit.box(x, 2.91, z - depth * 0.35, 0.73, 0.14, 0.48, 'beaconGreen')
-      }
-    })
-    each(blastDoors, (_, pos) => kit.box(pos * w * 0.85, h * 0.26, -d * 0.47, w * 0.24, h * 0.48, 0.75, 'hazard'))
-    if (variant !== 'surface')
-      each(bays, (_, pos) => {
-        kit.box(pos * w * 0.89, h * 0.4, 0, 1.36, h * 0.8, 1.36, 'concrete')
-        kit.box(pos * w * 0.89, h * 0.8, 0, 0.53, 0.2, d * 0.32, 'lamp')
-        kit.box(pos * w * 0.89, 1.6, 0, 1.41, 1.1, 1.41, 'hazard')
-      })
-  }),
+  interior_garage: room('interior_garage', parkingGarage),
   interior_command: room('interior_command', ({ w, d, h, screens = 12, desks = 10 }, kit) => {
     kit.box(0, 0.39, d * 0.08, w * 0.94, 0.06, d * 0.76, 'carpet')
     const cols = Math.ceil(screens / 2)
@@ -358,7 +314,7 @@ export const interior = {
     animate(kit.ctx, 'telemetry', (_, time) => {
       for (const [bankId, bank] of banks) bank.parent.scale.y = 0.73 + 0.27 * Math.sin(time * 2.5 + bankId * 1.6)
     })
-    placeCount(desks, Math.ceil(desks / 3), w * 0.76, d * 0.65, (x, z) =>
+    placeCount(desks, Math.ceil(desks / 3), w * 0.76, d * 0.65, (x, z, row, col) =>
       desk(
         kit,
         x,
@@ -366,17 +322,20 @@ export const interior = {
         5.2,
         (x / w) * 0.69,
         Math.min(2.9, w * 0.118 / Math.ceil(desks / 3), d * 0.044),
+        (col + row) % 3 === 0 ? -1 : col * 3 + row,
       ),
     )
   }),
   interior_market: room('interior_market', ({ w, d, h, variant = 'stalls', rows = 4, lifts = 2 }, kit) => {
-    if (variant === 'oval-atrium' || variant === 'gallery') {
+    if (variant === 'gallery') return gallery(kit, w, h, d)
+    if (variant === 'oval-atrium') {
+      arcade(kit, w, d, h)
       for (const y of [h * 0.37, h * 0.73]) {
         kit.surface(
           56,
           1,
           (u, v) => [Math.cos(u * TAU) * w * (0.27 + 0.21 * v), y, Math.sin(u * TAU) * d * (0.27 + 0.21 * v)],
-          'ivory',
+          'concrete',
         )
         kit.surface(
           56,

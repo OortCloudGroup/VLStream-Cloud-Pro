@@ -1,9 +1,12 @@
 import * as THREE from 'three'
+import { solarPlot } from './primitives/campus.js'
 import { createMaterialLibrary } from './materials.js'
 import { buildEntity, buildProps, buildTerrainAndWater, disposeGeometry } from './primitives/index.js'
 import { buildSurroundingContext, surroundingKind } from './environment.js'
 import { createParticleEmitter } from './particleSystem.js'
-import { buildLandscaping } from './landscaping.js'
+import { buildLandscaping, parkingPlan } from './landscaping.js'
+import { resolveWorkSite } from './inspections/workSites.js'
+import { mountActivity } from './inspections/onSite.js'
 
 function openUndergroundFootprints(terrain, entities) {
   const basements = entities.filter(entity => entity.params.baseY < 0)
@@ -45,9 +48,16 @@ export function buildSceneFromTemplate(templateOrRecipe, options = {}) {
   const library = lib ?? createMaterialLibrary(themeId)
   const root = new THREE.Group(), buildings = [], animators = [], facades = []
   const ctx = { mats: library.mats, themeId, quality, sunDir, surroundingKind: surroundingKind(recipe),
+    workSite: resolveWorkSite(recipe),
+    industryId: recipe.industryId, solarPlot: solarPlot(recipe),
     enableReflectiveWater: options.enableReflectiveWater ?? (quality !== 'low' && typeof document !== 'undefined' && !lib),
     explicitParticles: Array.isArray(recipe.particles) && !recipe.additiveParticles, registerFacade: mat => facades.push(mat), addAnimator: fn => animators.push(fn) }
   const pickMaterial = new THREE.MeshBasicMaterial({ visible: false })
+  if (ctx.surroundingKind === 'studio') {
+    // Start below the lowest cut plane. A terrain cutout snapped to four-metre
+    // grid triangles leaves jagged teeth around rotated platforms and garages.
+    ctx.studioBase = Math.min(0, ...recipe.entities.map(e => e.params.baseY || 0)) - 2.1
+  }
   let disposed = false
   function dispose() {
     if (disposed) return
@@ -60,9 +70,10 @@ export function buildSceneFromTemplate(templateOrRecipe, options = {}) {
     animators.length = 0
   }
   try {
+    ctx.parking = parkingPlan(recipe, ctx.surroundingKind)
     const terrain = buildTerrainAndWater(recipe, ctx)
     root.add(terrain)
-    openUndergroundFootprints(terrain, recipe.entities)
+    if (ctx.surroundingKind !== 'studio') openUndergroundFootprints(terrain, recipe.entities)
     root.add(buildSurroundingContext(recipe, ctx))
     const landscaping = buildLandscaping(recipe, ctx)
     root.add(landscaping)
@@ -84,7 +95,7 @@ export function buildSceneFromTemplate(templateOrRecipe, options = {}) {
       }
       return model
     })
-    for (const prop of recipe.props) {
+    for (const prop of ctx.parking.props) {
       if (prop.exteriorOnly && ctx.surroundingKind === 'studio') continue
       root.add(buildProps(prop, ctx))
     }
@@ -105,7 +116,8 @@ export function buildSceneFromTemplate(templateOrRecipe, options = {}) {
       }
       buildings.push(data)
     })
-    return { root, lib: library, ctx, recipe, terrain, landscaping, models, buildings, animators, dispose }
+    const work = mountActivity(ctx, models)
+    return { root, lib: library, ctx, recipe, terrain, landscaping, models, buildings, animators, work, dispose }
   } catch (error) {
     dispose()
     throw error

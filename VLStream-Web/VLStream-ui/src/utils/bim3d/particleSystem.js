@@ -19,10 +19,11 @@ function softSprite() {
   return sprite
 }
 
-const budgets = { spillway_cascade: 850, aerator_splash: 780, fountain_jet: 230, flare_steam: 110 }
+const budgets = { spillway_cascade: 850, basin_spray: 580, aerator_splash: 780, fountain_jet: 230, flare_steam: 110 }
 export function createParticleEmitter(
   kind,
-  { x = 0, y = 0, z = 0, w = 20, d = 20, h = 20, count, color, scale = 1, flame = true },
+  { x = 0, y = 0, z = 0, w = 20, d = 20, h = 20, count, color, scale = 1, flame = true,
+    gates = kind === 'spillway_cascade' ? 5 : 4 },
   ctx,
 ) {
   if (!Object.hasOwn(budgets, kind)) throw new RangeError(`Unknown particle emitter: ${kind}`)
@@ -67,7 +68,7 @@ export function createParticleEmitter(
       vertexColors: true,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       depthWrite: false,
-      opacity: additive ? 0.9 : name === 'five sluice jets' ? 0.93 : name === 'impact mist' ? 0.67 : 0.49,
+      opacity: additive ? 0.9 : kind === 'spillway_cascade' ? 0.21 : name === 'impact mist' ? 0.67 : 0.49,
     })
     materials.add(mat)
     const points = new THREE.Points(geo, mat)
@@ -102,7 +103,7 @@ export function createParticleEmitter(
       for (let index = 0; index < rings.count; index++) {
         const phase = (index / rings.count + time * 0.38) % 1
         pose.position.set(
-          downstream ? (((index % 5) + 0.5) / 5 - 0.5) * w : ((index % 2) - 0.5) * w * 0.55,
+          downstream ? (((index % gates) + 0.5) / gates - 0.5) * w : ((index % 2) - 0.5) * w * 0.55,
           downstream ? -h + 0.08 : 0.05,
           downstream ? d * (1 + 0.9 * phase) : 0,
         )
@@ -121,14 +122,14 @@ export function createParticleEmitter(
   if (kind === 'spillway_cascade') {
     const mistCount = Math.floor(total * 0.27)
     layer(
-      'five sluice jets',
+      'sluice jets',
       total - mistCount,
-      THREE.MathUtils.clamp(h*0.34,6.5,11),
+      THREE.MathUtils.clamp(h * 0.086, 1.25, 3.4),
       color ?? '#eef8ff',
       1.48,
       false,
       (out, offset, index, phase, jitter, spread, grain) => {
-        out[offset] = (((index % 5) + 0.5) / 5 - 0.5) * w + jitter * w * (0.07 + phase * 0.05)
+        out[offset] = (((index % gates) + 0.5 + jitter * (0.65 + phase * 0.17)) / gates - 0.5) * w
         out[offset + 1] = -h * phase * phase + spread * h * 0.1
         out[offset + 2] = d * phase * (0.94 + grain * 0.12)
       },
@@ -136,17 +137,24 @@ export function createParticleEmitter(
     layer(
       'impact mist',
       mistCount,
-      THREE.MathUtils.clamp(h*0.84,14,24),
-      '#deeaf1',
+      THREE.MathUtils.clamp(h * 0.19, 3, 6),
+      '#b6d5e0',
       0.53,
       false,
       (out, offset, index, phase, jitter, spread, grain) => {
-        out[offset] = (((index % 5) + 0.5) / 5 - 0.5) * w + jitter * w * (0.08 + phase * 0.24)
-        out[offset + 1] = -h + Math.sin(phase * Math.PI) * h * (0.16 + grain * 0.32)
-        out[offset + 2] = d * (1 + spread * 0.27 + phase * 0.52)
+        const jet = ((index % gates) + 0.5 + jitter * 0.82) / gates - 0.5
+        out[offset] = jet * w * (1 - phase * 0.27)
+        out[offset + 1] = -h + Math.sin(phase * Math.PI) * h * (0.052 + grain * 0.13)
+        out[offset + 2] = d * (1 + spread * 0.19 + phase * 0.34)
       },
     )
     ripples(true)
+  } else if (kind === 'basin_spray') {
+    layer('impact mist', total, 3.1, spray, 0.97, false, (out, offset, index, phase, jitter, spread, grain) => {
+      out[offset] = ((index % gates + 0.5 + jitter * 0.87) / gates - 0.5) * w
+      out[offset + 1] = h * (4 * phase * (1 - phase) * grain - phase * phase * 0.61)
+      out[offset + 2] = d * (phase + spread * 0.74)
+    })
   } else if (kind === 'flare_steam') {
     const fire = flame ? Math.floor(total * 0.34) : 0
     layer(

@@ -3,6 +3,7 @@ import { BIM_THEMES, getBimTemplateById } from '../bimTemplateCatalog.mjs'
 import { createMaterialLibrary } from './materials.js'
 import { buildSceneFromTemplate } from './sceneBuilder.js'
 import { createWorldAtmosphere } from './environment.js'
+import { createContactLighting } from './contactLighting.js'
 import { applyLighting, configureSun, measureOverview } from './siteView.js'
 
 const WIDTH = 480, HEIGHT = 288
@@ -10,10 +11,12 @@ const keyFor = (id, theme = 'night') => `${id}:${theme}`
 const nextFrame = callback => typeof requestAnimationFrame === 'function'
   ? requestAnimationFrame(callback) : setTimeout(callback, 0)
 
-function createStage(renderer) {
+function createStage(renderer, quality) {
   const scene = new THREE.Scene(), hemi = new THREE.HemisphereLight(), sun = new THREE.DirectionalLight()
-  const sky = createWorldAtmosphere({ scene, renderer, quality: 'low' })
-  configureSun(sun, 1024)
+  const sky = createWorldAtmosphere({ scene, renderer, quality })
+  const lighting = quality === 'high' && renderer.isWebGLRenderer ? createContactLighting(renderer, scene) : null
+  if (lighting) lighting.resize(renderer.domElement.width, renderer.domElement.height)
+  configureSun(sun, quality === 'high' ? 2048 : 1024)
   if (renderer.shadowMap) {
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = THREE.PCFShadowMap
@@ -22,7 +25,11 @@ function createStage(renderer) {
   return {
     scene,
     whenReady: sky.whenReady,
-    dispose() { sky.dispose(); sun.shadow.dispose() },
+    draw(camera) {
+      if (lighting) lighting.draw(camera, 3.75)
+      else renderer.render(scene, camera)
+    },
+    dispose() { lighting?.dispose(); sky.dispose(); sun.shadow.dispose() },
     setTheme(theme, indoor) {
       const palette = BIM_THEMES[theme]
       sky.setTheme(theme)
@@ -45,7 +52,9 @@ function heroCamera(site) {
 
 export function createThumbnailRenderer({ createRenderer = options => new THREE.WebGLRenderer(options),
   buildScene = buildSceneFromTemplate, createMaterialLib = createMaterialLibrary,
-  getTemplate = getBimTemplateById, scheduleNext = nextFrame, now = Date.now } = {}) {
+  getTemplate = getBimTemplateById, scheduleNext = nextFrame, now = Date.now, scale = 1 } = {}) {
+  // The website exports larger stills offline. Keep the in-app picker at 480 × 288.
+  const quality = scale > 1 ? 'high' : 'low'
   const cache = new Map(), libraries = new Map(), pending = new Map(), queue = []
   let renderer = null, stage = null, unavailable = false, scheduled = false
 
@@ -63,9 +72,9 @@ export function createThumbnailRenderer({ createRenderer = options => new THREE.
     if (unavailable || renderer) return !!renderer
     try {
       renderer = createRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: 'low-power' })
-      renderer.setPixelRatio?.(1); renderer.setSize(WIDTH, HEIGHT, false)
+      renderer.setPixelRatio?.(1); renderer.setSize(WIDTH * scale, HEIGHT * scale, false)
       renderer.toneMapping = THREE.ACESFilmicToneMapping
-      stage = createStage(renderer)
+      stage = createStage(renderer, quality)
       renderer.domElement.addEventListener?.('webglcontextlost', onLoss)
       return true
     } catch { unavailable = true; release(); return false }
@@ -78,15 +87,16 @@ export function createThumbnailRenderer({ createRenderer = options => new THREE.
     const sunDir = stage.setTheme(theme, template.recipe?.mode === 'cutaway')
     const { scene } = stage
     const lib = libraries.get(theme)
-    const site = buildScene(template, { themeId: theme, quality: 'low', lib, sunDir })
+    const site = buildScene(template, { themeId: theme, quality, lib, sunDir })
     function draw() {
       if (pending.get(job.key) !== job || scene !== stage?.scene) return null
       scene.add(site.root)
-      for (const animate of site.animators ?? []) animate(0.2, 0.2)
       scene.updateMatrixWorld(true)
-      renderer.render(scene, heroCamera(site))
+      const camera = heroCamera(site)
+      for (const animate of site.animators ?? []) animate(0.2, 0.2, camera)
+      stage.draw(camera)
       if (renderer.getContext?.().isContextLost?.()) return null
-      const canvas = renderer.domElement, webp = canvas.toDataURL('image/webp', 0.91)
+      const canvas = renderer.domElement, webp = canvas.toDataURL('image/webp', scale > 1 ? 0.85 : 0.91)
       return webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/png')
     }
     function releaseSite() {

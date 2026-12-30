@@ -1,11 +1,11 @@
 import * as THREE from 'three'
 import { animate, each, TAU } from './core.js'
-import { PondMesh } from './pondMesh.js'
+import { DetailMesh } from './detailMesh.js'
 
 function mittenCrab() {
   // Dorsal shell, two alternating sets of walking legs, and the two chelae.
   // Local +Z points towards the eyes. The crab walks sideways along X.
-  const shell = new PondMesh(), legs = [new PondMesh(), new PondMesh()], claws = new PondMesh()
+  const shell = new DetailMesh(), legs = [new DetailMesh(), new DetailMesh()], claws = new DetailMesh()
   const jade = '#323622', rim = '#c59d57', umber = '#664621', tip = '#dfc98d'
   shell.profile(jade, [
     [0.048, 0, 0], [0.061, 0.123, 0.092], [0.094, 0.166, 0.126], [0.113, 0.171, 0.138],
@@ -52,8 +52,22 @@ function mittenCrab() {
   return [shell, ...legs, claws]
 }
 
-// One set of four instance buffers for the entire farm, independent of how
-// many ponds it has. The floor and the animals share the same local origin.
+// One inexpensive silhouette per animal beyond the detailed shell range.
+// Retain the moving colony in the overview without drawing the full rig.
+function distantCrab() {
+  const mesh = new DetailMesh()
+  mesh.oval('#49472b', [0, 0.106, 0], [0.184, 0.063, 0.151], 0, 0, 7)
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      const z = 0.095 - i * 0.062
+      mesh.span('#715734', [side * 0.11, 0.098, z], [side * 0.39, 0.043, z * 2.4], 0.03, 0.013, 4)
+    }
+    mesh.oval('#976538', [side * 0.17, 0.096, 0.166], [0.053, 0.055, 0.107], 0, 0.43 * side, 5)
+  }
+  return mesh.geometry()
+}
+
+// The floor and the animals share the same local origin across all ponds.
 export function stockShoals(kit, sites, reeds) {
   if (!sites.length) return
   const animals = []
@@ -109,22 +123,32 @@ export function stockShoals(kit, sites, reeds) {
   shadows.name = 'crab contact shadows'
   shadows.renderOrder = -1
   kit.parent.add(shadows)
+  const distant = new THREE.InstancedMesh(distantCrab(), kit.mats.wetShell, animals.length)
+  distant.name = 'distant crabs'
+  distant.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  distant.frustumCulled = false
+  kit.parent.add(distant)
   const eye = new THREE.Vector3()
   const draws = [...parts, shadows]
   const move = (_, time, camera) => {
     // Keep distant shoals out of the shadow and reflection passes too.
     // The packed index can change, the phase belongs to the individual.
     if (camera) kit.parent.worldToLocal(eye.copy(camera.position))
-    let count = 0
+    let count = 0, far = 0
     animals.forEach(({ x, y, z, scale, yaw }, i) => {
-      if (camera && (x - eye.x) ** 2 + (z - eye.z) ** 2 + (y - eye.y) ** 2 > 86 ** 2) return
+      const distance = camera ? Math.hypot(x - eye.x, z - eye.z, y - eye.y) : 0
       const phase = i * 7.9 + time * (0.45 + (i % 3) * 0.06)
       const walk = Math.tanh(1.65 * Math.sin(phase)), stride = Math.sin(17 * walk)
       const slide = 0.178 * walk
-      pose.scale.setScalar(scale)
+      const size = scale * (1 + 0.62 * THREE.MathUtils.smoothstep(distance, 32, 150))
+      pose.scale.set(size, scale, size)
       pose.position.set(x + Math.cos(yaw) * slide, y + 0.012, z - Math.sin(yaw) * slide)
       pose.rotation.set(0, yaw, 0)
       pose.updateMatrix()
+      if (distance > 86) {
+        distant.setMatrixAt(far++, pose.matrix)
+        return
+      }
       shadows.setMatrixAt(count, pose.matrix)
       for (let piece = 0; piece < parts.length; piece++) {
         const step = piece === 1 ? stride : piece === 2 ? -stride : 0
@@ -136,6 +160,8 @@ export function stockShoals(kit, sites, reeds) {
       }
       count++
     })
+    distant.count = far
+    if (far) distant.instanceMatrix.needsUpdate = true
     for (const part of draws) {
       part.count = count
       if (count) part.instanceMatrix.needsUpdate = true

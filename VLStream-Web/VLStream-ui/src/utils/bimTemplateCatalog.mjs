@@ -24,7 +24,7 @@ export const BIM_THEMES = {
   night: {
     id: 'night',
     skyTop: '#081830', skyHorizon: '#1e4273', fogColor: '#182f51', fogDensity: 0.00079, sunElevation: 32,
-    hemiIntensity: 0.84, sunIntensity: 1.66, sunColor: '#89baff', envIntensity: 0.72, exposure: 1.21, bloomStrength: 0.22, bloomThreshold: 1.1, wireframe: false,
+    hemiIntensity: 1.04, sunIntensity: 2.05, sunColor: '#8dbaff', envIntensity: 0.87, exposure: 1.27, bloomStrength: 0.22, bloomThreshold: 1.1, wireframe: false,
     label: '暗夜数字孪生',
     bg: 'radial-gradient(circle at 30% 20%, #102446 0%, #070e1d 65%, #040812 100%)',
     gridStroke: 'rgba(56, 189, 248, 0.12)',

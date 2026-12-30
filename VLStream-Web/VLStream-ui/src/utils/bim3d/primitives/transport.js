@@ -2,18 +2,16 @@ import * as THREE from 'three'
 import { definePrimitive, each, TAU, animate } from './core.js'
 import { arcCover, frameHall } from './industrial.js'
 import { vehicle, aircraft } from './props.js'
+import { tunnelApproach } from './portals.js'
+import { spiralGarage } from './garages.js'
+import { depotFan, passengerTrain } from './railways.js'
 
-function rails(kit, width, depth) {
-  kit.box(0, 0.2, 0, width, 0.4, depth, 'plinth')
-  each(Math.ceil(width / 2), (_, position) => kit.box(position * width, 0.49, 0, 0.42, 0.22, depth * 0.8, 'wood'))
-  for (const side of [-1, 1]) kit.box(0, 0.68, side * depth * 0.25, width, 0.23, 0.23, 'metal')
-}
 export const transport = {
   station_arch_roof: definePrimitive(
     'station_arch_roof',
-    ({ w, d, h }, kit, roof, inside) => {
+    ({ w, d, h, workBay }, kit, roof, inside) => {
       frameHall(kit, w, d * 0.77, h * 0.47, 10, 'ivory')
-      arcCover(roof, w, d * 0.81, h * 0.47, h * 0.53, 12, 'glassRoof')
+      arcCover(roof, w, d * 0.81, h * 0.47, h * 0.53, 12, 'glassRoof', !!workBay)
       for (const side of [-1, 1]) {
         roof.box(0, h * 0.34, side * d * 0.43, w * 0.95, 0.5, d * 0.15, 'metal')
         each(9, (_, pos) => kit.cyl(pos * w, h * 0.17, side * d * 0.47, 0.4, 0.55, h * 0.34, 'steel'))
@@ -24,7 +22,7 @@ export const transport = {
   ),
   airport_terminal: definePrimitive(
     'airport_terminal',
-    ({ w, d, h, gates = 5, jetBridges = 5, aircraft: planes = 0 }, kit, roof, inside) => {
+    ({ w, d, h, gates = 5, jetBridges = 5, aircraft: planes = 0, stands }, kit, roof, inside) => {
       kit.box(0, 0.3, 0, w, 0.6, d, 'asphalt')
       const head = roof.part('headhouse', 0, 0, -d * 0.23)
       head.box(0, h * 0.42, 0, w * 0.9, h * 0.8, d * 0.37, kit.facade(w, h * 0.8))
@@ -35,17 +33,53 @@ export const transport = {
         finger.box(0, h * 0.28, d * 0.09, w / (gates * 2.5), h * 0.48, d * 0.46, kit.facade(d * 0.46, h * 0.48))
         finger.box(0, h * 0.53, d * 0.09, w / (gates * 2.35), 0.55, d * 0.48, 'ivory')
       })
-      each(jetBridges, (_, pos) => {
-        const bay = roof.part('telescopic bridge', pos * w * 0.94, h * 0.26, d * 0.3)
-        bay.parent.rotation.y = 0.48
-        bay.box(0, 0, 0, 2.2, 2, d * 0.18, 'corrugated')
-        bay.cyl(0, -h * 0.13, d * 0.08, 0.43, 0.43, h * 0.26, 'steel')
-        bay.box(0, 0, d * 0.1, 2.8, 2.4, 2, 'dark')
+      // Follow the independent stand plan where the site already provides
+      // aircraft. Otherwise use the requested number of bays on the apron.
+      const remote = !!stands?.length
+      const layout = remote ? stands : Array.from({ length: planes }, (_, i) =>
+        ({ x: ((i + 0.5) / planes - 0.5) * w * 0.94, z: d * 0.56 }))
+      kit.box(0, 0.06, d * 0.597, w * 1.03, 0.69, d * 0.448, 'plinth')
+      kit.box(0, 0.24, d * 0.749, w * 1.035, 0.44, 11, 'asphalt')
+      kit.box(0, 0.482, d * 0.749, w * 1.035, 0.055, 0.28, 'gas')
+      for (const s of [-1, 1]) {
+        kit.box(s * w * 0.494, 0.25, d * 0.859, 9.6, 0.47, d * 0.337, 'asphalt')
+        kit.box(s * w * 0.494, 0.502, d * 0.859, 0.28, 0.04, d * 0.337, 'gas')
+        each(6, (_, t) => {
+          kit.box(s * w * 0.473, 0.52, d * 0.857 + t * d * 0.262, 0.41, 0.21, 0.48, 'beaconCyan')
+        })
+      }
+      each(jetBridges, (i, pos) => {
+        const dock = layout[i], x = pos * w * 0.85, z = d * 0.266
+        const dx = dock ? dock.x - 1.63 - x : 3.7, dz = dock ? dock.z - 9.3 - z : d * 0.15
+        const distance = Math.hypot(dx, dz)
+        const bay = roof.part('telescopic bridge', x, 0, z)
+        bay.parent.rotation.y = Math.atan2(dx, dz)
+        bay.box(0, 4.31, distance / 2, 2.51, 2.37, distance, 'corrugated')
+        bay.box(0, 4.44, distance / 2, 2.58, 0.95, distance, 'dark')
+        bay.cyl(0, 2.39, distance * 0.76, 0.43, 0.43, 4.4, 'steel')
+        bay.box(0, 4.22, distance, 2.8, 2.4, 2, 'metal')
       })
-      each(planes, (_, pos) => {
-        const plane = kit.part('parked aircraft', pos * w * 0.94, 0, d * 0.42)
-        plane.parent.rotation.y = Math.PI / 2
-        aircraft(plane)
+      layout.forEach(({ x, z }, i) => {
+        if (!remote) {
+          const plane = kit.part('parked aircraft', x, 0.42, z)
+          plane.parent.rotation.y = Math.PI / 2
+          plane.parent.scale.setScalar(Math.min(2.23, w * 0.054 / planes))
+          aircraft(plane)
+        }
+        kit.box(x, 0.619, z - 1.5, 0.25, 0.045, 28.5, 'gas')
+        for (const side of [-1, 1]) {
+          kit.box(x + side * 16.18, 0.616, z, 0.2, 0.04, 26, 'marking')
+          kit.box(x + side * 12, 0.616, z + 12.9, 8.54, 0.04, 0.21, 'marking')
+        }
+        const service = kit.part('luggage train', x + 7.51, 0.67, z - 10)
+        vehicle(service, 'cars', 'gas')
+        each(3, j => {
+          const px = 4.23 + j * 3.16
+          service.box(px, 0.51, 0, 2.7, 0.33, 1.86, 'metal')
+          service.box(px, 1.12, 0, 2.36, 1.14, 1.63, j === i ? 'orange' : 'ivory')
+          service.rod([px - 1.74, 0.45, 0], [px - 1.06, 0.45, 0], 0.09, 'steel')
+          for (const s of [-1,1]) service.cyl(px, 0.34, s * 0.83, 0.33, 0.33, 0.22, 'dark').rotation.x = Math.PI / 2
+        })
       })
       each(gates, (_, pos) => inside.box(pos * w * 0.8, 1, -d * 0.23, (w / gates) * 0.54, 2, 3, 'wood'))
     },
@@ -81,28 +115,7 @@ export const transport = {
       )
     }
   }),
-  rail_track_train: definePrimitive('rail_track_train', ({ w, d, h }, kit) => {
-    rails(kit, w, d * 0.8)
-    const train = kit.moving('commuter consist')
-    each(4, (index, pos) => {
-      const length = w * 0.134,
-        x = pos * w * 0.56
-      train.box(x, h * 0.45 + 0.75, 0, length, h * 0.57, d * 0.44, 'ivory')
-      train.box(x, h * 0.59 + 0.75, 0, length * 0.96, h * 0.23, d * 0.452, 'dark')
-      each(6, (_, frac) =>
-        train.box(x + frac * length, h * 0.61 + 0.75, 0, length * 0.035, h * 0.24, d * 0.46, 'ivory'),
-      )
-      train.box(x, h * 0.29 + 0.75, 0, length, 0.24, d * 0.46, 'cobalt')
-      if (index === 0 || index === 3) {
-        const sign = index ? 1 : -1
-        train.oval(x + sign * length * 0.48, h * 0.44 + 0.75, 0, length * 0.2, h * 0.29, d * 0.22, 'chalk')
-        train.oval(x + sign * length * 0.51, h * 0.55 + 0.75, 0, length * 0.1, h * 0.15, d * 0.21, 'dark')
-      }
-    })
-    animate(kit.ctx, 'train', (_, time) => {
-      train.parent.position.x = Math.sin(time * 0.21) * w * 0.19
-    })
-  }),
+  rail_track_train: definePrimitive('rail_track_train', passengerTrain),
   port_gantry_quay: definePrimitive('port_gantry_quay', ({ w, d, h }, kit) => {
     kit.box(0, 1, 0, w, 2, d, 'concrete')
     const halfSpan = w * 0.18, beamY = h * 0.71, mastZ = d * 0.12, seaward = d * 0.92, landside = -d * 0.44
@@ -167,7 +180,10 @@ export const transport = {
     }
     shape.closePath()
     const geo = new THREE.ExtrudeGeometry(shape, { depth: d * 0.86, bevelEnabled: false, curveSegments: 16 })
-    kit.mesh(geo, 'earth', 0, 0, -d * 0.43)
+    const uv = geo.attributes.uv
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 15, uv.getY(i) / 15)
+    kit.mesh(geo, 'rock', 0, 0, -d * 0.43)
+    tunnelApproach(kit, { w, d, h, wall, r })
     for (const sign of [-1, 1]) {
       const center = sign * w * 0.22
       kit.box(center, 0.15, 0, r * 1.95, 0.3, d, 'asphalt')
@@ -186,60 +202,33 @@ export const transport = {
       for (const side of [-1, 1]) kit.box(center + side * r * 0.83, 0.38, 0, 0.2, 0.15, d, 'lamp')
     }
   }),
-  spiral_garage: definePrimitive(
-    'spiral_garage',
-    ({ w, d, h, turns = 4 }, kit, roof, inside) => {
-      const cx = w * 0.24,
-        rx = w * 0.215,
-        rz = d * 0.46
-      for (let level = 0; level <= turns; level++) {
-        const y = (h * level) / turns
-        kit.box(-w * 0.22, y + 0.22, 0, w * 0.53, 0.44, d * 0.9, 'concrete')
-        if (level < turns) {
-          const car = inside.part('parked car', -w * 0.23, y + 0.47, d * 0.22)
-          vehicle(car)
-          for (const sign of [-1, 1])
-            kit.box(-w * 0.45, y + (h / turns) * 0.5, sign * d * 0.37, 0.75, h / turns, 0.72, 'steel')
-        }
-      }
-      inside.parent.visible = true
-      const point = (u, v) => [
-        cx + rx * (0.6 + v * 0.4) * Math.cos(u * TAU * turns),
-        0.36 + u * h,
-        rz * (0.6 + v * 0.4) * Math.sin(u * TAU * turns),
-      ]
-      kit.surface(turns * 32, 1, point, 'asphalt')
-      kit.surface(
-        turns * 32,
-        1,
-        (u, v) => {
-          const [x, y, z] = point(u, 1)
-          return [x, y + v * 0.8, z]
-        },
-        'concrete',
-      )
-      kit.surface(turns * 32, 1, (u, v) => point(u, 0.42 + 0.035 * v), 'gas')
-    },
-    { building: true },
-  ),
-  rail_depot_fan: definePrimitive('rail_depot_fan', ({ w, d, h, tracks = 7 }, kit) => {
-    const radius = Math.min(w * 0.8, d * 0.92)
-    each(tracks, (index, pos) => {
-      const spur = kit.part('radial siding', -w * 0.41, 0, 0)
-      spur.parent.rotation.y = -pos * 1.1
-      const bed = spur.part('siding', radius * 0.5, 0, 0)
-      rails(bed, radius, 3.6)
-      if (index % 2 === 0) {
-        bed.box(radius * 0.28, h * 0.41, 0, radius * 0.18, h * 0.82, 5, 'corrugated')
-        bed.gable(radius * 0.28, h * 0.82, 0, radius * 0.2, 6, h * 0.18)
-      }
-    })
-    kit.cyl(-w * 0.41, 0.41, 0, d * 0.083, d * 0.083, 0.82, 'steel', 32)
-    kit.box(-w * 0.41, 0.95, 0, d * 0.16, 0.28, 2.8, 'wood')
-  }),
+  spiral_garage: definePrimitive('spiral_garage', spiralGarage, { building: true }),
+  rail_depot_fan: definePrimitive('rail_depot_fan', depotFan),
   toll_canopy: definePrimitive('toll_canopy', ({ w, d, h, lanes, chargers, pumps, bays, variant }, kit) => {
     const count = lanes || chargers || pumps || bays || 4
     kit.box(0, 0.12, 0, w, 0.24, d, 'asphalt')
+    if (kit.ctx.industryId === 'healthcare') {
+      // An open drive-through canopy, clear of stretchers and ambulances.
+      kit.box(0, 0.21, -d * 0.344, w, 0.44, d * 0.32, 'granite')
+      kit.box(0, h * 0.91, -d * 0.152, w, 0.42, d * 0.93, 'ivory')
+      kit.box(0, h * 0.9, d * 0.311, w, 0.97, 0.27, 'fire')
+      kit.box(0, h * 0.82, d * 0.312, w, 0.12, 0.29, 'lamp')
+      each(8, (i, f) => {
+        const x = f * w
+        kit.box(x, h * 0.95, -d * 0.153, w * 0.116, 0.25, d * 0.75, 'glassRoof')
+        kit.box(x, h * 0.93, -d * 0.153, 0.25, 0.57, d * 0.93, 'metal')
+        kit.cyl(x, h * 0.45, -d * 0.31, 0.29, 0.42, h * 0.89, 'metal')
+        kit.rod([x, h * 0.58, -d * 0.31], [x, h * 0.92, d * 0.216], 0.2, 'steel')
+        if (i % 2 === 0) kit.box(x, 0.305, d * 0.405, 6.42, 0.09, 2.11, 'hazard')
+        kit.box(x, h * 0.87, 0, w * 0.094, 0.19, 0.27, 'lamp')
+      })
+      for (const x of [-w * 0.396, w * 0.396]) {
+        kit.box(x, h * 0.97, d * 0.19, 4.14, 4.14, 0.54, 'ivory')
+        kit.box(x, h * 0.97, d * 0.19 + 0.31, 3.04, 1, 0.29, 'beaconRed')
+        kit.box(x, h * 0.97, d * 0.19 + 0.31, 1, 3.04, 0.29, 'beaconRed')
+      }
+      return
+    }
     each(count, (_, frac) => {
       const x = frac * w
       kit.box(x, 0.43, chargers ? -d * 0.05 : 0, (w / count) * 0.33, 0.64, d * (chargers ? 0.58 : 0.83), 'ivory')

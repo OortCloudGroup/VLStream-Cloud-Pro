@@ -1,10 +1,57 @@
 import { definePrimitive, each, grid, animate, TAU } from './core.js'
+import { occupant } from './occupants.js'
+import { vehicle } from './props.js'
+import { sluiceFlow } from './spillway.js'
 
-export function panelField(kit, { w, d, h, rows = 4, columns = Math.max(3, Math.round(w / 9)), tilt = 22 }) {
+function chargingCanopy(kit, params) {
+  const { w, d, h } = params, lanes = Math.max(2, Math.floor(w / 12.8))
+  kit.box(0, 0.061, 0, w, 0.291, d, 'yard')
+  for (const s of [-1, 1]) {
+    const row = kit.part('photovoltaic carport', 0, 0.221, s * d * 0.239)
+    row.parent.rotation.y = s === 1 ? 0 : Math.PI
+    const depth = d * 0.291, height = h * 0.615
+    row.box(0, height, 0, w * 0.94, 0.469, depth, 'metal')
+    row.box(0, height, depth / 2, w * 0.941, 0.671, 0.5, '#247c92')
+    grid(3, lanes * 2, w * 0.934, depth * 0.989, (x, z) => {
+      row.box(x, height + 0.428, z, w * 0.451 / lanes, 0.197, depth * 0.316, 'solarPanel').rotation.x = 0.071
+    })
+    each(lanes, (i, f) => {
+      const x = w * 0.938 * f, span = w * 0.844 / lanes
+      row.box(x, 0.046, d * 0.058, span, 0.086, d * 0.344, '#317975')
+      row.box(x, 0.108, d * 0.208, span * 0.935, 0.055, 0.287, 'marking')
+      for (const side of [-1, 1]) row.box(x + side * span * 0.47, 0.114, d * 0.058, 0.231, 0.058, d * 0.306, 'marking')
+      row.box(x - span / 2, height / 2, -depth * 0.34, 0.449, height, 0.471, 'metal')
+      row.box(x - span / 2, 1.26, -depth * 0.34, 0.784, 2.518, 0.792, 'hazard')
+      row.box(x + span * 0.34, 2.126, -3.66, 1.892, 4.26, 1.503, 'ivory')
+      row.box(x + span * 0.34, 2.639, -2.88, 1.419, 1.496, 0.099, 'display')
+      row.box(x + span * 0.34, 4.25, -3.66, 1.951, 0.216, 1.531, 'beaconGreen')
+      row.box(x, height - 0.28, depth * 0.229, 4.66, 0.158, 0.582, 'lamp')
+      if ((i + s) % 3 === 0) return
+      const car = row.part('charging car', x - 0.417, 0.094, s > 0 ? depth * 0.341 : depth * 0.188)
+      car.parent.rotation.y = -Math.PI / 2
+      car.parent.scale.setScalar(1.891)
+      vehicle(car, 'cars', ['ivory', '#2c4957', '#5a7b9b', '#945553'][i % 4])
+      const plug = [x + 1.491, 1.694, car.parent.position.z - 2.77]
+      const loop = [x + 3.319, 0.294, plug[2] - 1.716]
+      row.rod([x + span * 0.29, 2.166, -2.872], loop, 0.103, 'ink')
+      row.rod(loop, plug, 0.109, 'ink')
+      if (i === 0) occupant(row, x + 2.962, 0.096, car.parent.position.z, -1.862, 1.917, 'technician')
+    })
+  }
+}
+
+function serviceRail(kit, x, y, z, run) {
+  const sections = Math.max(1, Math.round(run / 4.7))
+  for (let i = 0; i <= sections; i++) kit.box(x + run * (i / sections - 0.5), y + 0.933, z, 0.161, 1.984, 0.171, 'metal')
+  for (const rise of [0.994, 1.949]) kit.box(x, y + rise, z, run, 0.174, 0.171, rise > 1 ? 'gas' : 'metal')
+}
+
+export function panelField(kit, { w, d, h, rows = 4, columns = Math.max(3, Math.round(w / 9)), tilt = 22, workBay }) {
   const width = (w / columns) * 0.94,
     depth = (d / rows) * 0.8,
     angle = (tilt * Math.PI) / 180
   grid(rows, columns, w, d, (x, z) => {
+    if (workBay?.entry.action === 'array' && Math.abs(x - workBay.x - 10) < 17 && z > -1) return
     const upright = Math.max(h * 0.55, depth * Math.sin(angle) * 0.57)
     kit.box(x, upright / 2, z, 0.42, upright, 0.46, 'metal')
     kit.rod([x, upright * 0.48, z], [x, upright + depth * 0.22 * Math.sin(angle), z - depth * 0.36], 0.19, 'steel')
@@ -22,27 +69,34 @@ function cells(kit, { w, d, h, cells: count = 4 }, fn) {
   const cols = Math.ceil(count / 2),
     rows = Math.ceil(count / cols)
   kit.box(0, 0.15, 0, w, 0.3, d, 'plinth')
+  for (const s of [-1, 1]) {
+    kit.box(s * w * 0.491, h * 0.473, 0, 1.973, h * 0.911, d, 'damConcrete')
+    kit.box(0, h * 0.442, s * d * 0.481, w, h * 0.875, 1.492, 'damConcrete')
+    kit.box(s * w * 0.491, h * 0.953, 0, 2.113, 0.313, d, 'rackGrille')
+    const edge = kit.part('side service path', s * w * 0.498, h * 0.947, 0)
+    edge.parent.rotation.y = Math.PI / 2
+    serviceRail(edge, 0, 0, 0, d * 0.971)
+  }
   grid(rows, cols, w, d, (x, z, row, col) => {
     if (row * cols + col >= count) return
     const width = w / cols,
       depth = d / rows
     kit.water(x, h * 0.66, z, width * 0.91, depth * 0.85)
     for (const side of [-1, 1]) {
-      kit.box(x, h * 0.45, z + side * depth * 0.46, width, h * 0.9, 0.7, 'concrete')
-      kit.box(x + side * width * 0.47, h * 0.45, z, 0.7, h * 0.9, depth, 'concrete')
+      kit.box(x, h * 0.45, z + side * depth * 0.46, width, h * 0.9, 0.7, 'damConcrete')
+      kit.box(x + side * width * 0.47, h * 0.45, z, 0.7, h * 0.9, depth, 'damConcrete')
     }
     kit.box(x, h * 0.9, z + depth * 0.43, width, 0.38, 1.5, 'metal')
-    kit.rod(
-      [x - width * 0.49, h * 0.98, z + depth * 0.44],
-      [x + width * 0.49, h * 0.98, z + depth * 0.44],
-      0.14,
-      'gas',
-    )
+    serviceRail(kit, x, h * 0.9, z + depth * 0.449, width * 0.939)
+    kit.box(x - width * 0.332, h * 0.91 + 0.821, z + depth * 0.427, 1.472, 1.56, 0.94, 'ivory')
+    kit.box(x - width * 0.332, h * 0.91 + 0.934, z + depth * 0.427 + 0.486, 0.993, 0.523, 0.064, 'display')
+    if (!col && !row) occupant(kit, x, h * 0.9 + 0.21, z + depth * 0.428, -2.618, 1.492, 'technician')
     fn(x, z, width, depth)
   })
 }
 export const energy = {
-  solar_array: definePrimitive('solar_array', (params, kit) => panelField(kit, params)),
+  solar_array: definePrimitive('solar_array', (params, kit) =>
+    kit.ctx.industryId === 'gas-station' ? chargingCanopy(kit, params) : panelField(kit, params)),
   wind_turbine: definePrimitive('wind_turbine', ({ w, d, h, ridgeLift = 0 }, kit) => {
     if (ridgeLift) { kit=kit.part('ridge foundation',0,ridgeLift,0); h-=ridgeLift }
     const radius = Math.min(w * 0.49, h * 0.3),
@@ -156,12 +210,23 @@ export const energy = {
   ),
   circular_clarifier: definePrimitive('circular_clarifier', ({ w, d, h }, kit) => {
     const r = Math.min(w, d) * 0.48
-    kit.cyl(0, h * 0.23, 0, r, r * 0.96, h * 0.46, 'concrete', 64)
+    kit.cyl(0, h * 0.23, 0, r, r * 0.96, h * 0.46, 'damConcrete', 64)
     kit.water(0, h * 0.5, 0, r * 1.93, r * 1.93, true)
     kit.ring(0, h * 0.53, 0, r, r, h * 0.09, 'ivory')
     kit.ring(0, h * 0.53, 0, r * 0.9, r * 0.9, 0.32, 'metal')
+    for (const dy of [0.94, 1.892]) kit.ring(0, h * 0.621 + dy, 0, r * 0.999, r * 0.999, 0.123, dy > 1 ? 'gas' : 'metal')
+    each(42, (_, f) => kit.cyl(Math.cos(f * TAU) * r, h * 0.612 + 0.922, Math.sin(f * TAU) * r, 0.102, 0.107, 2.11, 'metal', 8))
+    kit.box(0, h * 0.581, r * 1.073, 4.74, 0.52, r * 0.279, 'rackGrille')
+    for (const s of [-1, 1]) {
+      kit.rod([s * 2.096, 0.01, r * 1.38], [s * 2.096, h * 0.598, r * 1.179], 0.223, 'metal')
+      kit.rod([s * 2.096, 1.988, r * 1.38], [s * 2.096, h * 0.598 + 1.977, r * 1.179], 0.166, 'gas')
+    }
+    each(10, (i) => kit.box(0, h * 0.06 * (i + 1), r * (1.38 - 0.02 * i), 4.246, 0.277, r * 0.023, 'metal'))
     const bridge = kit.moving('radial scraper', 0, h * 0.62, 0)
     bridge.box(r * 0.46, 0, 0, r * 0.94, 0.45, 1.7, 'metal')
+    bridge.box(r * 0.933, 0.937, 0, 2.97, 1.647, 2.33, 'cobalt')
+    bridge.box(r * 0.933, 1.907, 0, 3.171, 0.285, 2.463, 'ivory')
+    serviceRail(bridge, r * 0.49, 0.211, -0.768, r * 0.866)
     bridge.truss([0, 0.1, 0.8], [r, 0.1, 0.8], h * 0.22, 10, 'gas')
     kit.cyl(0, h * 0.53, 0, r * 0.075, r * 0.09, h * 0.7, 'steel')
     animate(kit.ctx, 'sludge-bridge', (_, time) => {
@@ -211,7 +276,7 @@ export const energy = {
     kit = kit.part('cross-river gates'); kit.parent.rotation.y = -Math.PI / 2
     kit.box(0,crest/2,lip-d*0.11,w,crest,d*0.22,'damConcrete')
     const chute = (fraction) => crest*(1-fraction*fraction)
-    kit.emitter('spillway_cascade', { y: crest+0.45, z: lip, w, d:run, h:crest+0.39 })
+    sluiceFlow(kit, gates, w, lip, run, crest)
     each(gates + 1, (index) => {
       const x = (index / gates - 0.5) * (w-bay*0.14)
       kit.box(x,h*0.405,lip,bay*0.15,h*0.81,d*0.50,'damConcrete')
@@ -221,10 +286,8 @@ export const energy = {
     each(gates, (_, frac) => {
       const center=frac*w
       kit.surface(1,20,(u,v)=>[center+(u-0.5)*bay,chute(v),lip+run*v],'damConcrete')
-      kit.surface(4,22,(u,v)=>[center+(u-0.5)*bay*(0.63+v*0.14),chute(v)+0.22+0.12*Math.sin(u*19+v*27),lip+run*v],'whitewater')
       for(const side of [-1,1]) kit.surface(16,1,(u,v)=>[center+side*bay*0.49,chute(u)*v,lip+run*u],'damConcrete')
       kit.box(center,h*0.73,lip-d*0.06,bay*0.80,h*0.075,0.85,'steel')
-      kit.surface(1,12,(u,v)=>[center+(u-0.5)*bay*0.64,chute(v)+0.48,lip+run*v],'streetPool')
       for(let step=0;step<5;step++) kit.box(center,0.1,lip+run+step*0.75,bay*0.96,0.55-step*0.09,0.8,'damConcrete')
     })
     const deck=h*0.82
