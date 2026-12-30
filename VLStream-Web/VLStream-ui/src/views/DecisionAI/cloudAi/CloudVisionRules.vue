@@ -8,7 +8,6 @@
         <div data-i18n-ignore>{{ row.prompt }}</div>
         <small><span data-i18n-ignore>{{ row.modelName }}</span> · {{ $tp(inputLabel(row)) }}</small>
         <small class="policy">{{ policy(row) }}</small>
-        <small v-if="delay(row)" class="delay">{{ delay(row) }}</small>
       </div>
     </template>
     <div v-else-if="rows.length || showEmpty" class="rule-card rule-card--vision">
@@ -47,7 +46,6 @@
         <el-table-column :label="$tp('状态')" min-width="175">
           <template #default="{ row }">
             <el-tag size="small" :type="row.state === 'RUNNING' ? 'success' : row.state === 'ERROR' ? 'danger' : 'info'">{{ $tp(states[row.state]) }}</el-tag>
-            <small v-if="delay(row)" class="delay">{{ delay(row) }}</small>
             <small v-if="row.message" data-i18n-ignore>{{ row.message }}</small>
             <small v-if="row.lastCheck">{{ new Date(Number(row.lastCheck)).toLocaleString() }}</small>
           </template>
@@ -96,7 +94,7 @@ const emit = defineEmits(['summary', 'evidence'])
 const preview = ref(null)
 
 const rows = ref([]), editing = ref(null), busy = ref(false), error = ref('')
-const states = { DISABLED: '已停用', QUEUED: '排队中', CONNECTING: '正在连接视频源', RUNNING: '检测中',
+const states = { DISABLED: '已停用', QUEUED: '待启动', CONNECTING: '正在连接视频源', RUNNING: '检测中',
   UNCERTAIN: '证据不足', ERROR: '异常，等待重试', STOPPING: '停止中' }
 let timer, sequence = 0
 const identity = authManager.getIdentitySnapshot()
@@ -107,13 +105,6 @@ function policy(row) {
   if (row.inputMode !== 'FRAMES') return threshold
   const cadence = row.targetIntervalMs > 0 ? t('目标间隔 {seconds} 秒', { seconds: row.targetIntervalMs / 1000 }) : t('自动送检')
   return threshold + ' · ' + cadence
-}
-function delay(row) {
-  if (!row.enabled) return ''
-  const notices = []
-  if (Number(row.delaySeconds) >= 3) notices.push(t('分析延迟约 {seconds} 秒', { seconds: row.delaySeconds }))
-  if (Number(row.missedWindows) > 0) notices.push(t('积压超限，{count} 段未分析', { count: row.missedWindows }))
-  return notices.join(' · ')
 }
 function notifySummary() {
   emit('summary', { total: rows.value.length, running: runningCount.value })
@@ -269,7 +260,6 @@ defineExpose({ load })
   color: #1f2329;
 }
 .square-rule .policy { display: block; }
-small.delay { display: block; color: var(--el-color-warning-dark-2); }
 small { color: var(--el-text-color-secondary); font-size: 12px; }
 .el-table small { display: block; line-height: 1.5; margin-top: 4px; }
 .vision-rules :deep(.el-table__body .cell:has(>small)) { display: block; }

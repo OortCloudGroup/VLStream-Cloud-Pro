@@ -49,8 +49,6 @@ export const visionEnglish = {
   "手动": "Manual",
   "自动": "Auto",
   "秒": "s",
-  "分析延迟约 {seconds} 秒": "Analysis is about {seconds} s behind",
-  "积压超限，{count} 段未分析": "Queue full. {count} clips missed",
   "复核告警录像，按模型能力使用短片或连续多帧。": "Review the recording as a clip or frame sequence, depending on the model.",
   "复核告警录像，确认后才告警，存疑或重试失败转人工。": "Review the recording before alerting. Uncertain results and failed retries go to a human reviewer.",
   "设备模型 ID": "Device model ID",
