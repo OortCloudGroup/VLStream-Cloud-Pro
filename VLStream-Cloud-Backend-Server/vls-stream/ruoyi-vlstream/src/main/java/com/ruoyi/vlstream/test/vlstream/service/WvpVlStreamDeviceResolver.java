@@ -73,18 +73,33 @@ public class WvpVlStreamDeviceResolver {
 		return resolve(deviceId, null, true);
 	}
 
+    /** Explicit ownership and current connection state, even for delayed observations. */
+    public boolean verifyObservationOwner(String deviceId, String tenant, String rowId) {
+        String body = lookup(deviceId);
+        DeviceInfo device = mapResponse(deviceId, body, true);
+        if (!tenant.equals(device.getTenantId()) || !rowId.equals(String.valueOf(device.getId()))) {
+            throw new ServiceException("设备归属不一致", 403);
+        }
+        return Boolean.TRUE.equals(JSONUtil.parseObj(body).getJSONObject("data").getBool("online"));
+    }
+
 	private DeviceInfo resolve(String deviceId, String offlineMessage, boolean requireOwner) {
+		String body = lookup(deviceId);
+		DeviceInfo device = mapResponse(deviceId, body, requireOwner);
+		if (offlineMessage != null && !Boolean.TRUE.equals(JSONUtil.parseObj(body).getJSONObject("data").getBool("online"))) {
+			throw new ServiceException(offlineMessage);
+		}
+		return device;
+	}
+
+	private String lookup(String deviceId) {
 		if (StringUtils.isBlank(deviceId)) {
 			throw new ServiceException("设备编号不能为空");
 		}
 		URI uri = deviceUri(deviceId);
 		try {
 			ResponseEntity<String> response = restTemplate.getForEntity(uri, String.class);
-			DeviceInfo device = mapResponse(deviceId, response.getBody(), requireOwner);
-			if (offlineMessage != null && !Boolean.TRUE.equals(JSONUtil.parseObj(response.getBody()).getJSONObject("data").getBool("online"))) {
-				throw new ServiceException(offlineMessage);
-			}
-			return device;
+			return response.getBody();
 		} catch (RestClientException exception) {
 			throw new ServiceException("WVP设备服务不可用，无法校验VLStream设备："
 				+ StringUtils.defaultIfBlank(exception.getMessage(), "连接失败"));

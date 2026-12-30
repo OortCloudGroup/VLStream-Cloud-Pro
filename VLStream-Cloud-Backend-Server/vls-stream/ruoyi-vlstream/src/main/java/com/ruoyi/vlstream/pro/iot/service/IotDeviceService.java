@@ -1,5 +1,6 @@
 package com.ruoyi.vlstream.pro.iot.service;
 
+import com.ruoyi.vlstream.pro.iot.observation.ObservationBindings;
 import cn.hutool.crypto.digest.HMac;
 import cn.hutool.crypto.digest.HmacAlgorithm;
 import cn.hutool.json.JSONArray;
@@ -47,6 +48,9 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class IotDeviceService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private ObservationBindings observations;
+
 
     public static final int MAX_CASCADE_DEPTH = 3;
 
@@ -281,6 +285,17 @@ public class IotDeviceService {
 
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("bound", true);
+        if (observations != null) {
+            ObservationBindings.Camera binding = observations.find(StringUtils.defaultIfBlank(parentId, cleanId));
+            if (binding != null && tenantId.equals(binding.getTenantId())) {
+                result.put("dataOnly", binding.isDataOnly());
+                boolean flow = parentId == null && !binding.getFlowRules().isEmpty();
+                if ("PUBLISHED".equals(modelState) && (flow || ObservationBindings.hasAudioModel(rawTsl))) {
+                    result.put("observations", true);
+                    result.put("observationCamera", binding.getDeviceId());
+                }
+            }
+        }
         result.put("deviceId", cleanId);
         result.put("device", toSafeDeviceView(device, product));
         result.put("product", toSafeProductView(product));

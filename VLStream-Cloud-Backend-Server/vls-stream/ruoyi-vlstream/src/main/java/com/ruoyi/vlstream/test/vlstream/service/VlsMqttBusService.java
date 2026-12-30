@@ -62,6 +62,13 @@ public class VlsMqttBusService {
 		thread.setDaemon(true);
 		return thread;
 	});
+	// Protocol replies have a deadline. A burst of buffered measurement frames must not
+	// block a Smart configuration reply behind database writes.
+	private final ExecutorService smartReplyExecutor = Executors.newSingleThreadExecutor(runnable -> {
+		Thread thread = new Thread(runnable, "vls-smart-reply");
+		thread.setDaemon(true);
+		return thread;
+	});
 	private final ScheduledExecutorService connectionExecutor =
 		Executors.newSingleThreadScheduledExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "vls-mqtt-connect");
@@ -107,7 +114,7 @@ public class VlsMqttBusService {
 				return client;
 			}
 			closeClient();
-			String brokerUrl = "tcp://" + mqttProperties.getHost() + ":" + mqttProperties.getPort();
+			String brokerUrl = VlsBusTls.uri(mqttProperties);
 			String clientId = StringUtils.defaultIfBlank(
 				dispatchProperties.getMqttClientId(), "vls-model-dispatch-backend");
 			client = new MqttClient(brokerUrl, clientId, new MemoryPersistence());
@@ -140,7 +147,8 @@ public class VlsMqttBusService {
 			@Override
 			public void messageArrived(String topic, MqttMessage message) {
 				String payload = new String(message.getPayload(), StandardCharsets.UTF_8);
-				inboundExecutor.submit(() -> handleIncomingMessage(topic, payload));
+				ExecutorService lane = isSmartReply(topic, payload) ? smartReplyExecutor : inboundExecutor;
+				lane.submit(() -> handleIncomingMessage(topic, payload));
 			}
 
 			@Override
@@ -148,6 +156,19 @@ public class VlsMqttBusService {
 				// QoS delivery completion is not a hardware business acknowledgement.
 			}
 		};
+	}
+
+	static boolean isSmartReply(String topic, String payload) {
+		if (topic == null || !topic.startsWith("vlstream/v2.2/dev/") || payload == null
+			|| !payload.contains(VlsMqttProtocol.SMART_RULE)) return false;
+		try {
+			JSONObject envelope = JSONUtil.parseObj(payload);
+			return VlsMqttProtocol.DEVICE_TO_PLATFORM.equals(envelope.getStr("msgDir"))
+				&& VlsMqttProtocol.AI_BIZ.equals(envelope.getStr("mainBizType"))
+				&& VlsMqttProtocol.SMART_RULE.equals(envelope.getStr("subBizType"));
+		} catch (RuntimeException malformed) {
+			return false;
+		}
 	}
 
 	void handleIncomingMessage(String topic, String payload) {
@@ -198,6 +219,7 @@ public class VlsMqttBusService {
 		if (StringUtils.isNotBlank(mqttProperties.getPassword())) {
 			options.setPassword(mqttProperties.getPassword().toCharArray());
 		}
+		VlsBusTls.configure(mqttProperties, options);
 		return options;
 	}
 
@@ -209,6 +231,7 @@ public class VlsMqttBusService {
 	public void destroy() {
 		connectionExecutor.shutdownNow();
 		inboundExecutor.shutdownNow();
+		smartReplyExecutor.shutdownNow();
 		synchronized (clientMonitor) {
 			closeClient();
 		}

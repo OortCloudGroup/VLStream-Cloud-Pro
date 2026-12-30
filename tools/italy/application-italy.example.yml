@@ -1,0 +1,31 @@
+# Additional configuration, enabled only on a dedicated authenticated broker.
+vlstream:
+  mqtt:
+    host: ${ITALY_BROKER_HOST}
+    port: ${ITALY_BROKER_PORT:8883}
+    username: ""
+    password: ""
+    bus-tls: true
+    bus-ca: ${ITALY_CA_PEM}
+    bus-key-store: ${ITALY_PRO_PKCS12}
+    bus-key-store-password: ${ITALY_PRO_STORE_PASSWORD}
+  model-dispatch:
+    mqtt-client-id: pro-lab
+  observations:
+    collect-snapshots: true
+    cameras:
+      - device-id: cam-demo-01
+        tenant-id: "000000"
+        wvp-row-id: "71001"
+        data-only: true
+        flow-rules: [gate-01]
+        flow-timeout-seconds: 120
+        snapshot-only: false
+      - device-id: cam-demo-02
+        tenant-id: "000000"
+        wvp-row-id: "71002"
+        data-only: true
+        flow-rules: [gate-01]
+        snapshot-only: true
+        poll-seconds: 60
+        flow-timeout-seconds: 95

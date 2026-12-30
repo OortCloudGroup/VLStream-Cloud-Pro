@@ -1180,3 +1180,13 @@ export function buildQuickFullGeometry(eventType, countingMode = null, flowShape
     ]
   }
 }
+
+/** The device saves a full snapshot. Keep the draft until the current revision and all rules are confirmed. */
+export function verifySmartReadback(expected, saved, confirmed) {
+  if (!saved?.saved || !Number.isInteger(saved.revision) || !Array.isArray(confirmed?.rules)
+      || saved.revision !== confirmed.revision) throw new Error('设备配置已变化，请重新读取并确认')
+  const canonical = rules => JSON.stringify(rules.map(serializeCanonicalSmartRule)
+    .sort((a, b) => a.id.localeCompare(b.id)))
+  if (canonical(expected.rules) !== canonical(confirmed.rules)) throw new Error('规则回读与保存内容不符，请重新读取并确认')
+  return confirmed
+}

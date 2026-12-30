@@ -263,6 +263,35 @@ class IotCoreServiceTest {
     }
 
     @Test
+    void measurementFrameUsesOneInsertAndPreservesFieldTypesAndSampleTime() {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("mic1_dbfs", 0.0);
+        values.put("mic1_dba", 57.3);
+        values.put("mic1_status", "ok");
+        values.put("mic2_status", "fault");
+        Instant sampled = Instant.parse("2026-12-16T10:01:00Z");
+        when(telemetryRecordMapper.insertReadings(anyList())).thenAnswer(invocation -> {
+            List<IotTelemetryRecord> rows = invocation.getArgument(0);
+            assertEquals(4, rows.size());
+            assertEquals(0.0, rows.get(0).getValueNum().doubleValue());
+            assertEquals(57.3, rows.get(1).getValueNum().doubleValue());
+            assertEquals("ok", rows.get(2).getValueStr());
+            assertEquals("fault", rows.get(3).getValueStr());
+            for (IotTelemetryRecord row : rows) {
+                assertEquals("tenant-A", row.getTenantId());
+                assertEquals("mic", row.getDeviceId());
+                assertEquals(Date.from(sampled), row.getReportedAt());
+            }
+            return rows.size();
+        });
+        telemetryStore.writeTelemetry("tenant-A", "mic", "array", values, sampled);
+        verify(telemetryRecordMapper).insertReadings(anyList());
+        verify(telemetryRecordMapper, never()).insert(any(IotTelemetryRecord.class));
+        doReturn(3).when(telemetryRecordMapper).insertReadings(anyList());
+        assertThrows(IllegalStateException.class, () -> telemetryStore.writeTelemetry("tenant-A", "mic", "array", values, sampled));
+    }
+
+    @Test
     void telemetryStoreWritesAndQueriesTimeSeries() {
         Map<String, Object> values = new LinkedHashMap<String, Object>();
         values.put("temperature", 26.5);

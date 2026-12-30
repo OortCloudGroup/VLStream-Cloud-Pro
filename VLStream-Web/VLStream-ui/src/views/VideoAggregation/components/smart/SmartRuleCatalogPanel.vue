@@ -67,7 +67,7 @@
                 重新探测
               </el-button>
               <el-button
-                v-if="remoteTunnelReady"
+                v-if="remoteTunnelReady && !dataOnly"
                 size="small"
                 type="primary"
                 link
@@ -166,11 +166,11 @@
 
     <SmartRuleEditorDialog
       v-model:visible="editorVisible"
-      :device="device"
+      :device="{ ...device, dataOnly }"
       :config-data="configData"
       :device-models="deviceModels"
       :filter-event-type="editorFilterType"
-      :remote-tunnel-ready="remoteTunnelReady"
+      :remote-tunnel-ready="remoteTunnelReady && !dataOnly"
       @updated="onConfigUpdated"
       @open-remote-management="emit('open-remote-management')"
     />
@@ -181,7 +181,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { RefreshCw, Search, SlidersHorizontal } from 'lucide-vue-next'
-import { getSmartRuleConfig, parseSmartRuleError, saveSmartRuleConfig } from '@/api/smartRules'
+import { dataOnlyIds } from '@/api/observations'
+import { getSmartRuleCapabilities, getSmartRuleConfig, parseSmartRuleError, saveAndReadSmartConfig } from '@/api/smartRules'
 import {
   SMART_EVENT_CATEGORIES,
   buildSmartCatalogCards,
@@ -203,6 +204,7 @@ const emit = defineEmits(['open-remote-management'])
 const loading = ref(false)
 const loadError = ref('')
 const configData = ref(null)
+const dataOnly = ref(true)
 const activeCategory = ref('all')
 const keyword = ref('')
 const togglingType = ref('')
@@ -286,7 +288,14 @@ async function loadConfig(silent = false) {
   }
   const seq = ++requestSeq
   try {
-    const res = await getSmartRuleConfig(deviceId.value)
+    const id = deviceId.value
+    const restricted = silent ? null : await dataOnlyIds([id])
+    if (seq !== requestSeq) return
+    if (restricted) dataOnly.value = props.device?.dataOnly || restricted.has(id)
+    const caps = !silent && dataOnly.value ? await getSmartRuleCapabilities(id) : null
+    if (seq !== requestSeq) return
+    const res = await getSmartRuleConfig(id)
+    if (caps?.data && res?.data) res.data.capabilities = { ...res.data.capabilities, ...(caps.data.capabilities || caps.data) }
     if (seq !== requestSeq) return
     if (!res?.data || typeof res.data !== 'object') {
       throw new Error('设备未返回有效的 Smart 配置快照')
@@ -343,12 +352,10 @@ async function quickToggle(card, value) {
 
   togglingType.value = card.id
   try {
-    const res = await saveSmartRuleConfig(deviceId.value, {
-      revision: validated.revision,
-      rules: validated.rules
-    })
-    if (res?.data) {
-      configData.value = res.data
+    const id = deviceId.value
+    const confirmed = await saveAndReadSmartConfig(id, validated, dataOnly.value)
+    if (confirmed && id === deviceId.value) {
+      configData.value = confirmed
       ElMessage.success(value ? `已启用「${card.name}」` : `已停用「${card.name}」`)
     }
   } catch (err) {
@@ -360,6 +367,9 @@ async function quickToggle(card, value) {
 
 watch(() => deviceId.value, () => {
   requestSeq++
+  dataOnly.value = true
+  loading.value = false
+  pendingEventType = ''
   configData.value = null
   loadError.value = ''
   editorVisible.value = false

@@ -23,6 +23,7 @@
 | 事件、复核与处置 | [§6.3 事件](BUSINESS_PROCESSES.md#63-事件与证据) · [§6.4 复核](BUSINESS_PROCESSES.md#64-视觉复核) · [§6.5 工单](BUSINESS_PROCESSES.md#65-工单授权与办理) |
 | 验收与数据库 | [§7 验收](BUSINESS_PROCESSES.md#7-验收与维护入口) · [只新增 Flyway 迁移](VLStream-Cloud-Backend-Server/vls-stream/DATABASE_MIGRATIONS.md) |
 | Pro AIoT 物模型、网关与商城 | [§8 Pro AIoT 与商城](BUSINESS_PROCESSES.md#8-pro-aiot-设备模型与服务商城) |
+| 相机客流、声级、测向与分类 | [纯数据观测](BUSINESS_PROCESSES.md#摄像机纯数据观测) · [意大利联调](docs/ITALY_VLS_PRO_DELIVERY.md) |
 
 跨模块补读交界规则。训练、GPU 调度、OM、Hi3519DV500 或下发另读本地 `codex/VLSTREAM_AI_TRAINING_CONTEXT.md`，缺失时说明并核查源码和专项资料。
 

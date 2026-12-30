@@ -13,6 +13,8 @@ import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -40,21 +42,22 @@ public class IotShadowService {
 
     public Map<String, Object> getShadow(String tenantId, String deviceId) {
         deviceService.requireOwnedDevice(deviceId, tenantId);
-        IotDeviceShadow shadow = getOrCreateShadow(tenantId, deviceId);
+        IotDeviceShadow shadow = getOrCreateShadow(tenantId, deviceId, false);
         return toShadowView(shadow);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updateReported(String tenantId, String deviceId, Map<String, Object> reportedProps) {
         deviceService.requireOwnedDevice(deviceId, tenantId);
-        IotDeviceShadow shadow = getOrCreateShadow(tenantId, deviceId);
+        IotDeviceShadow shadow = getOrCreateShadow(tenantId, deviceId, true);
 
         JSONObject reported = parseObj(shadow.getReportedJson());
         JSONObject metadata = parseObj(shadow.getMetadataJson());
         long nowMs = System.currentTimeMillis();
         if (reportedProps != null) {
             for (Map.Entry<String, Object> entry : reportedProps.entrySet()) {
-                reported.set(entry.getKey(), entry.getValue());
+                if (entry.getValue() == null) reported.remove(entry.getKey());
+                else reported.set(entry.getKey(), entry.getValue());
                 JSONObject keyMeta = new JSONObject();
                 keyMeta.set("reportedAt", nowMs);
                 metadata.set(entry.getKey(), keyMeta);
@@ -65,7 +68,7 @@ public class IotShadowService {
         shadow.setReportedVersion((shadow.getReportedVersion() == null ? 0L : shadow.getReportedVersion()) + 1L);
         shadow.setUpdatedAt(new Date(nowMs));
         shadowMapper.updateById(shadow);
-        writeThroughRedis(tenantId, deviceId, shadow);
+        cacheCommittedShadow(tenantId, deviceId, shadow);
         return toShadowView(shadow);
     }
 
@@ -75,7 +78,7 @@ public class IotShadowService {
         String tslJson = productService.resolveEffectiveTslJson(device.getProductId(), tenantId);
         tslValidator.validateDesiredProperties(tslJson, desiredProps);
 
-        IotDeviceShadow shadow = getOrCreateShadow(tenantId, deviceId);
+        IotDeviceShadow shadow = getOrCreateShadow(tenantId, deviceId, true);
         JSONObject desired = parseObj(shadow.getDesiredJson());
         JSONObject metadata = parseObj(shadow.getMetadataJson());
         long nowMs = System.currentTimeMillis();
@@ -93,7 +96,7 @@ public class IotShadowService {
         shadow.setDesiredVersion((shadow.getDesiredVersion() == null ? 0L : shadow.getDesiredVersion()) + 1L);
         shadow.setUpdatedAt(new Date(nowMs));
         shadowMapper.updateById(shadow);
-        writeThroughRedis(tenantId, deviceId, shadow);
+        cacheCommittedShadow(tenantId, deviceId, shadow);
         return toShadowView(shadow);
     }
 
@@ -142,10 +145,10 @@ public class IotShadowService {
         return false;
     }
 
-    private IotDeviceShadow getOrCreateShadow(String tenantId, String deviceId) {
+    private IotDeviceShadow getOrCreateShadow(String tenantId, String deviceId, boolean lock) {
         IotDeviceShadow shadow = shadowMapper.selectOne(new LambdaQueryWrapper<IotDeviceShadow>()
                 .eq(IotDeviceShadow::getTenantId, tenantId)
-                .eq(IotDeviceShadow::getDeviceId, deviceId));
+                .eq(IotDeviceShadow::getDeviceId, deviceId).last(lock, "FOR UPDATE"));
         if (shadow != null) {
             return shadow;
         }
@@ -160,6 +163,20 @@ public class IotShadowService {
         created.setUpdatedAt(new Date());
         shadowMapper.insert(created);
         return created;
+    }
+
+    private void cacheCommittedShadow(String tenantId, String deviceId, IotDeviceShadow shadow) {
+        if (redissonClient == null) return;
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            writeThroughRedis(tenantId, deviceId, shadow);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                writeThroughRedis(tenantId, deviceId, shadow);
+            }
+        });
     }
 
     private void writeThroughRedis(String tenantId, String deviceId, IotDeviceShadow shadow) {

@@ -1,5 +1,7 @@
 package com.ruoyi.vlstream.test.vlstream.service;
 
+import com.ruoyi.vlstream.pro.iot.observation.ObservationBindings;
+import com.ruoyi.vlstream.pro.iot.observation.FlowSnapshots;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import org.apache.commons.lang3.StringUtils;
@@ -19,6 +21,11 @@ import java.util.function.Supplier;
  */
 @Service
 public class SmartRuleService {
+    @Autowired
+    private ObservationBindings observations;
+    @Autowired
+    private FlowSnapshots snapshots;
+
     private static final long REPLY_TIMEOUT_SECONDS = 15L;
 
     private final ModelDispatchAccess access;
@@ -49,6 +56,15 @@ public class SmartRuleService {
 
     public JSONObject setConfig(String deviceId, Integer revision, JSONArray rules) {
         SmartRuleValidator.validateSetConfig(revision, rules);
+        if (observations != null && observations.dataOnly(deviceId)) {
+            for (int i = 0; i < rules.size(); i++) {
+                JSONObject links = rules.getJSONObject(i).getJSONObject("linkage_mode");
+                if (links != null && (links.getBool("recording", false) || links.getBool("upload_center", false)
+                        || links.getBool("email_linkage", false) || links.getBool("storage", false))) {
+                    throw SmartRuleProtocolException.validation(400, 4006, "纯统计设备禁止媒体联动和外发");
+                }
+            }
+        }
         JSONObject payload = new JSONObject()
             .set("operate", "setConfig")
             .set("revision", revision)
@@ -119,8 +135,24 @@ public class SmartRuleService {
         if (StringUtils.isBlank(deviceId)) {
             throw SmartRuleProtocolException.validation(400, 4001, "deviceId 不能为空");
         }
-        String topic = VlsMqttProtocol.deviceBusTopic(deviceId);
+        if (observations != null && ("captureReference".equals(operate) || "listFaces".equals(operate)
+                || "labelFace".equals(operate))) observations.requireMedia(deviceId);
         access.requireOwnedOnlineDevice(deviceId);
+        ObservationBindings.Camera camera = observations == null ? null : observations.find(deviceId);
+        if (camera != null && !camera.getTenantId().equals(access.tenant())) {
+            throw SmartRuleProtocolException.validation(403, 4031, "设备归属不一致");
+        }
+        return exchange(deviceId, operate, payload, camera);
+    }
+
+    /** A deployment can opt in to read-only polling without a browser session. */
+    public void collectFlowSnapshot(ObservationBindings.Camera camera) {
+        if (camera == null || observations.find(camera.getDeviceId()) != camera || !snapshots.canCollect(camera)) return;
+        exchange(camera.getDeviceId(), "getConfig", new JSONObject().set("operate", "getConfig"), camera);
+    }
+
+    private JSONObject exchange(String deviceId, String operate, JSONObject payload, ObservationBindings.Camera camera) {
+        String topic = VlsMqttProtocol.deviceBusTopic(deviceId);
         String messageId = UUID.randomUUID().toString();
         JSONObject envelope = new JSONObject()
             .set("protocolVersion", VlsMqttProtocol.VERSION)
@@ -147,6 +179,9 @@ public class SmartRuleService {
             if (bizData == null) {
                 throw new SmartRuleProtocolException(502, 0,
                     "设备回执缺少 bizData，请刷新后重试", "", "", operate);
+            }
+            if ("getConfig".equals(operate) && camera != null && camera.isSnapshotOnly()) {
+                snapshots.capture(camera, replies.sentAt(messageId), messageId, bizData.toString());
             }
             return bizData;
         } catch (TimeoutException ex) {

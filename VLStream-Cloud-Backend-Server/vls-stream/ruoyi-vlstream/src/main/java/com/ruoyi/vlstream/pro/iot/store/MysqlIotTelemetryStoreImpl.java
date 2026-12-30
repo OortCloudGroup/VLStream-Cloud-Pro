@@ -33,6 +33,9 @@ public class MysqlIotTelemetryStoreImpl implements IotTelemetryStore {
             return;
         }
         Date timestamp = reportedAt == null ? new Date() : Date.from(reportedAt);
+        // Serialize one measurement frame with one round trip. Keep tiny messages and
+        // arbitrary large product payloads on the existing single-row path.
+        List<IotTelemetryRecord> readings = values.size() >= 4 && values.size() <= 32 ? new ArrayList<>() : null;
         for (Map.Entry<String, Object> entry : values.entrySet()) {
             if (StringUtils.isBlank(entry.getKey())) {
                 continue;
@@ -54,7 +57,13 @@ public class MysqlIotTelemetryStoreImpl implements IotTelemetryStore {
             }
             record.setPayloadJson(JSONUtil.toJsonStr(Collections.singletonMap(entry.getKey(), raw)));
             record.setReportedAt(timestamp);
-            recordMapper.insert(record);
+            if (readings == null) recordMapper.insert(record);
+            else readings.add(record);
+        }
+        if (readings != null && !readings.isEmpty()) {
+            if (recordMapper.insertReadings(readings) != readings.size()) {
+                throw new IllegalStateException("Incomplete measurement write");
+            }
         }
     }
 

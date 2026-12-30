@@ -24,9 +24,12 @@ import org.springframework.web.util.UriComponentsBuilder;
 import java.util.Date;
 import java.util.UUID;
 import java.time.Clock;
+import com.ruoyi.vlstream.pro.iot.observation.ObservationBindings;
 
 @Service
 public class TunnelAccessService {
+    @Autowired
+    private ObservationBindings observations;
     private final TunnelEndpointMapper endpointMapper;
     private final TunnelAccessSessionMapper sessionMapper;
     private final TunnelTokenService tokenService;
@@ -67,6 +70,7 @@ public class TunnelAccessService {
         }
         requireGatewayBaseUrl();
         String deviceId = StringUtils.trimToEmpty(rawDeviceId);
+        if (observations != null) observations.requireMedia(deviceId);
         TunnelEndpoint endpoint = endpointMapper.selectOne(TunnelDeviceAuthorization.endpointQuery(deviceId, ownedDevice, true));
         if (endpoint == null) {
             throw new ServiceException("该设备尚未配置远程管理");
@@ -221,6 +225,7 @@ public class TunnelAccessService {
     }
 
     private void requireAvailable(TunnelEndpoint endpoint) {
+        if (observations != null && endpoint != null) observations.requireMedia(endpoint.getDeviceId());
         if (!properties.isEnabled()) {
             throw new ServiceException("IPC远程管理功能未启用");
         }

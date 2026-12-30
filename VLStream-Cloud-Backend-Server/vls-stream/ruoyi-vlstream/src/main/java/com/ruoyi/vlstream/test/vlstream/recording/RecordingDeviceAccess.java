@@ -1,5 +1,6 @@
 package com.ruoyi.vlstream.test.vlstream.recording;
 
+import com.ruoyi.vlstream.pro.iot.observation.ObservationBindings;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.test.vlstream.service.AuthorizedVideoCatalog;
@@ -12,11 +13,15 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 public class RecordingDeviceAccess {
+    @org.springframework.beans.factory.annotation.Autowired
+    private ObservationBindings observations;
+
     private final AuthorizedVideoCatalog catalog;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ruoyi.vlstream.test.vlstream.gateway.VlsGatewayCameraService gatewayCameras;
 
     public void require(String protocol, String rowId) {
+        if (observations != null && "VLSTREAM".equalsIgnoreCase(protocol)) observations.requireMediaRow(rowId);
         if (("ISUP".equalsIgnoreCase(protocol) || "DAHUA".equalsIgnoreCase(protocol)) && gatewayCameras != null) {
             try {
                 gatewayCameras.requireOwned(Long.valueOf(rowId));

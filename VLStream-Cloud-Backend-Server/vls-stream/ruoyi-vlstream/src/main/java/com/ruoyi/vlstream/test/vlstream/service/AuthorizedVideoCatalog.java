@@ -2,6 +2,9 @@ package com.ruoyi.vlstream.test.vlstream.service;
 
 import cn.dev33.satoken.stp.StpUtil;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.ruoyi.vlstream.pro.iot.observation.ObservationBindings;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.vlstream.test.vlstream.cloudai.CloudAiService;
 import com.ruoyi.vlstream.test.vlstream.config.WvpVlStreamDeviceProperties;
@@ -25,6 +28,8 @@ import javax.servlet.http.HttpServletRequest;
 @Service
 @RequiredArgsConstructor
 public class AuthorizedVideoCatalog {
+    @Autowired
+    private ObservationBindings observations;
     private final WvpVlStreamDeviceProperties properties;
     public static final int PAGE_SIZE = 500;
 
@@ -56,7 +61,7 @@ public class AuthorizedVideoCatalog {
             if (body != null) checkAccess(body.path("code").asInt());
             if (body != null && body.path("code").asInt() == 200) {
                 JsonNode data = body.path("data");
-                if (data.path("rows").isArray() && data.path("total").asLong(-1) >= 0) return data;
+                if (data.path("rows").isArray() && data.path("total").asLong(-1) >= 0) return applyMediaPolicy(data);
             }
         } catch (HttpStatusCodeException failure) {
             checkAccess(failure.getRawStatusCode());
@@ -64,6 +69,31 @@ public class AuthorizedVideoCatalog {
             // Do not return WVP's raw response or gateway authentication details to the browser.
         }
         throw new ServiceException("无法核对设备权限，请检查设备服务连接", 503);
+    }
+
+    // The assistant still needs ownership, name and connectivity. Preserve WVP pagination,
+    // but do not grant the hosting, playback or recording paths any media source on this row.
+    JsonNode applyMediaPolicy(JsonNode data) {
+        if (observations == null || observations.getCameras().isEmpty()) return data;
+        for (JsonNode row : data.path("rows")) {
+            if (!row.isObject()) continue;
+            boolean restricted = observations.dataOnly(row.path("deviceId").asText());
+            for (JsonNode source : row.path("sources")) {
+                if ("VLSTREAM".equalsIgnoreCase(source.path("protocol").asText())
+                    && (observations.dataOnly(source.path("deviceId").asText())
+                        || observations.dataOnlyRow(source.path("rowId").asText()))) {
+                    restricted = true;
+                    break;
+                }
+            }
+            if (restricted) {
+                ObjectNode safe = (ObjectNode) row;
+                safe.put("dataOnly", true);
+                safe.putArray("sources");
+                safe.putArray("protocols");
+            }
+        }
+        return data;
     }
 
     private static void checkAccess(int code) {

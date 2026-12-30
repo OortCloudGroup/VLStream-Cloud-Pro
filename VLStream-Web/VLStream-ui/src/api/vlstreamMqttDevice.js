@@ -6,17 +6,25 @@
  */
 
 import request from '@/utils/wvpRequest'
+import { dataOnlyIds } from './observations'
 
 // VLStream page WVP device、 and can , VLS interface.
-export const getMqttDevicePage = params => request({
-  url: '/vlstream/device/list',
-  method: 'get',
-  params: {
-    ...params,
-    pageNum: params.pageNum ?? params.current,
-    pageSize: params.pageSize ?? params.size
-  }
-})
+export const getMqttDevicePage = async params => {
+  const result = await request({
+    url: '/vlstream/device/list',
+    method: 'get',
+    params: {
+      ...params,
+      pageNum: params.pageNum ?? params.current,
+      pageSize: params.pageSize ?? params.size
+    }
+  })
+  const rows = result?.rows || []
+  const restricted = await dataOnlyIds(rows.flatMap(r => [r.deviceId, 'row#' + r.id]))
+  return { ...result, rows: rows.map(r => ({
+    ...r, dataOnly: restricted.has('row#' + r.id) || restricted.has(String(r.deviceId))
+  })) }
+}
 
 // Count-only read of the same list (one row per page) for the online/offline stat tiles.
 export const getMqttDeviceOnlineCount = params => request({

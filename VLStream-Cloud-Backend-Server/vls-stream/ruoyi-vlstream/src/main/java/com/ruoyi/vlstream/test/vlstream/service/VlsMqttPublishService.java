@@ -38,6 +38,11 @@ public class VlsMqttPublishService {
 			return false;
 		}
 
+		// A legacy short-lived publisher must not send plaintext or reuse the permanent bus certificate.
+		if (vlsMqttProperties.isBusTls()) {
+			log.warn("Legacy oortcloud topics are unavailable on the dedicated TLS device bus");
+			return false;
+		}
 		MqttClient mqttClient = null;
 		try {
 			mqttClient = createMqttClient();

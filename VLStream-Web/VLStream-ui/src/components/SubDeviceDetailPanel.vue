@@ -92,8 +92,10 @@
         </el-descriptions-item>
       </el-descriptions>
 
+      <CameraObservations v-if="observationProfile?.observations && observationProfile.deviceId === activeSubId"
+        :key="activeSubId" :profile="observationProfile" />
       <!-- Live TSL Properties & Shadow Desired Write -->
-      <div class="subdev-section">
+      <div v-if="!observationProfile?.observations || liveProperties.length" class="subdev-section">
         <div class="subdev-section-head">
           <h4>{{ $tp('实时属性与状态控制') }}</h4>
           <div class="subdev-shadow-meta">
@@ -102,8 +104,8 @@
           </div>
         </div>
 
-        <div v-if="tsl.properties.length" class="subdev-props-grid">
-          <div v-for="prop in tsl.properties" :key="prop.identifier" class="subdev-prop-card">
+        <div v-if="liveProperties.length" class="subdev-props-grid">
+          <div v-for="prop in liveProperties" :key="prop.identifier" class="subdev-prop-card">
             <div class="subdev-prop-top">
               <span class="subdev-prop-name" :title="prop.name">{{ prop.name || prop.identifier }}</span>
               <el-tag size="small" :type="prop.accessMode === 'rw' ? 'success' : 'info'" effect="plain">
@@ -228,6 +230,8 @@
 </template>
 
 <script setup>
+import CameraObservations from './CameraObservations.vue'
+import { genericProperties } from '@/utils/observationView.mjs'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -267,6 +271,7 @@ const loading = ref(false)
 const detaching = ref(false)
 const busyKey = ref('')
 const detail = ref({})
+const observationProfile = ref(null)
 const shadow = ref({ reported: {}, desired: {}, delta: {} })
 const tsl = ref({ properties: [], events: [], services: [] })
 const commands = ref([])
@@ -283,6 +288,7 @@ const mergedDevice = computed(() => ({
   ...detail.value
 }))
 
+const liveProperties = computed(() => genericProperties(tsl.value.properties || [], observationProfile.value))
 const hasDelta = computed(() => Object.keys(shadow.value?.delta || {}).length > 0)
 
 const reportedEntries = computed(() => {
@@ -376,6 +382,7 @@ async function loadActiveSubDevice(showFeedback = false) {
   const seq = ++loadSeq
   loading.value = true
   detail.value = {}
+  observationProfile.value = null
   shadow.value = { reported: activeSummary.value?.shadowReported || {}, desired: {}, delta: {} }
   commands.value = []
   tsl.value = { properties: [], events: [], services: [] }
@@ -389,6 +396,7 @@ async function loadActiveSubDevice(showFeedback = false) {
     if (seq !== loadSeq) return
 
     if (profileRes.status === 'fulfilled' && profileRes.value?.data) {
+      observationProfile.value = profileRes.value.data
       detail.value = profileRes.value.data.device || {}
       tsl.value = profileRes.value.data.tsl || { properties: [], events: [], services: [] }
     }

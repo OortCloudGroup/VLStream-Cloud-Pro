@@ -198,6 +198,30 @@ def features(samples, shape, kind):
     return matrix[..., None] if last_channel else matrix[:, None, :, :]
 
 
+def classification_scores(output, mode, labels):
+    scores = np.asarray(output, dtype=np.float64)
+    if mode != 'auto':
+        if scores.ndim < 1 or scores.ndim > 2 or (scores.ndim == 2 and scores.shape[0] != 1):
+            raise ValueError('expected a vector or one batch of scores')
+        if set(labels) != set(range(scores.size)) or any(not label.strip() for label in labels.values()):
+            raise ValueError('output does not match label order')
+    scores = scores.reshape(-1)
+    if not len(scores) or not np.isfinite(scores).all():
+        raise ValueError('invalid output')
+    if mode == 'sigmoid_logits':
+        return np.exp(-np.logaddexp(0, -scores))
+    if mode == 'probabilities':
+        if scores.min() < 0 or scores.max() > 1:
+            raise ValueError('invalid probability')
+        return scores
+    if mode not in ('auto', 'softmax_logits'):
+        raise ValueError('invalid score mode')
+    if mode == 'softmax_logits' or scores.min() < 0 or scores.max() > 1 or not math.isclose(scores.sum(), 1.0, abs_tol=1e-3):
+        scores = np.exp(scores - scores.max())
+        scores /= scores.sum()
+    return scores
+
+
 class Classifier:
     def __init__(self, root, targets, threshold):
         import onnxruntime as ort
@@ -212,6 +236,9 @@ class Classifier:
         self.kind = config.get('input_type', 'auto')
         if not (1000 <= self.rate <= 192000 and 1 <= self.window <= 30 * RATE and 1 <= self.hop <= 30 * RATE):
             raise ValueError('invalid window parameters')
+        self.score_mode = config.get('score_mode', 'auto')
+        self.ignore_labels = set(config.get('ignore_labels', []))
+        self.output_name = config.get('output_name')
         self.targets, self.threshold = set(targets or []), threshold
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
@@ -224,16 +251,13 @@ class Classifier:
     def infer(self, samples, offset):
         waveform = resample(samples, RATE, self.rate)
         tensor = features(waveform, self.input.shape, self.kind)
-        scores = np.asarray(self.session.run(None, {self.input.name: tensor})[0], dtype=np.float64).reshape(-1)
-        if not len(scores) or not np.isfinite(scores).all():
-            raise ValueError('invalid output')
-        if scores.min() < 0 or scores.max() > 1 or not math.isclose(scores.sum(), 1.0, abs_tol=1e-3):
-            scores = np.exp(scores - scores.max())
-            scores /= scores.sum()
+        outputs = [self.output_name] if self.output_name else None
+        raw = self.session.run(outputs, {self.input.name: tensor})[0]
+        scores = classification_scores(raw, self.score_mode, self.labels)
         matches = []
         for index in np.flatnonzero(scores >= self.threshold):
             label = self.labels.get(index, str(index))
-            if not self.targets or label in self.targets:
+            if label not in self.ignore_labels and (not self.targets or label in self.targets):
                 matches.append({'label': label, 'confidence': float(scores[index]), 'offsetMs': offset * 1000 // RATE})
         return sorted(matches, key=lambda match: -match['confidence'])
 

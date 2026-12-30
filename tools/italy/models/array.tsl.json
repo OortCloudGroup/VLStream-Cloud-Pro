@@ -1,0 +1,292 @@
+{
+  "properties": [
+    {
+      "identifier": "sampled_at",
+      "name": "声级采样时间",
+      "dataType": "TIMESTAMP",
+      "accessMode": "r",
+      "specs": {}
+    },
+    {
+      "identifier": "mic1_dbfs",
+      "name": "通道 1 数字电平",
+      "dataType": "DOUBLE",
+      "accessMode": "r",
+      "specs": {
+        "unit": "dBFS"
+      }
+    },
+    {
+      "identifier": "mic1_dba",
+      "name": "通道 1 A 计权声级",
+      "dataType": "DOUBLE",
+      "accessMode": "r",
+      "specs": {
+        "unit": "dB(A)"
+      }
+    },
+    {
+      "identifier": "mic1_status",
+      "name": "通道 1 状态",
+      "dataType": "STRING",
+      "accessMode": "r",
+      "specs": {}
+    },
+    {
+      "identifier": "mic2_dbfs",
+      "name": "通道 2 数字电平",
+      "dataType": "DOUBLE",
+      "accessMode": "r",
+      "specs": {
+        "unit": "dBFS"
+      }
+    },
+    {
+      "identifier": "mic2_dba",
+      "name": "通道 2 A 计权声级",
+      "dataType": "DOUBLE",
+      "accessMode": "r",
+      "specs": {
+        "unit": "dB(A)"
+      }
+    },
+    {
+      "identifier": "mic2_status",
+      "name": "通道 2 状态",
+      "dataType": "STRING",
+      "accessMode": "r",
+      "specs": {}
+    },
+    {
+      "identifier": "mic3_dbfs",
+      "name": "通道 3 数字电平",
+      "dataType": "DOUBLE",
+      "accessMode": "r",
+      "specs": {
+        "unit": "dBFS"
+      }
+    },
+    {
+      "identifier": "mic3_dba",
+      "name": "通道 3 A 计权声级",
+      "dataType": "DOUBLE",
+      "accessMode": "r",
+      "specs": {
+        "unit": "dB(A)"
+      }
+    },
+    {
+      "identifier": "mic3_status",
+      "name": "通道 3 状态",
+      "dataType": "STRING",
+      "accessMode": "r",
+      "specs": {}
+    },
+    {
+      "identifier": "mic4_dbfs",
+      "name": "通道 4 数字电平",
+      "dataType": "DOUBLE",
+      "accessMode": "r",
+      "specs": {
+        "unit": "dBFS"
+      }
+    },
+    {
+      "identifier": "mic4_dba",
+      "name": "通道 4 A 计权声级",
+      "dataType": "DOUBLE",
+      "accessMode": "r",
+      "specs": {
+        "unit": "dB(A)"
+      }
+    },
+    {
+      "identifier": "mic4_status",
+      "name": "通道 4 状态",
+      "dataType": "STRING",
+      "accessMode": "r",
+      "specs": {}
+    },
+    {
+      "identifier": "mic5_dbfs",
+      "name": "通道 5 数字电平",
+      "dataType": "DOUBLE",
+      "accessMode": "r",
+      "specs": {
+        "unit": "dBFS"
+      }
+    },
+    {
+      "identifier": "mic5_dba",
+      "name": "通道 5 A 计权声级",
+      "dataType": "DOUBLE",
+      "accessMode": "r",
+      "specs": {
+        "unit": "dB(A)"
+      }
+    },
+    {
+      "identifier": "mic5_status",
+      "name": "通道 5 状态",
+      "dataType": "STRING",
+      "accessMode": "r",
+      "specs": {}
+    },
+    {
+      "identifier": "mic6_dbfs",
+      "name": "通道 6 数字电平",
+      "dataType": "DOUBLE",
+      "accessMode": "r",
+      "specs": {
+        "unit": "dBFS"
+      }
+    },
+    {
+      "identifier": "mic6_dba",
+      "name": "通道 6 A 计权声级",
+      "dataType": "DOUBLE",
+      "accessMode": "r",
+      "specs": {
+        "unit": "dB(A)"
+      }
+    },
+    {
+      "identifier": "mic6_status",
+      "name": "通道 6 状态",
+      "dataType": "STRING",
+      "accessMode": "r",
+      "specs": {}
+    },
+    {
+      "identifier": "mic7_dbfs",
+      "name": "通道 7 数字电平",
+      "dataType": "DOUBLE",
+      "accessMode": "r",
+      "specs": {
+        "unit": "dBFS"
+      }
+    },
+    {
+      "identifier": "mic7_dba",
+      "name": "通道 7 A 计权声级",
+      "dataType": "DOUBLE",
+      "accessMode": "r",
+      "specs": {
+        "unit": "dB(A)"
+      }
+    },
+    {
+      "identifier": "mic7_status",
+      "name": "通道 7 状态",
+      "dataType": "STRING",
+      "accessMode": "r",
+      "specs": {}
+    },
+    {
+      "identifier": "doa_sampled_at",
+      "name": "方向采样时间",
+      "dataType": "TIMESTAMP",
+      "accessMode": "r",
+      "specs": {}
+    },
+    {
+      "identifier": "doa_valid",
+      "name": "方向有效",
+      "dataType": "BOOL",
+      "accessMode": "r",
+      "specs": {}
+    },
+    {
+      "identifier": "doa_angle",
+      "name": "设备原始角度",
+      "dataType": "DOUBLE",
+      "accessMode": "r",
+      "specs": {
+        "unit": "°"
+      }
+    },
+    {
+      "identifier": "doa_sector",
+      "name": "原始扇区",
+      "dataType": "STRING",
+      "accessMode": "r",
+      "specs": {}
+    }
+  ],
+  "events": [
+    {
+      "identifier": "sound_classification",
+      "name": "声音分类",
+      "level": "info",
+      "outputParams": [
+        {
+          "identifier": "record_id",
+          "name": "record_id",
+          "dataType": "STRING",
+          "required": true
+        },
+        {
+          "identifier": "source",
+          "name": "source",
+          "dataType": "STRING",
+          "required": true
+        },
+        {
+          "identifier": "sampled_at",
+          "name": "sampled_at",
+          "dataType": "TIMESTAMP",
+          "required": true
+        },
+        {
+          "identifier": "raw_label",
+          "name": "raw_label",
+          "dataType": "STRING",
+          "required": true
+        },
+        {
+          "identifier": "model_version",
+          "name": "model_version",
+          "dataType": "STRING",
+          "required": true
+        },
+        {
+          "identifier": "sound_type",
+          "name": "sound_type",
+          "dataType": "STRING",
+          "required": true
+        },
+        {
+          "identifier": "confidence",
+          "name": "confidence",
+          "dataType": "DOUBLE",
+          "required": true
+        },
+        {
+          "identifier": "sensor_id",
+          "name": "sensor_id",
+          "dataType": "STRING",
+          "required": false
+        },
+        {
+          "identifier": "observation_id",
+          "name": "observation_id",
+          "dataType": "STRING",
+          "required": false
+        },
+        {
+          "identifier": "low_confidence",
+          "name": "low_confidence",
+          "dataType": "BOOL",
+          "required": false
+        },
+        {
+          "identifier": "alarm",
+          "name": "alarm",
+          "dataType": "BOOL",
+          "required": false
+        }
+      ]
+    }
+  ],
+  "services": []
+}

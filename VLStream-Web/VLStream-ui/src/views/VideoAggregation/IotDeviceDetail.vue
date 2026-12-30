@@ -82,6 +82,7 @@ import {
 } from '@/api/proIot'
 import { getMqttDeviceDetail } from '@/api/vlstreamMqttDevice'
 import { mapLegacyDetailSectionToTab } from '@/utils/deviceRuntimeDetail.mjs'
+import { authManager } from '@/utils/auth'
 import { invalidateSubDeviceIndex } from '@/utils/subDeviceIndexStore'
 import { translatePhrase as tp } from '@/i18n'
 import UnifiedDeviceDetailPanel from '@/components/UnifiedDeviceDetailPanel.vue'
@@ -154,27 +155,28 @@ let loadSeq = 0
 async function loadAll() {
   const targetId = deviceId.value
   if (!targetId) return
+  const identity = authManager.getIdentitySnapshot()
   const seq = ++loadSeq
   loading.value = true
   wvpDetailRow.value = null
   try {
     const res = await getIotDeviceRuntimeProfile(targetId)
-    if (seq !== loadSeq) return
+    if (seq !== loadSeq || !authManager.isIdentityCurrent(identity)) return
     runtimeProfile.value = res?.data || { bound: false, deviceId: targetId }
     const refRaw = runtimeProfile.value?.device?.externalAdapterRefJson
-    if (refRaw) {
+    if (refRaw && !runtimeProfile.value.dataOnly) {
       try {
         const parsed = typeof refRaw === 'string' ? JSON.parse(refRaw) : refRaw
         if (parsed?.wvpRowId && String(parsed.wvpProtocol || '').toUpperCase() === 'VLSTREAM') {
           const detailRes = await getMqttDeviceDetail(parsed.wvpRowId).catch(() => null)
-          if (seq === loadSeq && detailRes?.data) {
+          if (seq === loadSeq && authManager.isIdentityCurrent(identity) && detailRes?.data) {
             wvpDetailRow.value = detailRes.data
           }
         }
       } catch { /* ignore malformed ref json */ }
     }
   } catch (err) {
-    if (seq !== loadSeq) return
+    if (seq !== loadSeq || !authManager.isIdentityCurrent(identity)) return
     runtimeProfile.value = { bound: false, deviceId: targetId }
     ElMessage.error(err?.response?.data?.msg || err?.message || tp('加载设备详情失败'))
   } finally {
@@ -259,10 +261,20 @@ async function invokePtz(direction) {
   await invokeSimpleService(svcId, { direction, speed: 5 })
 }
 
+function clearDevice() {
+  loadSeq++
+  loading.value = false
+  runtimeProfile.value = wvpDetailRow.value = null
+}
 watch(deviceId, () => {
-  subManager.visible = false
+  clearDevice()
   void loadAll()
 })
+window.addEventListener('vls-identity-changed', clearDevice)
+window.addEventListener('storage', onStorage)
+function onStorage(event) {
+  if (!event.key || ['accessToken', 'tenantId', 'tenant_id', 'token'].includes(event.key)) clearDevice()
+}
 
 onMounted(() => {
   clockTimer = setInterval(() => { clockNow.value = Date.now() }, 1000)
@@ -271,6 +283,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearInterval(clockTimer)
+  loadSeq++
+  window.removeEventListener('vls-identity-changed', clearDevice)
+  window.removeEventListener('storage', onStorage)
 })
 </script>
 

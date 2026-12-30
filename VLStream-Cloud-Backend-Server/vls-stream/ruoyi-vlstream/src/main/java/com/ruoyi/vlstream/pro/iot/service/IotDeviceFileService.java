@@ -1,5 +1,6 @@
 package com.ruoyi.vlstream.pro.iot.service;
 
+import com.ruoyi.vlstream.pro.iot.observation.ObservationBindings;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -38,6 +39,9 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class IotDeviceFileService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private ObservationBindings observations;
+
 
     private static final char[] HEX = "0123456789abcdef".toCharArray();
     private static final int DEFAULT_MAX_MB = 50;
@@ -97,6 +101,7 @@ public class IotDeviceFileService {
         String cleanDeviceId = StringUtils.trimToNull(deviceId);
         if (cleanDeviceId != null) {
             IotDevice device = deviceService.requireOwnedDevice(cleanDeviceId, tenantId);
+            if (observations != null) observations.requireMedia(cleanDeviceId, device.getParentGatewayDeviceId());
             if (!productId.equals(device.getProductId())) {
                 throw new ServiceException("所选设备不属于当前设备模型", 400);
             }
@@ -115,6 +120,7 @@ public class IotDeviceFileService {
         String cleanDeviceId = StringUtils.trimToNull(deviceId);
         if (cleanDeviceId != null) {
             IotDevice device = deviceService.requireOwnedDevice(cleanDeviceId, tenantId);
+            if (observations != null) observations.requireMedia(cleanDeviceId, device.getParentGatewayDeviceId());
             if (!productId.equals(device.getProductId())) {
                 throw new ServiceException("所选设备不属于当前设备模型", 400);
             }
@@ -189,6 +195,7 @@ public class IotDeviceFileService {
             productService.requireOwnedProduct(productId, tenantId);
             if (deviceId != null) {
                 IotDevice dev = deviceService.requireOwnedDevice(deviceId, tenantId);
+                if (observations != null) observations.requireMedia(deviceId, dev.getParentGatewayDeviceId());
                 if (!productId.equals(dev.getProductId())) {
                     throw new ServiceException("令牌关联设备与模型不匹配", 403);
                 }
@@ -215,6 +222,9 @@ public class IotDeviceFileService {
                                                           String expectedSha256) {
         if (StringUtils.isAnyBlank(tenantId, productId, deviceId, base64Data)) {
             throw new ServiceException("MQTT 附件上报缺少租户、模型、设备或 base64 内容", 400);
+        }
+        if (observations != null && !observations.getCameras().isEmpty()) {
+            observations.requireMedia(deviceId, deviceService.requireOwnedDevice(deviceId, tenantId).getParentGatewayDeviceId());
         }
         String cleanBase64 = base64Data.trim();
         int commaIdx = cleanBase64.indexOf(',');

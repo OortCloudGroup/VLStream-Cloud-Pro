@@ -87,9 +87,10 @@
               <template #default="{ row }">
                 <div class="device-actions">
                   <el-button link type="primary" @click="openDetail(row)">{{ $tp('详情') }}</el-button>
-                  <el-button link type="primary" :disabled="row.online !== true" @click="openPreview(row)">{{ $tp('播放') }}</el-button>
-                  <LlmReviewScopeButton type="DEVICE" :row-id="row.id" :target-id="row.deviceId" :label="row.deviceName || row.deviceId" />
-                  <PlatformRecordingActions protocol="VLSTREAM" :row-id="row.id" :online="row.online === true" />
+                  <el-tag v-if="row.dataOnly" type="info" size="small">{{ $tp('纯统计模式') }}</el-tag>
+                  <el-button v-else link type="primary" :disabled="row.online !== true" @click="openPreview(row)">{{ $tp('播放') }}</el-button>
+                  <LlmReviewScopeButton v-if="!row.dataOnly" type="DEVICE" :row-id="row.id" :target-id="row.deviceId" :label="row.deviceName || row.deviceId" />
+                  <PlatformRecordingActions v-if="!row.dataOnly" protocol="VLSTREAM" :row-id="row.id" :online="row.online === true" />
                 </div>
               </template>
             </el-table-column>
@@ -142,6 +143,9 @@
           </el-tabs>
 
           <div v-show="detailSubDevices.length === 0 || detailActiveTab === 'main'">
+            <CameraObservations v-if="mainRuntimeProfile?.observations && mainRuntimeProfile.deviceId === currentDevice?.deviceId
+              && detailActiveTab === 'main' && !advancedDrawerVisible && detailVisible"
+              :profile="mainRuntimeProfile" style="margin-bottom: 16px" />
             <el-descriptions v-if="detailDevice" :column="2" border class="device-detail-descriptions">
               <el-descriptions-item
                 v-for="field in activeDetailView.baseFields"
@@ -183,7 +187,7 @@
                   :title="item.text"
                 >{{ item.text }}</span>
               </el-descriptions-item>
-              <el-descriptions-item :label="$tp('设备管理后台')" :span="2">
+              <el-descriptions-item v-if="!currentDevice?.dataOnly" :label="$tp('设备管理后台')" :span="2">
                 <div class="remote-management-entry">
                   <div class="remote-management-toolbar">
                     <el-button
@@ -292,7 +296,7 @@
               </el-table>
             </div>
 
-            <div class="vls-clean-section">
+            <div v-if="!currentDevice?.dataOnly" class="vls-clean-section">
               <h4 class="vls-clean-heading">{{ $tp('视频源') }}</h4>
               <el-table :data="detailStreams" border scrollbar-always-on class="vls-clean-table" :empty-text="$tp('设备没有上报视频源')">
                 <el-table-column prop="channelId" :label="$tp('通道')" min-width="100" />
@@ -572,6 +576,7 @@ import CameraRtcPlayer from '@/components/CameraRtcPlayer.vue'
 import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
 import PlatformRecordingActions from '@/components/PlatformRecordingActions.vue'
 import SubDeviceDetailPanel from '@/components/SubDeviceDetailPanel.vue'
+import CameraObservations from '@/components/CameraObservations.vue'
 import UnifiedDeviceDetailPanel from '@/components/UnifiedDeviceDetailPanel.vue'
 import RtcPlayer from '@/components/rtcPlayer/index.vue'
 import { fetchTenantSubDeviceIndex, findSubDevicesForRow, invalidateSubDeviceIndex } from '@/utils/subDeviceIndexStore'
@@ -685,7 +690,9 @@ const remoteManagementStatus = ref(null)
 const enrollmentVisible = ref(false)
 const enrollmentView = ref(null)
 const query = reactive({ pageNum: 1, pageSize: 10, keyword: '', online: undefined })
-const detailDevice = computed(() => firmwareDetail.value?.device || currentDevice.value)
+const detailDevice = computed(() => firmwareDetail.value?.device
+  ? { ...firmwareDetail.value.device, dataOnly: Boolean(currentDevice.value?.dataOnly) }
+  : currentDevice.value)
 const FULL_SPAN_BASE_FIELDS = new Set(['lastHeartbeatTime', 'capabilities', 'location'])
 const detailViewState = ref({ deviceId: '', payload: null })
 const detailViewController = createDeviceDetailViewController({
@@ -812,7 +819,7 @@ function deleteButtonDisabledReason(row) {
 const reportedModels = computed(() => liveModels.value ?? parseSnapshot(detailDevice.value?.modelsJson) ?? [])
 const remoteManagementReady = computed(() => {
   const status = remoteManagementStatus.value
-  return Boolean(detailDevice.value?.online === true
+  return Boolean(!detailDevice.value?.dataOnly && detailDevice.value?.online === true
     && status?.configured
     && status.featureEnabled
     && status.desiredState === 'ENABLED'
@@ -1411,7 +1418,7 @@ async function openDetail(device) {
   void loadDetailSubDevices(device, session, { force: true })
   try {
     const [streamsResult, detailResult] = await Promise.all([
-      getMqttDeviceStreams(device.id),
+      device.dataOnly ? Promise.resolve({ data: [] }) : getMqttDeviceStreams(device.id),
       getMqttDeviceDetail(device.id)
     ])
     if (!modelSessionCurrent(session)) return
@@ -1427,7 +1434,7 @@ async function openDetail(device) {
       ? loadMainRuntimeProfile(resolvedDeviceId, session)
       : initialProfilePromise
     await Promise.all([
-      loadRemoteManagementStatus(resolvedDeviceId || device.deviceId),
+      device.dataOnly ? null : loadRemoteManagementStatus(resolvedDeviceId || device.deviceId),
       detailViewPromise,
       profilePromise
     ])
@@ -1585,6 +1592,7 @@ function taskStatusText(status) {
 }
 
 async function openPreview(device) {
+  if (device?.dataOnly) return
   if (device.online !== true) return ElMessage.warning(uiText('设备离线，不允许播放'))
   currentDevice.value = device
   try {

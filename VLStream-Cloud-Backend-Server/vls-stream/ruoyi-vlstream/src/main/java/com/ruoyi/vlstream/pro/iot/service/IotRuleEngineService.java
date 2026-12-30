@@ -310,6 +310,11 @@ public class IotRuleEngineService {
 
     public List<IotRuleAlarmLog> evaluateTelemetry(String tenantId, String productId, String deviceId,
                                                  Map<String, Object> values, int depth) {
+        return evaluateTelemetry(tenantId, productId, deviceId, values, depth, false);
+    }
+
+    public List<IotRuleAlarmLog> evaluateTelemetry(String tenantId, String productId, String deviceId,
+                                                  Map<String, Object> values, int depth, boolean interrupted) {
         if (depth > MAX_LINKAGE_DEPTH) {
             log.warn("Rule linkage depth exceeded maxDepth={}: tenantId={}, productId={}, deviceId={}",
                     MAX_LINKAGE_DEPTH, tenantId, productId, deviceId);
@@ -336,6 +341,7 @@ public class IotRuleEngineService {
                 }
                 Object rawVal = values.get(trigger.getIdentifier());
                 String durationKey = tenantId + ":" + trigger.getId() + ":" + deviceId;
+                if (interrupted) conditionMatchSince.remove(durationKey);
                 if (!matchesCondition(trigger, rawVal)) {
                     conditionMatchSince.remove(durationKey);
                     continue;
@@ -432,6 +438,23 @@ public class IotRuleEngineService {
             ossFileRouteDispatcher.dispatchTelemetryAsync(tenantId, productId, productKey, deviceId, values, fired);
         }
         return fired;
+    }
+
+    /** A result-only alarm never implies an attachment or a successful external delivery. */
+    public void recordSoundAlarm(String tenant, String product, String device, String rule, String type,
+                                 String name, double confidence, Date now) {
+        IotRuleAlarmLog entry = new IotRuleAlarmLog();
+        entry.setId(UUID.randomUUID().toString());
+        entry.setTenantId(tenant);
+        entry.setProductId(product);
+        entry.setDeviceId(device);
+        entry.setTriggerId(rule);
+        entry.setIdentifier("sound_classification");
+        entry.setTriggerValue(type);
+        entry.setTriggeredAt(now);
+        entry.setAlarmMessage(device + " · " + name + " (" + confidence + ")");
+        entry.setSendStatus("LOCAL");
+        alarmLogMapper.insert(entry);
     }
 
     public void evaluateEvent(String tenantId, String productId, String deviceId, String eventId, Map<String, Object> params) {

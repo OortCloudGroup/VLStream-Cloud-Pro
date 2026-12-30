@@ -1,4 +1,6 @@
 import request from '@/utils/request'
+import { authManager } from '@/utils/auth'
+import { verifySmartReadback } from '@/utils/smartRuleProtocol.mjs'
 
 const SMART_RULES_BASE = '/vls/smart-rules'
 const DEFAULT_TIMEOUT = 28000
@@ -84,4 +86,17 @@ export function parseSmartRuleError(error, fallback = '操作失败，请稍后�
     isFaceLowQuality: errCode === 4221 || code === 422,
     isFaceLimitReached: errCode === 4291 || code === 429
   }
+}
+
+export async function saveAndReadSmartConfig(deviceId, validated, dataOnly) {
+  const identity = authManager.getIdentitySnapshot()
+  const check = () => {
+    if (!authManager.isIdentityCurrent(identity)) throw new Error('登录账户或租户已变化，请刷新后重试')
+  }
+  const { data } = await saveSmartRuleConfig(deviceId, validated)
+  check()
+  if (!dataOnly) return data
+  const { data: confirmed } = await getSmartRuleConfig(deviceId)
+  check()
+  return verifySmartReadback(validated, data, confirmed)
 }

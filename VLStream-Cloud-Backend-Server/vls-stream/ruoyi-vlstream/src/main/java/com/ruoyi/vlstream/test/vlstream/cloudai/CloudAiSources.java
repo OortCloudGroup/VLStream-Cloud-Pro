@@ -1,5 +1,6 @@
 package com.ruoyi.vlstream.test.vlstream.cloudai;
 
+import com.ruoyi.vlstream.pro.iot.observation.ObservationBindings;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -17,6 +18,9 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class CloudAiSources {
+    @org.springframework.beans.factory.annotation.Autowired
+    private ObservationBindings observations;
+
     private final WvpVlStreamDeviceProperties properties;
     private final ComputeCredentialCipher cipher;
     private final JdbcTemplate jdbc;
@@ -42,7 +46,7 @@ public class CloudAiSources {
         List<Map<String,Object>> rows = jdbc.queryForList("SELECT source_json FROM vls_cloud_ai_grant WHERE id=? AND tenant_id=? AND actor_id=?",
             id, CloudAiService.tenant(), CloudAiService.actor());
         if (rows.isEmpty()) throw new ServiceException("摄像机未授权给当前用户，请重新选择", 403);
-        return read(String.valueOf(rows.get(0).get("source_json")));
+        return permitted(read(String.valueOf(rows.get(0).get("source_json"))));
     }
 
     public JsonNode resolve(String id, String tenant, String actor) {
@@ -61,6 +65,11 @@ public class CloudAiSources {
         }
         List<String> rows = jdbc.queryForList("SELECT token_cipher FROM vls_cloud_ai_grant WHERE id=? AND tenant_id=? AND actor_id=?", String.class, id, tenant, actor);
         if (rows.isEmpty()) throw new ServiceException("摄像机取流授权不存在", 403);
+        if (observations != null && !observations.getCameras().isEmpty()) {
+            String saved = jdbc.queryForObject("SELECT source_json FROM vls_cloud_ai_grant WHERE id=? AND tenant_id=? AND actor_id=?",
+                String.class, id, tenant, actor);
+            permitted(read(saved));
+        }
         JsonNode source = call("resolve", cipher.decrypt(rows.get(0)),runId);
         verify(source, tenant, actor); return source;
     }
@@ -85,7 +94,17 @@ public class CloudAiSources {
         return safe;
     }
 
-    private static void verify(JsonNode source, String tenant, String actor) {
+    private JsonNode permitted(JsonNode source) {
+        if (observations != null && "VLSTREAM".equalsIgnoreCase(source.path("protocol").asText())) {
+            observations.requireMedia(source.path("deviceId").asText(), source.path("cameraId").asText());
+            observations.requireMediaRow(source.path("deviceRowId").asText());
+            observations.requireMediaRow(source.path("rowId").asText());
+        }
+        return source;
+    }
+
+    private void verify(JsonNode source, String tenant, String actor) {
+        permitted(source);
         if (!tenant.equals(source.path("tenantId").asText()) || !actor.equals(source.path("actorId").asText()))
             throw new ServiceException("摄像机取流授权与当前用户或租户不一致", 403);
     }

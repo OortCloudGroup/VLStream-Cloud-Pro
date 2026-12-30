@@ -45,12 +45,23 @@ public class SmartRuleReplyHandler implements VlsMqttMessageHandler {
         if (item != null
             && item.deviceId.equals(envelope.getStr("deviceId"))
             && VlsMqttProtocol.SMART_RULE.equals(envelope.getStr("subBizType"))) {
-            item.result.complete(reply);
+            synchronized (item) {
+                if (!item.result.isDone()) {
+                    item.sentAt = envelope.getStr("sentAt");
+                    item.result.complete(reply);
+                }
+            }
         }
         return null;
     }
 
+    String sentAt(String sourceId) {
+        Pending item = pending.get(sourceId);
+        return item == null ? null : item.sentAt;
+    }
+
     private static final class Pending {
+        volatile String sentAt;
         final String deviceId;
         final CompletableFuture<JSONObject> result = new CompletableFuture<>();
 

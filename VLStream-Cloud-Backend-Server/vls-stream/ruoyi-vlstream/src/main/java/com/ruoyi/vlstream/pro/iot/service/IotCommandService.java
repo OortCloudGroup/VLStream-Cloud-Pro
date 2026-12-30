@@ -1,5 +1,6 @@
 package com.ruoyi.vlstream.pro.iot.service;
 
+import com.ruoyi.vlstream.pro.iot.observation.ObservationBindings;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -52,6 +53,9 @@ import java.util.concurrent.TimeoutException;
 @Service
 @RequiredArgsConstructor
 public class IotCommandService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private ObservationBindings observations;
+
 
     private static final DateTimeFormatter V2_TIME_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.of("Asia/Shanghai"));
@@ -123,6 +127,7 @@ public class IotCommandService {
                                                              Map<String, Object> props, String clientMessageId,
                                                              boolean operatorInitiated) {
         IotDevice device = deviceService.requireOwnedDevice(deviceId, tenantId);
+        if (observations != null) observations.requireMedia(deviceId, device.getParentGatewayDeviceId());
         String protocol = resolveProtocolType(device.getProductId(), tenantId);
         if (MODBUS_PROTOCOLS.contains(protocol)) {
             if (!operatorInitiated) {
@@ -229,6 +234,9 @@ public class IotCommandService {
             throw new ServiceException("服务标识不能为空", 400);
         }
         IotDevice device = deviceService.requireOwnedDevice(deviceId, tenantId);
+        if (observations != null && !safeService(serviceIdentifier)) {
+            observations.requireMedia(device.getDeviceId(), device.getParentGatewayDeviceId());
+        }
         IotProduct product = resolveOwnedProductQuietly(device.getProductId(), tenantId);
         String protocol = product == null ? "" : StringUtils.upperCase(StringUtils.trimToEmpty(product.getProtocolType()), Locale.ROOT);
         if (MODBUS_PROTOCOLS.contains(protocol)) {
@@ -359,6 +367,13 @@ public class IotCommandService {
                 continue;
             }
             boolean isService = "SERVICE_INVOKE".equalsIgnoreCase(cmd.getCommandType());
+            if (observations != null && (observations.dataOnly(device.getDeviceId())
+                    || observations.dataOnly(device.getParentGatewayDeviceId())) && (!isService || !safeService(cmd.getIdentifier()))) {
+                cmd.setStatus("FAILED");
+                cmd.setErrorMessage("纯统计设备禁止此操作");
+                commandLogMapper.updateById(cmd);
+                continue;
+            }
             String action = isService ? "service.invoke" : "property.set";
             JSONObject payload = StringUtils.isBlank(cmd.getRequestPayloadJson())
                     ? new JSONObject()
@@ -454,6 +469,10 @@ public class IotCommandService {
             return new V2CameraCommand(VlsMqttProtocol.AI_BIZ, "modelQuery", new JSONObject());
         }
         return null;
+    }
+
+    private static boolean safeService(String id) {
+        return Arrays.asList("reboot", "time_sync", "query_models", "record_stop", "stop_record").contains(id);
     }
 
     private boolean dispatchV2BusEnvelope(IotDevice device, String messageId,

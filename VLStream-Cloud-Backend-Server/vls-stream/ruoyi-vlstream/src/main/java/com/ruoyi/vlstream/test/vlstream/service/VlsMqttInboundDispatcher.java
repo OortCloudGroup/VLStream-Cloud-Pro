@@ -8,6 +8,8 @@
 
 package com.ruoyi.vlstream.test.vlstream.service;
 
+import com.ruoyi.vlstream.pro.iot.observation.ObservationBindings;
+import com.ruoyi.vlstream.pro.iot.observation.CameraReportHandler;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.ruoyi.vlstream.pro.iot.mqtt.VlsMqttV2CompatBridge;
@@ -24,6 +26,8 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class VlsMqttInboundDispatcher {
+	@Autowired
+	private ObservationBindings observations;
 
 	private final List<VlsMqttMessageHandler> messageHandlers;
 
@@ -51,7 +55,12 @@ public class VlsMqttInboundDispatcher {
 			}
 			String mainBizType = envelope.getStr("mainBizType");
 			String subBizType = envelope.getStr("subBizType");
-			if (VlsMqttProtocol.isDeviceBiz(mainBizType) && VlsMqttProtocol.STATE.equals(subBizType)) {
+			if (observations != null && observations.dataOnly(deviceId)
+                && (VlsMqttProtocol.FACE_EVENT.equals(subBizType) || VlsMqttProtocol.STRUCT_EVENT.equals(subBizType)
+                    || "snapshot".equals(subBizType))) {
+                return null;
+            }
+            if (VlsMqttProtocol.isDeviceBiz(mainBizType) && VlsMqttProtocol.STATE.equals(subBizType)) {
 				record(DeviceEventFlowDiagnostics.Counter.MQTT_DEVICE_STATE);
 			} else if (VlsMqttProtocol.AI_BIZ.equals(mainBizType)) {
 				if (VlsMqttProtocol.FACE_EVENT.equals(subBizType)) record(DeviceEventFlowDiagnostics.Counter.MQTT_AI_FACE);
@@ -60,7 +69,7 @@ public class VlsMqttInboundDispatcher {
 			for (VlsMqttMessageHandler handler : messageHandlers) {
 				if (handler.supports(mainBizType, subBizType)) {
 					JSONObject result = handler.handle(envelope, rawPayload);
-					bridgeToProQuietly(envelope, rawPayload);
+					if (!(handler instanceof CameraReportHandler)) bridgeToProQuietly(envelope, rawPayload);
 					return result;
 				}
 			}
@@ -71,7 +80,7 @@ public class VlsMqttInboundDispatcher {
 			return null;
 		} catch (Exception ex) {
 			record(DeviceEventFlowDiagnostics.Counter.MQTT_DISPATCH_ERROR);
-			log.error("Failed to dispatch VLS MQTT message: topic={}", topic, ex);
+			log.error("Failed to dispatch VLS MQTT message: topic={}, cause={}", topic, ex.getClass().getSimpleName());
 			return null;
 		}
 	}

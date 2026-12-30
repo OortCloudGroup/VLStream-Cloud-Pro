@@ -6,6 +6,8 @@
  */
 
 import axios from 'axios'
+import { dataOnlyIds } from '@/api/observations'
+import { mediaRowKey } from '@/utils/observationView.mjs'
 import { ElMessage } from 'element-plus'
 import { saveAs } from 'file-saver'
 import { applyPlatformGatewayHeaders, getStoredToken, getPlatformAccessToken, getLocalSessionToken, isTrustedApiRequest, handleSessionFailureAsync } from '@/utils/request'
@@ -85,6 +87,21 @@ export const getSharedCameraRtcAuthHeaders = () => {
   return Object.fromEntries(Object.entries(config.headers).filter(([name]) => allowed.has(name.toLowerCase())))
 }
 
+wvpRequest.interceptors.request.use(async config => {
+  const key = mediaRowKey(config)
+  if (key) {
+    const token = getLocalSessionToken()
+    const tenant = sessionValue(['tenantId', 'tenant_id'])
+    const forbidden = await dataOnlyIds([key], config.signal)
+    if (token !== getLocalSessionToken() || tenant !== sessionValue(['tenantId', 'tenant_id'])) {
+      throw new axios.CanceledError('登录账户或租户已变化，请刷新后重试')
+    }
+    if (forbidden.has(key)) throw new Error('该设备仅允许统计数据')
+  }
+  return config
+})
+// Axios applies request interceptors in reverse registration order. Capture and validate
+// the sending identity first, then keep it stable while checking media permission.
 wvpRequest.interceptors.request.use(applyWvpHeaders)
 
 wvpRequest.interceptors.response.use(

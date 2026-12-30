@@ -71,7 +71,7 @@
           <button
             type="button"
             class="sre-cmd-primary"
-            :disabled="!isDirty || saving || refBusy || testRunning"
+            :disabled="revisionConflict || !isDirty || saving || refBusy || testRunning"
             @click="saveConfig"
           >
             <span>{{ saving ? '保存中…' : '保存配置' }}</span>
@@ -311,7 +311,7 @@
                   <div class="sre-adv-pop">
                     <div class="sre-field">
                       <label>规则 ID（稳定标识）</label>
-                      <el-input v-model="activeRule.id" size="small" maxlength="64" :disabled="isActiveSaved" />
+                      <el-input v-model="editableRuleId" size="small" maxlength="64" :disabled="isActiveSaved" />
                     </div>
                     <p class="sre-hint">音频异常规则按 4.11 协议禁止配置非空检测区域及任何联动方式；需先在摄像机开启麦克风输入。</p>
                   </div>
@@ -362,6 +362,7 @@
               <SmartRuleGeometryEditor
                 :key="activeRule.id"
                 v-model="activeRule.parameters.geometry"
+                :rule-id="activeRule.id"
                 :event-type="activeRule.event_type"
                 :direction="activeRule.parameters.direction"
                 :counting-mode="activeRule.parameters.counting_mode || ''"
@@ -464,7 +465,7 @@
 
               <!-- Prominent Face Labeling Entry directly below Rule Name -->
               <button
-                v-if="isFaceRule"
+                v-if="isFaceRule && !device?.dataOnly"
                 type="button"
                 class="sre-face-btn"
                 :disabled="saving"
@@ -678,7 +679,7 @@
                     <div class="sre-field">
                       <label>规则 ID（稳定标识）</label>
                       <el-input
-                        v-model="activeRule.id"
+                        v-model="editableRuleId"
                         size="small"
                         maxlength="64"
                         :disabled="isActiveSaved"
@@ -762,7 +763,7 @@
                 </div>
                 <el-switch
                   v-model="activeRule.linkage_mode.upload_center"
-                  :disabled="linkageLockedAll || saving"
+                  :disabled="(device?.dataOnly && !activeRule.linkage_mode.upload_center) || linkageLockedAll || saving"
                   @change="val => { if (!val) activeRule.linkage_mode.recording = false }"
                 />
               </label>
@@ -774,7 +775,7 @@
                 </div>
                 <el-switch
                   v-model="activeRule.linkage_mode.recording"
-                  :disabled="linkageLockedAll || !activeRule.linkage_mode.upload_center || saving"
+                  :disabled="(device?.dataOnly && !activeRule.linkage_mode.recording) || linkageLockedAll || !activeRule.linkage_mode.upload_center || saving"
                 />
               </label>
 
@@ -787,7 +788,7 @@
                 </div>
                 <el-switch
                   v-model="activeRule.linkage_mode.storage"
-                  :disabled="linkageLockedAll || !capabilities.ftp || saving"
+                  :disabled="(device?.dataOnly && !activeRule.linkage_mode.storage) || linkageLockedAll || !capabilities.ftp || saving"
                 />
               </label>
 
@@ -800,7 +801,7 @@
                 </div>
                 <el-switch
                   v-model="activeRule.linkage_mode.email_linkage"
-                  :disabled="linkageLockedAll || !capabilities.email || saving"
+                  :disabled="(device?.dataOnly && !activeRule.linkage_mode.email_linkage) || linkageLockedAll || !capabilities.email || saving"
                 />
               </label>
 
@@ -874,7 +875,7 @@
       class="sre-sub-dialog"
     >
       <SmartRuleFaceHistoryPanel
-        v-if="faceDialogVisible && activeRule && isFaceRule"
+        v-if="faceDialogVisible && activeRule && isFaceRule && !device?.dataOnly"
         :key="activeRule.id"
         :device-id="deviceId"
         :rule-id="activeRule.id"
@@ -895,7 +896,7 @@ import {
   captureSmartRuleReference,
   getSmartRuleConfig,
   parseSmartRuleError,
-  saveSmartRuleConfig
+  saveAndReadSmartConfig
 } from '@/api/smartRules'
 import {
   SMART_EVENT_CATEGORIES,
@@ -1029,6 +1030,15 @@ const filteredRuleCount = computed(() => (props.filterEventType
 const activeRule = computed(() => rules.value.find(r => r.id === activeRuleId.value) || null)
 const savedActiveRule = computed(() => savedRules.value.find(r => r.id === activeRuleId.value) || null)
 const isActiveSaved = computed(() => Boolean(savedActiveRule.value))
+const editableRuleId = computed({
+  get: () => activeRule.value?.id ?? '',
+  set(id) {
+    const current = activeRule.value
+    if (!current || isActiveSaved.value || rules.value.some(r => r !== current && r.id === id)) return
+    current.id = id
+    activeRuleId.value = id
+  }
+})
 const activeMeta = computed(() => (activeRule.value ? SMART_EVENT_MAP.get(activeRule.value.event_type) : null))
 const activeRuntime = computed(() => runtimeList.value.find(rt => rt.id === activeRuleId.value) || null)
 const isFaceRule = computed(() => activeRule.value?.event_type === 'face_detection')
@@ -1165,6 +1175,7 @@ const enableBlockReason = computed(() => {
 
 const canCaptureRef = computed(() => (
   Boolean(activeMeta.value?.staticObject)
+  && !props.device?.dataOnly
   && Boolean(capabilities.value?.object_reference_supported)
   && !isDirty.value
   && Boolean(savedActiveRule.value?.enabled)
@@ -1273,9 +1284,10 @@ function startPolling() {
 async function refreshRuntimeQuietly() {
   pollInFlight = true
   const expectedRevision = revision.value
+  const targetId = deviceId.value
   try {
     const res = await getSmartRuleConfig(deviceId.value)
-    if (!props.visible || revision.value !== expectedRevision) return
+    if (!props.visible || targetId !== deviceId.value || revision.value !== expectedRevision) return
     const data = res?.data
     if (!data) return
     if (data.revision === expectedRevision) {
@@ -1283,7 +1295,8 @@ async function refreshRuntimeQuietly() {
       runtimeInstance.value = String(data.runtime_instance || '')
       pollNotice.value = ''
     } else {
-      pollNotice.value = '设备配置已变化，请重新读取；草稿已保留'
+      revisionConflict.value = true
+      pollNotice.value = '设备配置已变化，请重新读取，草稿已保留'
     }
   } catch {
     if (props.visible) pollNotice.value = '状态轮询暂中断'
@@ -1466,8 +1479,9 @@ async function handleReload() {
   }
   reloading.value = true
   try {
-    const res = await getSmartRuleConfig(deviceId.value)
-    if (res?.data) {
+    const id = deviceId.value
+    const res = await getSmartRuleConfig(id)
+    if (props.visible && deviceId.value === id && res?.data) {
       hydrate(res.data)
       emit('updated', res.data)
       ElMessage.success('已重新读取设备最新 Smart 配置')
@@ -1480,7 +1494,7 @@ async function handleReload() {
 }
 
 async function saveConfig() {
-  if (saving.value || !isDirty.value) return
+  if (saving.value || revisionConflict.value || !isDirty.value) return
   let validated
   try {
     validated = validateAndNormalizeSmartConfig({ revision: revision.value, rules: rules.value }, capabilities.value)
@@ -1493,10 +1507,11 @@ async function saveConfig() {
   bannerError.value = ''
   revisionConflict.value = false
   try {
-    const res = await saveSmartRuleConfig(deviceId.value, { revision: validated.revision, rules: validated.rules })
-    if (res?.data) {
-      hydrate(res.data)
-      emit('updated', res.data)
+    const id = deviceId.value
+    const confirmed = await saveAndReadSmartConfig(id, validated, props.device?.dataOnly)
+    if (props.visible && deviceId.value === id && confirmed) {
+      hydrate(confirmed)
+      emit('updated', confirmed)
       ElMessage.success('配置已原子保存至设备，请核对实时布防状态')
     }
   } catch (err) {

@@ -8,6 +8,7 @@
 
 package com.ruoyi.vlstream.test.vlstream.service;
 
+import com.ruoyi.vlstream.pro.iot.observation.ObservationBindings;
 import com.amazonaws.services.s3.model.ObjectMetadata;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -50,6 +51,9 @@ import java.util.UUID;
 @Service
 @Slf4j
 public class DeviceMediaUploadService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private ObservationBindings observations;
+
 
 	private static final String STATUS_ISSUED = "ISSUED";
 	private static final String STATUS_BOUND = "BOUND";
@@ -74,6 +78,7 @@ public class DeviceMediaUploadService {
 			throw new ServiceException("设备媒体上传接口未启用；生产环境必须先配置设备身份认证");
 		}
 		validateRequest(request);
+        if (observations != null) observations.requireMedia(request.getDeviceId());
 		DeviceInfo device = wvpDeviceResolver.resolve(request.getDeviceId());
 		String previousTenant = TenantContextHolder.getTenantId();
 		TenantContextHolder.setTenantId(device.getTenantId());
@@ -119,6 +124,7 @@ public class DeviceMediaUploadService {
 	public DeviceMediaUpload validateAndBind(String mediaId, String deviceId, String objectKey,
 											 String sha256, String eventMessageId) {
 		DeviceMediaUpload upload = getByMediaId(mediaId);
+        if (observations != null && upload != null) observations.requireMedia(upload.getDeviceId());
 		if (upload == null) {
 			throw new ServiceException("mediaId 不存在：" + mediaId);
 		}
@@ -195,6 +201,7 @@ public class DeviceMediaUploadService {
 		if (upload == null || !STATUS_BOUND.equals(upload.getUploadStatus())) {
 			throw new ServiceException("事件媒体不存在或尚未绑定");
 		}
+        if (observations != null) observations.requireMedia(upload.getDeviceId());
 		int safeSeconds = Math.max(60, Math.min(seconds, 3600));
         if (download && StringUtils.isNotBlank(viewBaseUrl)) return mediaAccess.issue(viewBaseUrl, upload, safeSeconds, true);
         if (download) return storedClient(upload).getPrivateUrl(viewObjectKey(upload), safeSeconds,
@@ -235,6 +242,7 @@ public class DeviceMediaUploadService {
             .in(DeviceMediaUpload::getMediaId, mediaIds));
         Map<String, DeviceMediaUpload> bound = new LinkedHashMap<>();
         for (DeviceMediaUpload upload : uploads) {
+            if (observations != null && observations.dataOnly(upload.getDeviceId())) continue;
             if (tenantId.equals(upload.getTenantId()) && STATUS_BOUND.equals(upload.getUploadStatus())) {
                 bound.put(upload.getMediaId(), upload);
             }
@@ -268,6 +276,7 @@ public class DeviceMediaUploadService {
 	}
 
 	public InputStream readBoundVideo(String mediaId, String tenantId, String deviceId, String messageId) {
+        if (observations != null) observations.requireMedia(deviceId);
 		if (StringUtils.isAnyBlank(mediaId, tenantId, deviceId, messageId) || !tenantId.equals(TenantContextHolder.getTenantId()))
 			throw new ServiceException("无法核对当前复核任务与录像的关联");
 		DeviceMediaUpload upload = getByMediaId(mediaId);
@@ -279,6 +288,7 @@ public class DeviceMediaUploadService {
 
 	/** Read one validated private event image for server-side vision inference. */
 	public byte[] readBoundImage(String mediaId, String tenantId, String deviceId, String messageId, int maxBytes) {
+        if (observations != null) observations.requireMedia(deviceId);
 		if (StringUtils.isAnyBlank(tenantId, deviceId, messageId) || !tenantId.equals(TenantContextHolder.getTenantId())) {
 			throw new ServiceException("无法核对复核抓拍与原设备上报的关联");
 		}
@@ -286,6 +296,7 @@ public class DeviceMediaUploadService {
 		if (upload == null || !STATUS_BOUND.equals(upload.getUploadStatus())) {
 			throw new ServiceException("事件媒体不存在或尚未绑定");
 		}
+        if (observations != null) observations.requireMedia(upload.getDeviceId());
 		if (!tenantId.equals(upload.getTenantId()) || !deviceId.equals(upload.getDeviceId())
 			|| !messageId.equals(upload.getBoundEventMessageId())) {
 			throw new ServiceException("抓拍与当前复核任务的设备或原始上报不匹配");

@@ -339,6 +339,8 @@
 
       <!-- TAB 1: 概览与视频 / 概览与信息 (Default Layout Only) -->
       <div v-if="tabLayout !== 'grouped'" v-show="activeTab === 'overview'" class="udd-tab-panel">
+        <CameraObservations v-if="runtimeProfile?.observations && activeTab === 'overview' && activeDeviceId === runtimeProfile.deviceId"
+          :key="activeDeviceId" :profile="runtimeProfile" @connectivity="observationOnline = $event" />
         <slot name="overview-top">
           <div class="udd-section">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px">
@@ -393,7 +395,7 @@
           </div>
         </slot>
 
-        <slot name="overview-video" />
+        <slot v-if="!runtimeProfile?.dataOnly" name="overview-video" />
       </div>
 
       <!-- Grouped Mode Secondary Bar inside 状态 Tab (Non-Drawer Fallback) -->
@@ -427,6 +429,9 @@
 
       <!-- TAB 2: 实时属性 + 历史数据趋势 -->
       <div v-show="(tabLayout !== 'grouped' && activeTab === 'properties') || (tabLayout === 'grouped' && activeTab === 'status' && statusSubTab === 'properties')" class="udd-tab-panel">
+        <CameraObservations v-if="runtimeProfile?.observations && activeDeviceId === runtimeProfile.deviceId
+          && (activeTab === 'properties' || (activeTab === 'status' && statusSubTab === 'properties'))"
+          :key="activeDeviceId" :profile="runtimeProfile" @connectivity="observationOnline = $event" />
         <div v-if="!isBound" class="udd-unbound-panel">
           <el-empty :description="$tp('该设备尚未关联设备模型，关联后自动同步物模型属性与历史趋势。')">
             <el-button v-if="canEditModelBinding" class="pro-btn-primary" @click="bindDialogVisible = true">
@@ -435,7 +440,7 @@
           </el-empty>
         </div>
 
-        <template v-else>
+        <template v-else-if="!runtimeProfile?.observations || propertyRows.length">
           <div v-if="isGroupedDrawer" class="udd-section-head">
             <div class="udd-section-head-left">
               <h3 class="udd-section-title">{{ $tp('实时属性') }}</h3>
@@ -1054,6 +1059,8 @@ import {
 } from '@/utils/proLabels'
 import { translatePhrase as tp } from '@/i18n'
 import DeviceStatusBlock from './DeviceStatusBlock.vue'
+import CameraObservations from './CameraObservations.vue'
+import { genericProperties } from '@/utils/observationView.mjs'
 import DeviceModelBindDialog from './DeviceModelBindDialog.vue'
 
 defineOptions({ name: 'UnifiedDeviceDetailPanel' })
@@ -1158,8 +1165,12 @@ const isSubDevice = computed(() => {
   return String(iotDevice.value?.nodeType || '').toUpperCase() === 'SUB_DEVICE'
 })
 
+const observationOnline = ref(null)
+watch(activeDeviceId, () => { observationOnline.value = null })
+const statusDevice = computed(() => props.runtimeProfile?.observations && typeof observationOnline.value === 'boolean'
+  ? { ...props.wvpDevice, online: observationOnline.value } : props.wvpDevice)
 const onlineState = computed(() => {
-  if (typeof props.wvpDevice?.online === 'boolean') return props.wvpDevice.online ? 'ONLINE' : 'OFFLINE'
+  if (typeof statusDevice.value?.online === 'boolean') return statusDevice.value.online ? 'ONLINE' : 'OFFLINE'
   const raw = String(iotDevice.value?.onlineStatus || '').toUpperCase()
   return raw === 'ONLINE' || raw === 'OFFLINE' ? raw : 'UNKNOWN'
 })
@@ -1187,7 +1198,7 @@ const protocolDisplayLabel = computed(() => {
 })
 
 const statusTiles = computed(() => resolveRuntimeStatusTiles({
-  wvpDevice: props.wvpDevice,
+  wvpDevice: statusDevice.value,
   iotDevice: iotDevice.value,
   product: boundProduct.value,
   shadow: shadow.value,
@@ -1199,7 +1210,7 @@ const statusTiles = computed(() => resolveRuntimeStatusTiles({
 }))
 
 const propertyRows = computed(() => buildLivePropertyRows({
-  properties: tslProperties.value,
+  properties: genericProperties(tslProperties.value, props.runtimeProfile),
   reported: shadow.value?.reported,
   desired: shadow.value?.desired,
   delta: shadow.value?.delta,
@@ -1256,8 +1267,8 @@ const tabs = computed(() => {
     ]
   }
   return [
-    { key: 'overview', label: props.isVideoSurface ? tp('概览与视频') : tp('概览与信息') },
-    { key: 'properties', label: `${tp('实时属性')} (${propertyRows.value.length})` },
+    { key: 'overview', label: props.isVideoSurface && !props.runtimeProfile?.dataOnly ? tp('概览与视频') : tp('概览与信息') },
+    { key: 'properties', label: props.runtimeProfile?.observations ? tp('实时属性') : `${tp('实时属性')} (${propertyRows.value.length})` },
     { key: 'shadow', label: tp('状态影子') },
     { key: 'control', label: `${tp('控制面板')} (${controlCount.value})` }
   ]

@@ -9,6 +9,7 @@
 package com.ruoyi.vlstream.test.vlstream.config;
 
 import lombok.Data;
+import lombok.ToString;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
@@ -38,7 +39,14 @@ public class VlsMqttProperties {
 	/**
 	 * MQTT
 	 */
+	@ToString.Exclude
 	private String password;
+
+    private boolean busTls;
+    private String busCa;
+    private String busKeyStore;
+    @ToString.Exclude
+    private String busKeyStorePassword;
 
     /**
 	 * Set main

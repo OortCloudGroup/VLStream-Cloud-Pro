@@ -1,0 +1,9 @@
+# Test output order only. Confirm the real model's tensor, sample rate and labels separately.
+labels: [Crowd, Shout, Music, Traffic, Other, Silence]
+sample_rate: 16000
+input_type: waveform
+window_seconds: 1
+hop_seconds: 0.5
+output_name: output
+score_mode: probabilities
+ignore_labels: [Silence]

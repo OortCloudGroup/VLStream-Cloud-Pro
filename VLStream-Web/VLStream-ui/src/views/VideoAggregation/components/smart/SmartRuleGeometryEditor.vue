@@ -103,7 +103,7 @@
           <span>{{ isFullscreen ? '退出全屏' : '全屏显示' }}</span>
         </button>
         <button
-          v-if="liveVideoEnabled && device?.online"
+          v-if="liveVideoEnabled && device?.online && !device?.dataOnly"
           type="button"
           class="srg-tool-btn is-ghost"
           @click="refreshVideo"
@@ -112,7 +112,7 @@
           <span>刷新画面</span>
         </button>
         <button
-          v-if="device?.online"
+          v-if="device?.online && !device?.dataOnly"
           type="button"
           class="srg-tool-btn is-ghost"
           @click="toggleLiveVideo"
@@ -132,7 +132,7 @@
     <div class="srg-stage-well">
       <div class="srg-stage" :class="{ 'is-grid-bg': !liveVideoEnabled || !device?.online }">
         <div
-          v-if="liveVideoEnabled && device?.online"
+          v-if="liveVideoEnabled && device?.online && !device?.dataOnly"
           class="srg-player-layer"
           :class="{ 'is-interactive': playerInteractive }"
         >
@@ -147,7 +147,7 @@
           />
         </div>
         <div v-else class="srg-grid-fallback">
-          <div class="srg-grid-hint">
+          <div v-if="!device?.dataOnly || (!points.length && !polyDrawingOpen)" class="srg-grid-hint">
             <el-icon><VideoCamera /></el-icon>
             <span>{{ !device?.online ? '设备当前离线，已切换至归一化校准画板' : '校准画板模式 · 可直接拖拽或选点绘制' }}</span>
           </div>
@@ -288,6 +288,19 @@
     </div>
 
     <!-- Slim Bottom Status Strip -->
+    <div v-if="device?.dataOnly && isFlow && points.length && !polyDrawingOpen" class="srg-coordinates">
+      <span v-if="ruleId" class="srg-rule-id" :title="ruleId">{{ $tp('规则编号') }} · {{ ruleId }}</span>
+      <span>{{ $tp('归一化坐标') }}</span>
+      <div v-for="(point, index) in points" :key="index">
+        <b>{{ index + 1 }}</b>
+        <label v-for="axis in ['x', 'y']" :key="axis">
+          {{ axis.toUpperCase() }}
+          <el-input-number :model-value="point[axis]" :disabled="disabled" :min="0" :max="1"
+            :step="0.001" :controls="false" size="small" :aria-label="axis + (index + 1)"
+            @change="changeCoordinate(index, axis, $event)" />
+        </label>
+      </div>
+    </div>
     <footer class="srg-footer">
       <div class="srg-footer-left" :class="{ 'is-error': Boolean(geometryError) }" :role="geometryError ? 'alert' : 'status'">
         <span class="srg-status-dot" :class="statusDotClass" aria-hidden="true" />
@@ -310,6 +323,7 @@ import { MODEL_FREE_VIDEO_TYPES, STATIC_OBJECT_TYPES, buildQuickFullGeometry, va
 const props = defineProps({
   modelValue: { type: Object, default: () => ({ points: [] }) },
   eventType: { type: String, required: true },
+  ruleId: { type: String, default: '' },
   direction: { type: String, default: 'both' },
   countingMode: { type: String, default: '' },
   flowShape: { type: String, default: '' },
@@ -324,7 +338,7 @@ const emit = defineEmits(['update:modelValue'])
 const cardRef = ref(null)
 const playerRef = ref(null)
 const svgRef = ref(null)
-const liveVideoEnabled = ref(Boolean(props.device?.online))
+const liveVideoEnabled = ref(Boolean(props.device?.online && !props.device?.dataOnly))
 const playerKey = ref(0)
 const playerState = ref('connecting')
 const playerMessage = ref('')
@@ -573,6 +587,11 @@ function selectTool(tool) {
     draftPoly.value = []
     polyDrawingOpen.value = false
   }
+}
+
+function changeCoordinate(index, axis, value) {
+  if (disabledState() || !Number.isFinite(value)) return
+  emitPoints(points.value.map((point, i) => i === index ? { ...point, [axis]: value } : point))
 }
 
 function emitPoints(nextPoints) {
@@ -971,6 +990,15 @@ function onSurfaceUp(event) {
   pointer-events: none;
 }
 
+.srg-coordinates, .srg-coordinates div, .srg-coordinates label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.srg-coordinates { gap: 10px 18px; padding: 8px 12px; font-size: 12px; color: #52637a; }
+.srg-coordinates .el-input-number { width: 70px; }
+.srg-rule-id { max-width: 170px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .srg-footer {
   display: flex;
   align-items: center;

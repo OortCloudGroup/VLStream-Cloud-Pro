@@ -1,0 +1,61 @@
+{
+  "properties": [],
+  "events": [
+    {
+      "identifier": "pedestrian_flow",
+      "name": "步行街客流",
+      "level": "info",
+      "outputParams": [
+        {
+          "identifier": "record_id",
+          "name": "record_id",
+          "dataType": "STRING",
+          "required": true
+        },
+        {
+          "identifier": "source",
+          "name": "source",
+          "dataType": "STRING",
+          "required": true
+        },
+        {
+          "identifier": "rule_id",
+          "name": "rule_id",
+          "dataType": "STRING",
+          "required": true
+        },
+        {
+          "identifier": "observed",
+          "name": "observed",
+          "dataType": "BOOL",
+          "required": true
+        },
+        {
+          "identifier": "window_start",
+          "name": "window_start",
+          "dataType": "TIMESTAMP",
+          "required": true
+        },
+        {
+          "identifier": "window_end",
+          "name": "window_end",
+          "dataType": "TIMESTAMP",
+          "required": true
+        },
+        {
+          "identifier": "enter_count",
+          "name": "enter_count",
+          "dataType": "INT",
+          "required": false
+        },
+        {
+          "identifier": "leave_count",
+          "name": "leave_count",
+          "dataType": "INT",
+          "required": false
+        }
+      ]
+    }
+  ],
+  "services": []
+}

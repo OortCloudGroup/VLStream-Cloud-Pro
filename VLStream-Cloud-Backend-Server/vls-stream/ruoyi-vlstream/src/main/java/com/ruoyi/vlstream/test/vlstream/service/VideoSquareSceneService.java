@@ -272,6 +272,7 @@ public class VideoSquareSceneService {
         for (int page = 1; !wanted.isEmpty(); page++) {
             JsonNode data = catalog.page(page);
             for (JsonNode device : data.path("rows")) {
+                if (device.path("dataOnly").asBoolean()) continue;
                 String id = device.path("id").asText();
                 if (!wanted.remove(id)) continue;
                 names.put(id, StringUtils.abbreviate(device.path("deviceName").asText("摄像头"), 80));
