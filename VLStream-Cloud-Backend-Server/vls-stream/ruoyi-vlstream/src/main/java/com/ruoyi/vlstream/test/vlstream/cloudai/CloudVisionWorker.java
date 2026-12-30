@@ -36,13 +36,13 @@ public class CloudVisionWorker {
         long now = System.currentTimeMillis();
         String scope = scopeWatch.scope(devices::executionScope);
         if (scope == null) return;
-        List<Map<String,Object>> rows = jdbc.queryForList("SELECT * FROM vls_cloud_vision_rule WHERE scope=? AND enabled=1 "
+        List<Map<String,Object>> rows = jdbc.queryForList("SELECT * FROM vls_cloud_vision_rule WHERE scope=? AND enabled=1 AND deleted_at=0 "
             + "AND lease_until<=? AND retry_at<=? ORDER BY retry_at,create_time LIMIT ?", scope, now, now, capacity - readers.size());
         for (Map<String,Object> row : rows) {
             String id = row.get("id").toString(), lease = UUID.randomUUID().toString();
             if (readers.containsKey(id)) continue;
             if (jdbc.update("UPDATE vls_cloud_vision_rule SET lease_key=?,lease_until=?,state='CONNECTING',message=NULL "
-                    + "WHERE id=? AND scope=? AND enabled=1 AND revision=? AND lease_until<=?",
+                    + "WHERE id=? AND scope=? AND enabled=1 AND deleted_at=0 AND revision=? AND lease_until<=?",
                     lease, now + 90000, id, scope, row.get("revision"), now) != 1) continue;
             Thread thread = new Thread(() -> run(row, lease), "vision-" + id);
             thread.setDaemon(true);
@@ -53,7 +53,7 @@ public class CloudVisionWorker {
 
     private boolean current(Map<String,Object> row, String lease, long ttl) {
         long now = System.currentTimeMillis();
-        return !closing && jdbc.update("UPDATE vls_cloud_vision_rule SET lease_until=? WHERE id=? AND enabled=1 "
+        return !closing && jdbc.update("UPDATE vls_cloud_vision_rule SET lease_until=? WHERE id=? AND enabled=1 AND deleted_at=0 "
             + "AND revision=? AND lease_key=? AND lease_until>?", now + ttl, row.get("id"), row.get("revision"), lease, now) == 1;
     }
 

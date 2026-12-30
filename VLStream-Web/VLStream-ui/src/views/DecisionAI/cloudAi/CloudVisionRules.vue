@@ -50,11 +50,12 @@
             <small v-if="row.lastCheck">{{ new Date(Number(row.lastCheck)).toLocaleString() }}</small>
           </template>
         </el-table-column>
-        <el-table-column :label="$tp('操作')" width="194" fixed="right">
+        <el-table-column :label="$tp('操作')" width="244" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" :icon="VideoPlay" @click="preview = row">{{ $tp('播放') }}</el-button>
             <el-button link type="primary" :disabled="busy" @click="editing = row">{{ $tp('编辑') }}</el-button>
             <el-button link :type="row.enabled ? 'danger' : 'primary'" :disabled="busy || row.state === 'STOPPING'" @click="toggle(row)">{{ $tp(row.enabled ? '停用' : '启用') }}</el-button>
+            <el-button link type="danger" :disabled="busy" @click="remove(row)">{{ $tp('删除') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -74,7 +75,7 @@
 </template>
 <script setup>
 import { computed, ref, onMounted, onUnmounted } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { translatePhrase as t } from '@/i18n'
 import { cloudDevice } from '@/api/cloudDevice'
 import { cloudError } from '@/api/cloudAi'
@@ -129,6 +130,26 @@ async function toggle(row) {
       { confirmButtonText: t('确认'), cancelButtonText: t('取消') })
     if (!authManager.isIdentityCurrent(identity)) return
     await cloudDevice.changeVision(row, { enabled: !row.enabled })
+    await load()
+  } catch (e) { if (!['cancel','close'].includes(e)) error.value = cloudError(e) }
+  finally { busy.value = false }
+}
+async function remove(row) {
+  busy.value = true
+  try {
+    const notice = row.enabled || row.state === 'STOPPING'
+      ? '删除后将自动停用该大模型检测规则，历史告警与证据仍会保留，是否继续？'
+      : '删除该大模型检测规则？历史告警与证据仍会保留。'
+    await ElMessageBox.confirm(t(notice), t('删除规则'), {
+      confirmButtonText: t('删除'),
+      cancelButtonText: t('取消'),
+      type: 'warning',
+      confirmButtonClass: 'el-button--danger'
+    })
+    if (!authManager.isIdentityCurrent(identity)) return
+    await cloudDevice.deleteVision(row)
+    if (preview.value?.id === row.id) preview.value = null
+    ElMessage.success(t('规则已删除'))
     await load()
   } catch (e) { if (!['cancel','close'].includes(e)) error.value = cloudError(e) }
   finally { busy.value = false }
