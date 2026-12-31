@@ -12,7 +12,7 @@
         v-if="activeCamera"
         :key="cameraKey(activeCamera)"
         ref="workspaceRef"
-        :camera="activeCamera"
+        v-model:camera="activeCamera"
         :protocols="protocols"
         :can-review="canReview"
         :flow-editor-open="!!editingFlow"

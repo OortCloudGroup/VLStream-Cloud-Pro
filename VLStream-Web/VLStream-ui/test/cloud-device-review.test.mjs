@@ -129,10 +129,82 @@ function mount(t, overrides = {}, target = setup) {
   const props = { camera: { protocol: 'VLSTREAM', id: '12' }, protocols: {}, canReview: deps.canAccessPage(),
     targets: [{ id: '12', protocol: 'CUSTOM', deviceName: '北门', state: 'ONLINE' }], flow: {} }
   const page = scope.run(() => instance.setup(props, { expose() {}, emit: (...args) => calls.push(args) }))
-  return { page, calls }
+  return { page, calls, props }
 }
 
 const camera = (t, overrides) => mount(t, overrides, workspace)
+
+test('camera detail refresh reads one exact device and updates the parent state', async t => {
+  const id = '9007199254740993'
+  const requests = []
+  const { page, calls, props } = camera(t, {
+    cloudDevice: {
+      flows: async () => [],
+      cameraDetails: async (protocol, ids) => {
+        requests.push([protocol, ids])
+        return [{ id, protocol: 'ONVIF', state: 'ONLINE' }, { id: '9007199254740992', state: 'ONLINE' },
+          { id, deviceName: '北门', state: 'OFFLINE' }]
+      }
+    }
+  })
+  props.camera = Object.freeze({ id, protocol: 'VLSTREAM', state: 'ONLINE' })
+  page.refreshAll()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(requests, [['VLSTREAM', [id]]])
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0][0], 'update:camera')
+  const updated = calls[0][1]
+  assert.equal(cameras.cameraKey(updated), 'VLSTREAM:' + id)
+  assert.equal(cameras.cameraStatus(updated), '离线')
+  assert.equal(cameras.canConfigureCamera(updated), false)
+  assert.equal(props.camera.state, 'ONLINE')
+})
+
+test('camera polling skips overlap and discards superseded, switched and unmounted results', async t => {
+  const pending = []
+  let dispose
+  const { page, props, calls } = camera(t, {
+    onUnmounted: fn => { dispose = fn },
+    cloudDevice: { flows: async () => [], cameraDetails: () => new Promise(resolve => pending.push(resolve)) }
+  })
+  page.pollWorkspace()
+  page.pollWorkspace()
+  assert.equal(pending.length, 1)
+  const manual = page.loadCamera()
+  assert.equal(pending.length, 2)
+  pending[1]([{ id: '12', state: 'OFFLINE' }])
+  await manual
+  pending[0]([{ id: '12', state: 'ONLINE' }])
+  await new Promise(resolve => setImmediate(resolve))
+  const switched = page.loadCamera()
+  props.camera = { protocol: 'ONVIF', id: '12' }
+  pending[2]([{ id: '12', state: 'ONLINE' }])
+  await switched
+  const last = page.loadCamera()
+  dispose()
+  pending[3]([{ id: '12', state: 'ONLINE' }])
+  await last
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0][1].state, 'OFFLINE')
+})
+
+test('missing permissions, network failures and recovery never retain a stale online badge', async t => {
+  const { page, calls, props } = camera(t, {
+    cloudDevice: { cameraDetails: async () => {
+      if (!calls.length) throw new Error('timeout')
+      return calls.length === 1 ? [] : [{ id: 12, state: 'ONLINE' }]
+    } }
+  })
+  props.camera.state = 'ONLINE'
+  await page.loadCamera()
+  assert.equal(cameras.cameraStatus(calls[0][1]), '待核验取流')
+  await page.loadCamera()
+  assert.equal(cameras.cameraStatus(calls[1][1]), '不可用')
+  props.camera = calls[1][1]
+  await page.loadCamera()
+  assert.equal(cameras.cameraStatus(calls[2][1]), '在线')
+  assert.equal(cameras.canConfigureCamera(calls[2][1]), true)
+})
 
 test('deleting a detection flow confirms, calls deleteFlow and reloads flows', async t => {
   const deleted = []

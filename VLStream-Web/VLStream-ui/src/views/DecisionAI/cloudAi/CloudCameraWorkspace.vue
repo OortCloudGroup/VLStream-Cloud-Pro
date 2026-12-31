@@ -371,7 +371,7 @@ const props = defineProps({
   canReview: { type: Boolean, default: false },
   flowEditorOpen: { type: Boolean, default: false }
 })
-const emit = defineEmits(['back', 'create-flow', 'edit-flow', 'evidence'])
+const emit = defineEmits(['update:camera', 'back', 'create-flow', 'edit-flow', 'evidence'])
 const router = useRouter()
 
 const MAX_INLINE_STEPS = 5
@@ -460,7 +460,8 @@ const totalRuleCount = computed(() => categoryTabs.value[0]?.count || 0)
 
 const workspaceSummary = computed(() => summarizeWorkspaceStatus(allRows.value, totalRuleCount.value))
 
-const anyLoading = computed(() => flowLoading.value || audioLoading.value)
+const cameraLoading = ref(false)
+const anyLoading = computed(() => cameraLoading.value || flowLoading.value || audioLoading.value)
 
 const activeTableLoading = computed(() => {
   if (activeCategory.value === 'flow') return flowLoading.value
@@ -507,6 +508,34 @@ function rowStatusNote(row) {
 const identity = authManager.getIdentitySnapshot()
 let disposed = false, flowSeq = 0, audioSeq = 0, timer, audioPolling = false
 const isCurrent = () => !disposed && authManager.isIdentityCurrent(identity)
+
+let cameraSeq = 0, cameraPending = false
+async function loadCamera(background = false) {
+  if (!isCurrent() || (background && cameraPending)) return
+  const seq = ++cameraSeq
+  const { protocol } = props.camera
+  const id = String(props.camera.id)
+  const targetKey = cameraKey(props.camera)
+  const current = () => seq === cameraSeq && isCurrent() && cameraKey(props.camera) === targetKey
+  cameraPending = true
+  if (!background) cameraLoading.value = true
+  try {
+    const rows = await cloudDevice.cameraDetails(protocol, [id])
+    if (!current()) return
+    // WVP scopes the lookup by protocol and may omit it from individual rows.
+    const detail = rows.find(row => row && String(row.id) === id && (!row.protocol || row.protocol === protocol))
+    emit('update:camera', detail
+      ? { ...props.camera, ...detail, protocol, id, state: detail.state ?? null, unavailable: false }
+      : { protocol, id, state: null, unavailable: true })
+  } catch {
+    if (current()) emit('update:camera', { ...props.camera, state: null })
+  } finally {
+    if (seq === cameraSeq) {
+      cameraPending = false
+      cameraLoading.value = false
+    }
+  }
+}
 
 function openAudioCreate() {
   if (!canCreate.value) return
@@ -650,12 +679,14 @@ function handleAudioEvent(eventId) {
 }
 
 function refreshAll() {
+  loadCamera()
   loadFlows()
   loadAudioRules()
 }
 
 function pollWorkspace() {
   if (globalThis.document?.hidden || props.flowEditorOpen) return
+  loadCamera(true)
   if (!flowBusyId.value) loadFlows(true)
   if (!audioBusy.value && !editingAudio.value && !testingAudio.value && !audioLoading.value && !audioError.value && !audioPolling) {
     audioPolling = true
@@ -675,13 +706,11 @@ watch(() => cameraKey(props.camera), () => {
   audioError.value = ''
   editingAudio.value = null
   testingAudio.value = null
-  loadFlows()
-  loadAudioRules()
+  refreshAll()
 })
 
 onMounted(() => {
-  loadFlows()
-  loadAudioRules()
+  refreshAll()
   timer = setInterval(pollWorkspace, 10000)
 })
 
