@@ -103,7 +103,7 @@ function mount(t, overrides = {}, target = setup) {
     ...flowState, resolvePlayback, CloudFlowCanvas: {}, CloudFlowInspector: {}, Lock: {}, Close: {},
     reactive, nextTick: fn => fn(), onBeforeUnmount() {}, t: text => text,
     ...cameras, ...workspaceRows, audioStateLabel, formatAudioConfidence, getTaskTypeLabel,
-    CloudCameraWorkspace: {}, CloudFlowEditor: {}, CloudMoreSettings: {}, ArrowDown: {}, ArrowRight: {}, ArrowLeft: {}, View: {}, EditPen: {}, Plus: {},
+    CloudDetectionDetails: {}, CloudCameraWorkspace: {}, CloudFlowEditor: {}, CloudMoreSettings: {}, ArrowDown: {}, ArrowRight: {}, ArrowLeft: {}, View: {}, EditPen: {}, Plus: {},
     Bell: {}, Microphone: {}, formatTime: String, translateUiMessage: String,
     CloudVisionRules: {}, CloudVisionEditor: {}, CloudCameraList: {}, CloudReviewEditor: {}, AudioMonitorPanel: {}, AudioRuleEditor: {}, AudioSimulationDialog: {}, CloudDeviceEvidence: {}, CloudDetectionPlayback: {}, VideoPlay: {}, Picture: {}, Refresh: {}, Search: {}, VideoCamera: {}, ZoomIn: {}, LineCrossingDialog: {}, PassageReport: {},
     ...review, ...eventDisplay, detectionClassForSearch, detectionClassLabel, currentLocale: ref('zh-CN'), computed, ref, watch, onMounted() {}, onUnmounted() {}, useRouter: () => ({}),
@@ -306,6 +306,33 @@ test('failed catalogue blocks small model validation, not other flows', async t 
   await page.loadFlowModels()
   assert.equal(page.smallModelsError.value, 'offline')
   assert.equal(page.models.value.length, 0)
+})
+
+test('silent catalogue auto-refresh updates only on change without flashing loading state or wiping loaded rows', async t => {
+  let step = 0
+  const added = { ...preset, modelId: '9', name: '新增安全帽' }
+  const page = editorFor(t, async () => {
+    step += 1
+    if (step === 1 || step === 2) return [preset]
+    if (step === 3) throw new Error('transient')
+    return [preset, added]
+  })
+  await page.loadFlowModels()
+  const initialRef = page.models.value
+  assert.equal(initialRef.length, 1)
+
+  const silentPromise = page.loadFlowModels(false, { silent: true })
+  assert.equal(page.smallModelsLoading.value, false)
+  await silentPromise
+  assert.equal(page.models.value, initialRef)
+
+  await page.loadFlowModels(false, { silent: true })
+  assert.equal(page.models.value, initialRef)
+  assert.equal(page.smallModelsError.value, '')
+
+  await page.loadFlowModels(false, { silent: true })
+  assert.equal(page.smallModelsLoading.value, false)
+  assert.deepEqual(page.models.value.map(item => item.modelId), ['0', '9'])
 })
 
 test('unified camera workspace merges detection flows and audio rules into one table without legacy model splits', () => {

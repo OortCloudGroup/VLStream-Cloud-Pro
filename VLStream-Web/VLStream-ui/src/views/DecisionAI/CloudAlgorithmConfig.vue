@@ -332,6 +332,7 @@
 
     <!-- Flow Editor (implemented independently in CloudFlowEditor.vue) -->
     <CloudFlowEditor
+      :configured-steps="workspaceRef?.configuredSteps || []"
       v-if="editingFlow"
       :targets="flowTargets"
       :flow="editingFlow"
