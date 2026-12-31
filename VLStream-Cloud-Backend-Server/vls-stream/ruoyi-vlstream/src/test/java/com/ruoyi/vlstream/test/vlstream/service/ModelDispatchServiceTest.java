@@ -217,7 +217,7 @@ class ModelDispatchServiceTest {
     }
 
     @Test
-    void savedModelDispatchBlocksConcurrentDeploymentWhileDeviceHasInFlightTask() throws Exception {
+    void savedModelDispatchAllowsMultipleModelsPerDeviceSeriallyWithoutBlockingOnInFlightTask() throws Exception {
         properties.setSigningSecret("test-signing-secret");
         when(wvpDeviceResolver.resolveOnline("CAM-A")).thenReturn(wvpDevice(101L, "CAM-A"));
         when(artifactService.resolvePath(any(AlgorithmTraining.class), eq("om"))).thenReturn("/saved/best.om");
@@ -229,17 +229,11 @@ class ModelDispatchServiceTest {
         model.setModelName("saved-9001"); model.setModelPath("/saved/best.pt"); model.setOmModelOutputPath("/saved/best.om");
         when(modelService.getById(9001L)).thenReturn(model);
 
-        org.mockito.Mockito.doThrow(new ServiceException("设备正在下发或安装"))
-            .when(taskService).requireNoInFlightDeployment("CAM-A");
-        assertThrows(ServiceException.class, () -> service.dispatchModel(9001L, "CAM-A"));
-        verify(taskService, org.mockito.Mockito.never()).create(any(ModelDispatchTask.class));
-        org.mockito.Mockito.verifyNoInteractions(mqttService);
-
-        org.mockito.Mockito.doNothing().when(taskService).requireNoInFlightDeployment("CAM-A");
         org.junit.jupiter.api.Assertions.assertNotNull(service.dispatchModel(9001L, "CAM-A"));
-        verify(taskService, org.mockito.Mockito.times(2)).requireNoInFlightDeployment("CAM-A");
-        verify(taskService, org.mockito.Mockito.times(1)).create(any(ModelDispatchTask.class));
-        verify(mqttService, org.mockito.Mockito.times(1)).publish(eq("vlstream/v2.2/dev/CAM-A/bus"), any());
+        org.junit.jupiter.api.Assertions.assertNotNull(service.dispatchModel(9001L, "CAM-A"));
+        verify(taskService, org.mockito.Mockito.never()).requireNoInFlightDeployment("CAM-A");
+        verify(taskService, org.mockito.Mockito.times(2)).create(any(ModelDispatchTask.class));
+        verify(mqttService, org.mockito.Mockito.times(2)).publish(eq("vlstream/v2.2/dev/CAM-A/bus"), any());
         ModelDispatchAccess access = (ModelDispatchAccess) getField(service, "dispatchAccess");
         verify(access, org.mockito.Mockito.times(2)).requireDevice("CAM-A", "om", false);
     }

@@ -119,7 +119,6 @@ public class ModelDispatchService {
             return dispatchLocks.run("device:" + dispatchAccess.tenant() + ":" + deviceId, () -> {
                 DeviceInfo authorized = dispatchAccess.requireDevice(deviceId, modelType, false);
                 if (taskService.getByRequestId(requestId) != null) return requestId;
-                taskService.requireNoInFlightDeployment(deviceId);
                 return dispatchToDevice(model.getAlgorithmId(), snapshot, modelType, path, metadata, classes, authorized,
                     deploymentFileName(model.getModelName(), modelType, metadata.getFileName()), requestId, false);
             });

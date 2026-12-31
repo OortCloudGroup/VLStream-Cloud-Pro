@@ -27,11 +27,13 @@ export function formatDeviceTime(value, { includeSeconds = true } = {}) {
 }
 
 export function modelStatusText(status) {
-  return translatePhrase(({ loaded: '已加载', running: '运行中', disabled: '已停用', stopped: '已停止', failed: '异常' })[status] || status || '未上报')
+  const labels = { loaded: '已加载', running: '运行中', stopped: '已停止', disabled: '已停用', failed: '异常' }
+  const code = String(status ?? '').trim().toLowerCase()
+  return translatePhrase(Object.hasOwn(labels, code) ? labels[code] : status || '未上报')
 }
 
 export function modelStatusMeta(status) {
-  switch (String(status || '').toLowerCase()) {
+  switch (String(status || '').trim().toLowerCase()) {
     case 'running':
       return { text: translatePhrase('运行中'), pillClass: 'is-green', pulse: true }
     case 'loaded':

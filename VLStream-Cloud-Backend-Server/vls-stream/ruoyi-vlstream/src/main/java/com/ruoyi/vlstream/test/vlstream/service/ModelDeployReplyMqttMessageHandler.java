@@ -62,12 +62,15 @@ public class ModelDeployReplyMqttMessageHandler implements VlsMqttMessageHandler
 			return null;
 		}
 		String normalized = StringUtils.upperCase(StringUtils.trimToEmpty(rawStatus));
+		if (StringUtils.isBlank(normalized)) {
+			return null;
+		}
 		Integer code = reply.getInt("code");
 		Integer errCode = reply.getInt("errCode");
 		String errDetail = reply.getStr("errDetail");
 		boolean hasErrCode = errCode != null && errCode != 0;
-		boolean compatSuccessErrCode = Integer.valueOf(COMPAT_FIRMWARE_DEPLOY_ERR_CODE).equals(errCode)
-			&& StringUtils.isBlank(errDetail);
+		boolean compatProgressErrCode = Integer.valueOf(COMPAT_FIRMWARE_DEPLOY_ERR_CODE).equals(errCode);
+		boolean compatSuccessErrCode = compatProgressErrCode && StringUtils.isBlank(errDetail);
 		if (code == null || code >= 400) {
 			return "FAILED";
 		}
@@ -78,15 +81,16 @@ public class ModelDeployReplyMqttMessageHandler implements VlsMqttMessageHandler
 			return Integer.valueOf(200).equals(code) && (!hasErrCode || compatSuccessErrCode) ? "SUCCESS" : "FAILED";
 		}
 		if (isProgressStatus(normalized)) {
-			if (Integer.valueOf(102).equals(code) || Integer.valueOf(202).equals(code)) {
+			// IPC firmware puts its generic errCode 50003 on 102 progress replies; other errCodes fail.
+			if (Integer.valueOf(102).equals(code) && (!hasErrCode || compatProgressErrCode)) {
 				return normalized;
 			}
-			if (Integer.valueOf(200).equals(code) && !hasErrCode) {
+			if ((Integer.valueOf(202).equals(code) || Integer.valueOf(200).equals(code)) && !hasErrCode) {
 				return normalized;
 			}
 			return "FAILED";
 		}
-		return normalized;
+		return Integer.valueOf(200).equals(code) && !hasErrCode ? normalized : "FAILED";
 	}
 
 	private boolean isProgressStatus(String status) {

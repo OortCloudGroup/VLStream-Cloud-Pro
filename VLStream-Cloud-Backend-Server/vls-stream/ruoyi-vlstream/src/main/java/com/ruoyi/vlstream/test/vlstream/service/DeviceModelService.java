@@ -9,6 +9,8 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.HashSet;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -39,7 +41,33 @@ public class DeviceModelService {
     }
 
     public JSONArray query(String deviceId) {
-        JSONObject data = execute(deviceId, "modelQuery", new JSONObject());
+        access.requireOwnedOnlineDevice(deviceId);
+        return queryAuthorized(deviceId, 15);
+    }
+
+    /** Some cameras report only built-ins in heartbeats. Use the same inventory as device details.
+     * Keep the live wait bounded for the 20-device batch validation before taking any DB locks. */
+    Map<String,String> reviewInventory(String deviceId) {
+        JSONObject before = access.requireReviewDevice(deviceId);
+        if (!Boolean.TRUE.equals(before.getBool("online"))) return ModelDispatchAccess.reportedReviewModels(before);
+        JSONArray live;
+        try {
+            live = queryAuthorized(deviceId, 2);
+        } catch (ServiceException unavailable) {
+            if (Thread.currentThread().isInterrupted()) throw unavailable;
+            // Older firmware may not support modelQuery. Never use dispatch history as inventory.
+            live = null;
+        }
+        JSONObject current = access.requireReviewDevice(deviceId);
+        if (live == null || live.isEmpty() || !Boolean.TRUE.equals(current.getBool("online"))
+            || !Objects.equals(before.getStr("modelsJson"), current.getStr("modelsJson"))) {
+            return ModelDispatchAccess.reportedReviewModels(current);
+        }
+        return ModelDispatchAccess.visualModels(live);
+    }
+
+    private JSONArray queryAuthorized(String deviceId, int timeoutSeconds) {
+        JSONObject data = executeAuthorized(deviceId, "modelQuery", new JSONObject(), timeoutSeconds);
         if (data.get("models") instanceof JSONArray) {
             JSONArray models = data.getJSONArray("models");
             Set<String> ids = new HashSet<>();
@@ -66,8 +94,7 @@ public class DeviceModelService {
         if (StringUtils.isBlank(modelId) || modelId.length() > 128) throw new ServiceException("模型 ID 无效");
         access.requireOwnedOnlineDevice(deviceId);
         Runnable work = () -> {
-            if (taskService != null) taskService.requireNoInFlightDeployment(deviceId);
-            JSONObject data = execute(deviceId, "modelDelete", new JSONObject().set("modelId", modelId));
+            JSONObject data = executeAuthorized(deviceId, "modelDelete", new JSONObject().set("modelId", modelId), 15);
             if (!modelId.equals(data.getStr("modelId")) || !"SUCCESS".equals(data.getStr("status"))) {
                 throw new ServiceException("设备未确认模型删除完成，请刷新列表核实");
             }
@@ -82,9 +109,8 @@ public class DeviceModelService {
         }
     }
 
-    private JSONObject execute(String deviceId, String operation, JSONObject payload) {
+    private JSONObject executeAuthorized(String deviceId, String operation, JSONObject payload, int timeoutSeconds) {
         String topic = VlsMqttProtocol.deviceBusTopic(deviceId);
-        access.requireOwnedOnlineDevice(deviceId);
         String id = UUID.randomUUID().toString();
         CompletableFuture<JSONObject> future = replies.register(id, deviceId, operation);
         try {
@@ -92,7 +118,7 @@ public class DeviceModelService {
                 .set("messageId", id).set("deviceId", deviceId).set("sentAt", Instant.now().toString())
                 .set("msgDir", VlsMqttProtocol.PLATFORM_TO_DEVICE).set("mainBizType", VlsMqttProtocol.AI_BIZ)
                 .set("subBizType", operation).set("payload", payload).set("extend", new JSONObject()));
-            JSONObject reply = future.get(15, TimeUnit.SECONDS);
+            JSONObject reply = future.get(timeoutSeconds, TimeUnit.SECONDS);
             if (!Integer.valueOf(200).equals(reply.getInt("code"))
                 || (reply.getInt("errCode") != null && reply.getInt("errCode") != 0)) {
                 throw new ServiceException("设备操作失败：" + StringUtils.defaultIfBlank(reply.getStr("msg"), "设备拒绝请求"));

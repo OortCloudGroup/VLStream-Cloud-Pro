@@ -28,6 +28,8 @@ public class ModelDispatchTaskService {
 
 	@Resource
 	private VlsModelDispatchTaskMapper taskMapper;
+    @org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy
+    private DeviceDispatchReview reviews;
 
 	public void create(ModelDispatchTask task) {
 		task.setRetryCount(0);
@@ -182,16 +184,25 @@ public class ModelDispatchTaskService {
 			if ("SUCCESS".equals(effectiveStatus)) {
 				update.set(ModelDispatchTask::getDeployedAt, now);
 			}
+			boolean changed;
 			String previousTenant = TenantContextHolder.getTenantId();
 			try {
 				if (StringUtils.isNotBlank(task.getTenantId())) {
 					TenantContextHolder.setTenantId(task.getTenantId());
 				}
-				if (taskMapper.update(null, update) > 0) {
-					return true;
-				}
+				changed = taskMapper.update(null, update) > 0;
 			} finally {
 				TenantContextHolder.setTenantId(previousTenant);
+			}
+			if (changed) {
+				if (reviews != null && ("SUCCESS".equals(effectiveStatus) || "FAILED".equals(effectiveStatus))) {
+					try { reviews.settle(requestId, task.getTenantId()); }
+					catch (RuntimeException pending) {
+						// The verified hardware receipt remains authoritative. The durable pending row is reconciled separately.
+						org.slf4j.LoggerFactory.getLogger(getClass()).warn("Review activation deferred for deployment {}", requestId);
+					}
+				}
+				return true;
 			}
 		}
 		return false;

@@ -264,7 +264,7 @@
                     <span v-if="idx < DEPLOYMENT_STEPS.length - 1" class="model-step-line" aria-hidden="true" />
                   </div>
                 </div>
-                <p class="model-exec-detail">{{ $tp(visibleDeploymentCard.detailText) }}<span v-if="visibleDeploymentCard.active" class="model-exec-lock-hint"> · {{ $tp('安装期间已锁定下发与删除操作，防止并发导致设备异常') }}</span></p>
+                <p class="model-exec-detail">{{ $tp(visibleDeploymentCard.detailText) }}</p>
               </div>
               <el-alert v-if="modelTasksError" :title="modelTasksError" type="warning" :closable="false" show-icon />
               <el-alert v-if="modelError" :title="modelError" type="warning" :closable="false" show-icon />
@@ -272,7 +272,9 @@
                 :row-class-name="({ row }) => row.modelId && row.modelId === deletingModelId ? 'is-deleting-row' : ''"
                 :empty-text="liveModels !== null ? $tp('设备当前无模型') : detailDevice?.modelsJson == null ? $tp('设备尚未上报模型信息') : $tp('设备上报的模型列表为空')">
                 <el-table-column prop="modelId" :label="$tp('模型 ID')" min-width="170" show-overflow-tooltip />
-                <el-table-column prop="modelName" :label="$tp('模型名称')" min-width="180" show-overflow-tooltip />
+                <el-table-column prop="modelName" :label="$tp('模型名称')" min-width="180" show-overflow-tooltip>
+                  <template #default="{ row }">{{ displayModelName(row) }}</template>
+                </el-table-column>
                 <el-table-column prop="format" :label="$tp('格式')" width="84" />
                 <el-table-column :label="$tp('状态')" width="118">
                   <template #default="{ row }">
@@ -583,6 +585,7 @@ import { fetchTenantSubDeviceIndex, findSubDevicesForRow, invalidateSubDeviceInd
 import { capabilityText, deviceBootTimeText, deviceOnlineDurationText, deviceLocationText, formatDeviceTime, modelStatusMeta, parseSnapshot } from '@/utils/deviceStateDisplay'
 import { parseCameraRtcConfig } from '@/utils/oplayer'
 import { queryDeviceModels, deleteDeviceModel } from '@/api/deviceModels'
+import { formatModelLabel } from '@/utils/deviceReview.mjs'
 import { getDeviceModelTasks } from '@/api/deviceModelCatalog'
 import { authManager } from '@/utils/auth'
 import { captureComputeIdentity } from '@/utils/computeIdentityRequest'
@@ -792,15 +795,13 @@ const visibleDeploymentCard = computed(() => {
   const key = deploymentCardDismissKey(detailDevice.value?.deviceId, card, currentTenantScope())
   return key && dismissedDeployKeys.value.has(key) ? null : card
 })
-const isModelMutationLocked = computed(() => Boolean(modelBusy.value) || Boolean(activeDeployment.value))
+const isModelMutationLocked = computed(() => Boolean(modelBusy.value))
 const deployButtonLabel = computed(() => {
-  if (activeDeployment.value) return uiText(activeDeployment.value.label)
   if (deletingModelId.value) return uiText('删除中…')
   return detailDevice.value?.online ? uiText('模型下发') : uiText('查看模型')
 })
 const deployButtonDisabledReason = computed(() => {
   if (!detailDevice.value?.online) return ''
-  if (activeDeployment.value) return uiText('设备正在执行模型部署（{value0}），请等待完成后再操作', { value0: uiText(activeDeployment.value.label) })
   if (deletingModelId.value) return uiText('正在卸载模型，请等待设备回执')
   if (modelBusy.value === 'deploy') return uiText('正在提交下发指令')
   if (modelBusy.value === 'query') return uiText('正在查询设备模型，请稍候')
@@ -811,7 +812,6 @@ const rowStatusMeta = row => modelStatusMeta(row?.modelId && row.modelId === del
 function deleteButtonDisabledReason(row) {
   if (!detailDevice.value?.online) return uiText('设备离线，无法删除模型')
   if (!row?.modelId) return uiText('该模型缺少设备内标识，暂不支持卸载')
-  if (activeDeployment.value) return uiText('设备正在安装模型，完成后才可卸载')
   if (deletingModelId.value) return uiText('已有模型正在卸载，请等待完成后再操作')
   if (modelBusy.value) return uiText('正在处理模型请求，请稍候')
   return ''
@@ -986,13 +986,18 @@ async function refreshModels() {
   } finally { if (session === modelSession) modelBusy.value = '' }
 }
 
+function displayModelName(model) {
+  return model.modelName && model.modelName !== model.modelId
+    ? formatModelLabel(model.modelName, uiText('小模型')) : model.modelId
+}
+
 async function removeModel(model) {
   const session = modelSession
   const deviceId = detailDevice.value?.deviceId
   if (isModelMutationLocked.value || !detailDevice.value?.online || !model.modelId) return
   const modelName = model.modelName || model.modelId
   try {
-    await ElMessageBox.confirm(uiText('确认从当前设备删除“{value0}”？运行中的模型将先停止再卸载，平台模型库文件保留。', { value0: modelName }), uiText('删除设备模型'), { type: 'warning' })
+    await ElMessageBox.confirm(uiText('确认从当前设备删除“{value0}”？运行中的模型将先停止再卸载，平台模型库文件保留。', { value0: displayModelName(model) }), uiText('删除设备模型'), { type: 'warning' })
   } catch { return }
   if (session !== modelSession || isModelMutationLocked.value) return
   modelBusy.value = `delete:${model.modelId}`
